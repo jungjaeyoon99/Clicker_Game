@@ -191,7 +191,23 @@
     return ast;
   }
 
-  const STR_METHODS = { matches: 1, beginsWith: 1, endsWith: 1, contains: 1 };
+  /* Official RTDB Rules method allowlist (Firebase Realtime Database Security Rules API):
+     RuleDataSnapshot: val, exists, child, parent, hasChild, hasChildren, isNumber, isString, isBoolean, getPriority
+     String:           matches, contains, beginsWith, endsWith, replace, toLowerCase, toUpperCase  (+ .length property)
+     There is NO numChildren(), keys(), size(), trim(), slice(), startsWith(), includes(), match(), toString(). */
+  var SNAPSHOT_METHODS = { val: 1, exists: 1, child: 1, parent: 1, hasChild: 1, hasChildren: 1, isNumber: 1, isString: 1, isBoolean: 1, getPriority: 1 };
+  var STRING_METHODS = { matches: 1, contains: 1, beginsWith: 1, endsWith: 1, replace: 1, toLowerCase: 1, toUpperCase: 1 };
+
+  /* RuleDataSnapshot expressions (root/data/newData/query and .child()/.parent() chains):
+     the Firebase RTDB compiler rejects String methods (.matches/.length/...) on these with
+     "No such method/property 'matches'." — mirror that at compile time. */
+  function isSnapshotExpr(n) {
+    if (!n || typeof n !== 'object') return false;
+    if (n.t === 'ident') return ['root', 'data', 'newData', 'query'].indexOf(n.name) >= 0;
+    if (n.t === 'call' && n.callee && n.callee.t === 'member' && (n.callee.prop === 'child' || n.callee.prop === 'parent')) return isSnapshotExpr(n.callee.obj);
+    return false;
+  }
+
   function genRuleJs(node) {
     switch (node.t) {
       case 'lit':
@@ -199,37 +215,48 @@
         if (node.type === 'number') return String(node.v);
         if (node.type === 'bool') return node.v ? 'true' : 'false';
         if (node.type === 'null') return 'null';
-        if (node.type === 'regex') return '/' + node.v + '/' + (node.flags || '');
+        if (node.type === 'regex') {
+          // Firebase RTDB regex: only the i (ignore case) modifier flag is supported.
+          if (!/^i?$/.test(node.flags || '')) throw new Error('regular expressions do not support flags other than i: /' + node.v + '/' + (node.flags || ''));
+          return '/' + node.v + '/' + (node.flags || '');
+        }
         throw new Error('unsupported literal ' + node.type);
       case 'ident':
         return node.name;
       case 'array':
         return '[' + node.elems.map(genRuleJs).join(', ') + ']';
       case 'member':
+        if (node.prop === 'length') {
+          if (isSnapshotExpr(node.obj)) throw new Error("No such method/property 'length'.");
+          // String.length property — type-checked at runtime (snapshot/number/null → throws → rule false)
+          return '__strLen(' + genRuleJs(node.obj) + ')';
+        }
         return genRuleJs(node.obj) + '.' + node.prop;
       case 'call': {
         const c = node.callee;
         if (c.t === 'member') {
-          if (c.prop === 'replace') {
-            // RTDB 규칙 String.replace(substring, replacement):
-            //   · 인자는 정규식이 아니라 '일반 문자열' 부분문자열 (정규식 리터럴 불가)
-            //   · JS String.replace 와 달리 '모든' 일치 항목을 치환한다 (Firebase 공식 문서 명시).
-            //     예) 'first.mid.last@school.kr'.replace('.', ',') → 'first,mid,last@school,kr'
-            //   → JS 기본 .replace() 로 컴파일하면 첫 번째만 바뀌므로 __replaceAll 헬퍼로 변환.
+          const p = c.prop;
+          if (!SNAPSHOT_METHODS[p] && !STRING_METHODS[p]) {
+            throw new Error("No such method/property '" + p + "'.");
+          }
+          if (p === 'replace') {
+            // RTDB String.replace(substring, replacement): literal substring replace-ALL (not JS replace).
             return '__replaceAll(' + [genRuleJs(c.obj)].concat(node.args.map(genRuleJs)).join(', ') + ')';
           }
-          if (STR_METHODS[c.prop] === 1 && c.obj.t === 'call' && c.obj.callee.t === 'member' && c.obj.callee.prop === 'val') {
-            // X.val().matches(re) → X.matches(re)  (스냅샷 메서드가 문자열 타입까지 검사)
-            return genRuleJs(c.obj.callee.obj) + '.' + c.prop + '(' + node.args.map(genRuleJs).join(', ') + ')';
+          if (STRING_METHODS[p]) {
+            if (isSnapshotExpr(c.obj)) throw new Error("No such method/property '" + p + "'.");
+            // String methods are only valid on a String value (never on a RuleDataSnapshot).
+            const helper = { matches: '__strMatches', contains: '__strContains', beginsWith: '__strBegins', endsWith: '__strEnds', toLowerCase: '__strLower', toUpperCase: '__strUpper' }[p];
+            return helper + '(' + [genRuleJs(c.obj)].concat(node.args.map(genRuleJs)).join(', ') + ')';
           }
-          if (c.prop === 'matches' && c.obj.t === 'ident' && c.obj.name.charAt(0) === '$') {
-            // $uid.matches(re) → __strMatches($uid, re)
-            return '__strMatches(' + genRuleJs(c.obj) + ', ' + node.args.map(genRuleJs).join(', ') + ')';
-          }
+          // RuleDataSnapshot methods: dispatched on the snapshot object itself; calling one on a
+          // non-snapshot (e.g. a string/number from .val()) throws a TypeError at runtime.
+          return genRuleJs(c) + '(' + node.args.map(genRuleJs).join(', ') + ')';
         }
-        return genRuleJs(c) + '(' + node.args.map(genRuleJs).join(', ') + ')';
+        throw new Error('bare function calls are not supported in RTDB Rules');
       }
       case 'unary':
+        if (node.op === '!') return '__not(' + genRuleJs(node.arg) + ')';
         return '(' + node.op + genRuleJs(node.arg) + ')';
       case 'binary': {
         const op = node.op;
@@ -247,8 +274,22 @@
     throw new Error('unsupported node ' + node.t);
   }
 
-  /* 순서 비교 헬퍼 — 컴파일된 함수 본문 안에 그대로 넣는다. */
+  /* 타입/치환 헬퍼 — 컴파일된 함수 본문 안에 그대로 넣는다. */
   const REL_PRELUDE = [
+    /* RTDB 문자열 메서드는 String 값에만 허용된다. RuleDataSnapshot(null/object)·숫자 등에
+       호출하면 실제 RTDB 처럼 타입 오류(→ 규칙 평가 false)를 던진다. */
+    'var __typeErr = function (name, v) {',
+    "  throw new Error('RTDB rules type error: ' + name + ' called on ' + (v === null || v === undefined ? 'null' : typeof v) + ' (expected string)');",
+    '};',
+    'var __strMatches = function (s, re) { if (typeof s !== \'string\') __typeErr(\'matches\', s); return re.test(s); };',
+    'var __strContains = function (s, sub) { if (typeof s !== \'string\') __typeErr(\'contains\', s); return s.indexOf(String(sub)) >= 0; };',
+    'var __strBegins = function (s, sub) { if (typeof s !== \'string\') __typeErr(\'beginsWith\', s); return s.indexOf(String(sub)) === 0; };',
+    'var __strEnds = function (s, sub) { if (typeof s !== \'string\') __typeErr(\'endsWith\', s); return s.slice(-String(sub).length) === String(sub); };',
+    'var __strLower = function (s) { if (typeof s !== \'string\') __typeErr(\'toLowerCase\', s); return s.toLowerCase(); };',
+    'var __strUpper = function (s) { if (typeof s !== \'string\') __typeErr(\'toUpperCase\', s); return s.toUpperCase(); };',
+    'var __strLen = function (s) { if (typeof s !== \'string\') __typeErr(\'length\', s); return s.length; };',
+    /* RTDB ! 연산자는 Boolean 에만 허용된다 ("! only operates on booleans"). */
+    'var __not = function (x) { if (typeof x !== \'boolean\') throw new Error(\'RTDB rules type error: ! only operates on booleans\'); return !x; };',
     /* RTDB String.replace(substring, replacement) — 리터럴 부분문자열 전체 치환.
        split/join 은 치환 문자열의 $&, $1 같은 특수 패턴을 해석하지 않아 리터럴 치환과 같다.
        타입이 문자열이 아니면 실제 RTDB 처럼 타입 오류(→ 규칙 평가 false). */
@@ -271,10 +312,10 @@
     '};',
   ].join('\n');
 
-  /* 규칙 표현식 → 컴파일된 평가 함수. 인자: (auth, root, data, newData, now, ...wildcards, __strMatches) */
+  /* 규칙 표현식 → 컴파일된 평가 함수. 인자: (auth, root, data, newData, now, ...wildcards) */
   function compileExpression(expr, wildcards) {
     const wc = wildcards || [];
-    const names = ['auth', 'root', 'data', 'newData', 'now'].concat(wc).concat(['__strMatches']);
+    const names = ['auth', 'root', 'data', 'newData', 'now'].concat(wc);
     let js;
     try {
       js = genRuleJs(parseRuleExpr(String(expr)));
@@ -296,7 +337,16 @@
     const R = (rulesJson && rulesJson.rules && typeof rulesJson.rules === 'object') ? rulesJson.rules : rulesJson;
     if (!R || typeof R !== 'object') throw new Error('ClickerRuleEngine: invalid rules object');
 
-    /* ── 규칙의 모든 와일드카드($uid, $quizId … $other) 수집 ── */
+    /* ── RTDB 컴파일러 제약: 같은 규칙 노드에 $wildcard 자식이 2개 이상이면
+       "Cannot have multiple default rules ('$a' and '$b')" 로 배포가 거부된다. ── */
+    (function checkDupWildcards(node, p) {
+      if (!node || typeof node !== 'object' || Array.isArray(node)) return;
+      const wild = Object.keys(node).filter(function (k) { return k.charAt(0) === '$'; });
+      if (wild.length > 1) throw new Error('ClickerRuleEngine: multiple default rules (' + wild.join(', ') + ') at ' + (p || '/') + ' — RTDB cannot have multiple $wildcard siblings');
+      Object.keys(node).forEach(function (k) { if (k.charAt(0) !== '.') checkDupWildcards(node[k], p + '/' + k); });
+    })(R, '');
+
+    /* ── 규칙의 모든 와일드카드($uid, $itemId … $other) 수집 ── */
     const WILDCARDS = [];
     (function collect(node) {
       if (!node || typeof node !== 'object') return;
@@ -361,13 +411,10 @@
         isNumber() { return typeof v === 'number' && isFinite(v); },
         isString() { return typeof v === 'string'; },
         isBoolean() { return typeof v === 'boolean'; },
-        numChildren() { return (v !== null && typeof v === 'object' && !Array.isArray(v)) ? Object.keys(v).length : 0; },
         getPriority() { return null; },
-        matches(re) { return typeof v === 'string' && re.test(v); },
-        beginsWith(s) { return typeof v === 'string' && v.startsWith(s); },
-        endsWith(s) { return typeof v === 'string' && v.endsWith(s); },
-        contains(s) { return typeof v === 'string' && v.includes(s); },
       };
+      /* NOTE: intentionally NO numChildren / keys / size / matches / beginsWith / endsWith / contains
+         on the snapshot — those are not RuleDataSnapshot methods in the official RTDB Rules API. */
     }
     /* 규칙 노드 위치(pathSegs)의 data/newData 스냅샷 + before-root 스냅샷으로 평가 컨텍스트 구성 */
     function evalCtx(auth, preTree, postTree, pathSegs, now, vars) {
@@ -395,7 +442,6 @@
         ctx.now === undefined ? Date.now() : ctx.now,
       ];
       for (let i = 0; i < WILDCARDS.length; i++) args.push(vars[WILDCARDS[i]]);
-      args.push(function (s, re) { return typeof s === 'string' && re.test(s); });
       try { return fn.apply(null, args) === true; } catch (e) { return false; }
     }
 

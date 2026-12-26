@@ -26,17 +26,53 @@
     feverUntil: 0, prestigeDone: false,
     buyAmt: 1, activeEra: 'stone', filterAffordable: false, filterHideMax: false, modal: null, modalTab: null, tabs: { tasks: 'regular', themes: 'owned' },
     localKey: 'clicker_save_v1', backupSlot: null, lastWriteJson: '', isSyncing: false, syncBlocked: false, maintenance: false, freezeClicking: false, freezeLeaderboards: false, notice: '',
-    ip: '', history: [], particleTimer: null, audioCtx: null, dirtyShop: true, editing: false, localOnly: false, booted: false, lastSavedOkAt: 0, lastSaveError: ''
+    ip: '', history: [], particleTimer: null, audioCtx: null, dirtyShop: true, editing: false, localOnly: false, booted: false, lastSavedOkAt: 0, lastSaveError: '',
+    authLang: 'en', signupLang: '', signupMode: false, accountLang: '', pendingSignup: null, lastSyncText: ''
   };
 
   /* ── i18n ─────────────────────────────────────────────────────────────── */
-  function lang() { return (G.state && G.state.settings && G.state.settings.i18n) || 'en'; }
+  function lang() { return (G.state && G.state.settings && G.state.settings.i18n) || G.authLang || 'en'; }
   function t(k) { var d = window.I18N[lang()] || window.I18N.en; return d[k] !== undefined ? d[k] : (window.I18N.en[k] !== undefined ? window.I18N.en[k] : k); }
   function L(o) { if (!o) return ''; var l = lang(); return o[l] !== undefined ? o[l] : (o.en !== undefined ? o.en : o); }
+  function tr(en, ko) { return lang() === 'ko' ? ko : en; }
+  function setAuthLang(l) {
+    G.authLang = (l === 'ko') ? 'ko' : 'en';
+    try { localStorage.setItem('clicker_lang_v1', G.authLang); } catch (e) {}
+    applyI18n();
+  }
+  /* Firebase Auth sign-up password policy (Console: Notify mode, lowercase + number + special, 8–4096, uppercase NOT required) */
+  function pwPolicy(pw) {
+    pw = String(pw || '');
+    return { len: pw.length >= 8 && pw.length <= 4096, lower: /[a-z]/.test(pw), num: /[0-9]/.test(pw), special: /[^A-Za-z0-9\s]/.test(pw) };
+  }
+  function pwOk(pw) { var r = pwPolicy(pw); return r.len && r.lower && r.num && r.special; }
+  function updatePwChecklist() {
+    var box = $('pwChecklist'); if (!box) return;
+    var inp = $('authPassword'); var r = pwPolicy(inp ? inp.value : '');
+    ['len', 'lower', 'num', 'special'].forEach(function (k) {
+      var row = box.querySelector('[data-pw-rule="' + k + '"]'); if (!row) return;
+      row.classList.toggle('ok', !!r[k]); row.classList.toggle('bad', !r[k] && !!(inp && inp.value.length > 0));
+      var mark = row.querySelector('.pwMark'); if (mark) mark.textContent = r[k] ? '✓' : '○';
+    });
+  }
+  function syncAuthModeTexts() {
+    var nameEl = $('authName'), pwc = $('pwChecklist'), langSel = $('authLang');
+    if (nameEl) nameEl.classList.toggle('hidden', !G.signupMode);
+    if (pwc) pwc.classList.toggle('hidden', !G.signupMode);
+    if (langSel) { langSel.classList.toggle('hidden', !G.signupMode); langSel.value = G.signupMode ? ((G.signupLang || G.authLang) === 'ko' ? 'ko' : 'en') : (G.authLang === 'ko' ? 'ko' : 'en'); }
+    var sub = $('authSubmit'); if (sub) sub.innerHTML = '<span>' + esc(t(G.signupMode ? 'signUp' : 'signIn')) + '</span>';
+    var sw = $('authSwitchText'); if (sw) sw.textContent = t(G.signupMode ? 'authSwitchSignUp' : 'authSwitchSignIn');
+    var tg = $('btnToggleSignup'); if (tg) tg.textContent = t(G.signupMode ? 'btnToggleSignIn' : 'btnToggleSignUp');
+    var pw = $('authPassword'); if (pw) pw.setAttribute('placeholder', t(G.signupMode ? 'pwPlaceholder' : 'password'));
+    updatePwChecklist();
+  }
   function applyI18n() {
     Array.prototype.forEach.call(document.querySelectorAll('[data-i18n]'), function (el) { el.textContent = t(el.getAttribute('data-i18n')); });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-i18n-placeholder]'), function (el) { el.setAttribute('placeholder', t(el.getAttribute('data-i18n-placeholder'))); });
     $('btnLang').textContent = lang() === 'ko' ? 'English' : '한국어';
     document.documentElement.lang = lang();
+    syncAuthModeTexts();
+    var st = $('syncStatus'); if (st && !G.lastSyncText) st.textContent = t('notSynced');
   }
 
   /* ── toast / fx ────────────────────────────────────────────────────────── */
@@ -165,10 +201,12 @@
 
   function boot() {
     if (G.booted) return; G.booted = true;
+    try { var al = localStorage.getItem('clicker_lang_v1'); if (al === 'ko' || al === 'en') G.authLang = al; } catch (e) {}
     var ok = S.init();
     bindUI();
+    applyI18n();
     if (!ok) {
-      showView('authView'); authMsg('Firebase is not configured/reachable. You can play offline — progress will not sync.');
+      showView('authView'); authMsg(tr('Firebase is not configured/reachable. You can play offline — progress will not sync.', 'Firebase에 연결할 수 없습니다. 오프라인으로 플레이할 수 있으며 진행 상황은 동기화되지 않습니다.'));
       $('authLocalOnly').classList.remove('hidden');
       renderAuthLocalOnly();
       return;
@@ -185,6 +223,7 @@
   function onAuthChange(user) {
     if (!user) {
       G.user = null; detachSession();
+      G.signupMode = false;
       showView('authView'); $('userChip').classList.add('hidden'); $('btnSignOut').classList.add('hidden'); $('btnAdmin').classList.add('hidden');
       applyI18n();
       return;
@@ -214,22 +253,23 @@
         var prof = await S.get('users/' + uid).catch(function () { return null; });
         if (!prof) prof = await createProfile(user);
         G.profile = prof;
+        G.accountLang = (prof && (prof.lang === 'ko' || prof.lang === 'en')) ? prof.lang : '';
         // 4) moderation (own record readable)
         G.moderation = await S.get('userModeration/' + uid).catch(function () { return null; });
         // 5) UI chip
         renderUserChip();
         // 6) gate
         if (G.role !== 'admin') {
-          if (banned()) { showStatus('🚫', 'Banned', t('bannedMsg') + (G.moderation.banReason ? ' (' + G.moderation.banReason + ')' : '')); return; }
-          if (G.profile.status === 'pending') { showStatus('⏳', 'Waiting for approval', t('pendingMsg')); return; }
-          if (G.profile.status === 'rejected') { showStatus('⛔', 'Rejected', t('rejectedMsg')); return; }
+          if (banned()) { showStatus('🚫', tr('Banned', '차단됨'), t('bannedMsg') + (G.moderation.banReason ? ' (' + G.moderation.banReason + ')' : '')); return; }
+          if (G.profile.status === 'pending') { showStatus('⏳', t('statusWaiting'), t('pendingMsg')); return; }
+          if (G.profile.status === 'rejected') { showStatus('⛔', t('statusRejected'), t('rejectedMsg')); return; }
         }
         showView('gameView');
         await startGameSession(user);
         attachRealtime(user);
       } catch (e) {
         console.error(e);
-        showView('authView'); authMsg('Could not load your account: ' + (e && e.message ? e.message : e));
+        showView('authView'); authMsg(tr('Could not load your account: ', '계정을 불러오지 못했습니다: ') + (e && e.message ? e.message : e));
       }
     })();
   }
@@ -256,10 +296,10 @@
     mb.classList.toggle('hidden', !G.maintenance);
     var tb = $('timeoutBanner');
     var to = timedOut() ? (G.moderation.timeoutUntil - nowMs()) : 0;
-    tb.textContent = to > 0 ? ('⏱️ You are timed out for ' + Big.fmtClock(to) + (G.moderation.timeoutReason ? ' — ' + G.moderation.timeoutReason : '')) : '';
+    tb.textContent = to > 0 ? ('⏱️ ' + tr('You are timed out for ', '타임아웃 남은 시간: ') + Big.fmtClock(to) + (G.moderation.timeoutReason ? ' — ' + G.moderation.timeoutReason : '')) : '';
     tb.classList.toggle('hidden', to <= 0);
     var sb = $('spectatorBanner');
-    sb.textContent = restriction('spectator') ? '👀 Spectator mode — your clicks are disabled by an admin.' : '';
+    sb.textContent = restriction('spectator') ? tr('👀 Spectator mode — your clicks are disabled by an admin.', '👀 관전 모드 — 관리자가 클릭을 비활성화했습니다.') : '';
     sb.classList.toggle('hidden', !restriction('spectator'));
   }
 
@@ -274,13 +314,18 @@
     var adminSelf = G.role === 'admin';
     var st = (adminSelf || auto) ? 'approved' : 'pending';
     var now = nowMs();
-    var prof = { email: user.email || '', displayName: (user.email || 'player').split('@')[0].slice(0, 30) || 'player', status: st, createdAt: now, updatedAt: now };
+    var pend = G.pendingSignup || {};
+    var dn = (pend.displayName || '').slice(0, 30) || (user.email || 'player').split('@')[0].slice(0, 30) || 'player';
+    var prof = { email: user.email || '', displayName: dn, status: st, createdAt: now, updatedAt: now };
+    var pl = (pend.lang === 'ko' || pend.lang === 'en') ? pend.lang : (G.authLang === 'ko' ? 'ko' : 'en');
+    prof.lang = pl;
     if (st === 'approved') { prof.approvedAt = now; prof.approvedBy = uid; prof.selfApproved = true; }
     var updates = {};
     updates['users/' + uid] = prof;
     var key = String(user.email || '').toLowerCase().replace(/\./g, ',');
     if (key) updates['emailIndex/' + key] = { uid: uid, email: user.email || '', createdAt: now };
     try { await S.update(updates); } catch (e) { console.warn('profile create failed', e); }
+    G.pendingSignup = null;
     await S.logAccess(uid, user.email || '', G.role, 'signup', 'account created (' + st + ')', G.ip || '', deviceStr());
     return prof;
   }
@@ -303,10 +348,11 @@
     G.localKey = 'clicker_save_v1_guest';
     var raw = loadLocal();
     G.state = M.normalizeState(raw || M.defaultState());
+    if (!raw) G.state.settings.i18n = (G.authLang === 'ko') ? 'ko' : 'en';
     showView('gameView');
-    $('userChip').textContent = 'Guest (offline)'; $('userChip').classList.remove('hidden');
+    $('userChip').textContent = tr('Guest (offline)', '게스트 (오프라인)'); $('userChip').classList.remove('hidden');
     recompute(); applyTheme(); renderAll(); startLoop();
-    setSyncStatus('Offline guest — progress stays on this device', '');
+    setSyncStatus(tr('Offline guest — progress stays on this device', '오프라인 게스트 — 진행 상황은 이 기기에만 저장됩니다'), '');
   }
 
   /* ══════════════════════════════════════════════════════════════════════
@@ -326,8 +372,11 @@
     else chosen = serverN || localN || M.defaultState();
     G.state = chosen;
     G.state.device = deviceObj(); G.state.ip = G.ip || '';
-    // local prefs (i18n/sound) always from the freshest local copy
-    if (localN) { G.state.settings.i18n = localN.settings.i18n; }
+    // language: account preference (users/{uid}/lang, admin-changeable) wins; else signup choice; else freshest local copy
+    if (G.accountLang === 'ko' || G.accountLang === 'en') G.state.settings.i18n = G.accountLang;
+    else if (G.signupLang === 'ko' || G.signupLang === 'en') G.state.settings.i18n = G.signupLang;
+    else if (localN && localN.settings && (localN.settings.i18n === 'ko' || localN.settings.i18n === 'en')) G.state.settings.i18n = localN.settings.i18n;
+    if (G.signupLang) G.signupLang = '';
     // daily streak / login date (UTC day)
     var today = M.todayStr(nowMs());
     var yest = M.todayStr(nowMs() - 86400000);
@@ -347,6 +396,7 @@
       G.state.pendingOfflineScore = (G.state.pendingOfflineScore || 0) + offlineGain;
     }
     // prefetch custom item data (index → sale/assigned keys; userCustomItems → assigned)
+    G.assigned = await S.get('userCustomItems/' + uid).catch(function () { return {}; }) || {};
     await loadCustomItems();
     applyTheme(); renderAll(); startLoop();
     await S.logAccess(uid, user.email || '', G.role, 'login', 'signed in', G.ip, deviceStr());
@@ -357,9 +407,9 @@
       var amt = G.state.pendingOfflineScore;
       G.state.score += amt; G.state.lifetimeScore += amt; G.state.pendingOfflineScore = 0;
       G.session.sessionScore += amt;
-      openModal('welcome', '👋 Welcome back!', '<div class="kv"><p>Your helpers kept working while you were away.</p>' +
-        '<p>Offline earnings: <b>' + fmt(amt, notation()) + '</b> points (50% rate, capped at 8 h).</p>' +
-        '<button class="btn btn-primary btn-block" data-close="1">Collect</button></div>');
+      openModal('welcome', tr('👋 Welcome back!', '👋 다시 오신 것을 환영합니다!'), '<div class="kv"><p>' + tr('Your helpers kept working while you were away.', '자리를 비운 동안 도우미들이 계속 일하고 있었습니다.') + '</p>' +
+        '<p>' + tr('Offline earnings: ', '오프라인 수익: ') + '<b>' + fmt(amt, notation()) + '</b> ' + tr('points (50% rate, capped at 8 h).', '점 (50% 속도, 최대 8시간).') + '</p>' +
+        '<button class="btn btn-primary btn-block" data-close="1">' + t('claim') + '</button></div>');
       recompute();
     }
     // one-shot directives already waiting
@@ -374,7 +424,7 @@
       applySettingsFlags();
       if (G.settings && G.settings.saveIntervalSec && G.settings.saveIntervalSec !== prev) {
         scheduleSync(G.settings.saveIntervalSec);
-        toast('⏱️ Admin set the RTDB save interval to ' + G.saveInterval + ' s', '', 3200);
+        toast('⏱️ ' + tr('Admin set the RTDB save interval to ' + G.saveInterval + ' s', '관리자가 RTDB 저장 주기를 ' + G.saveInterval + '초로 설정했습니다'), '', 3200);
         if (G.modal === 'data') renderDataModal();
       }
       updateSyncHint();
@@ -382,7 +432,20 @@
     G.unsub.push(S.onValue('economy', function (v) { G.econ = v || {}; recompute(); refreshDynamic(); }, function () {}));
     G.unsub.push(S.onValue('userModeration/' + uid, function (v) {
       G.moderation = v || null; renderBanners();
-      if (banned()) { showStatus('🚫', 'Banned', t('bannedMsg') + (G.moderation && G.moderation.banReason ? ' (' + G.moderation.banReason + ')' : '')); }
+      if (banned()) { showStatus('🚫', tr('Banned', '차단됨'), t('bannedMsg') + (G.moderation && G.moderation.banReason ? ' (' + G.moderation.banReason + ')' : '')); }
+    }, function () {}));
+    // live profile listener — an Admin language change (users/{uid}/lang) switches the live UI immediately
+    G.unsub.push(S.onValue('users/' + uid, function (v) {
+      if (!v) return;
+      var prevName = G.profile && G.profile.displayName;
+      G.profile = v;
+      if (v.displayName !== prevName) renderUserChip();
+      if ((v.lang === 'ko' || v.lang === 'en') && v.lang !== lang()) {
+        G.state.settings.i18n = v.lang; G.accountLang = v.lang; G.authLang = v.lang;
+        try { localStorage.setItem('clicker_lang_v1', v.lang); } catch (e0) {}
+        saveLocal(); applyI18n(); renderAll(); if (G.modal) renderModalBody();
+        toast(tr('🌐 Language changed by admin: English', '🌐 관리자가 언어를 변경했습니다: 한국어'), '', 3000);
+      }
     }, function () {}));
     G.unsub.push(S.onValue('saves/' + uid, function (v) {
       if (!v) return; // missing/denied
@@ -391,9 +454,19 @@
       var localJson = JSON.stringify(stripTransient(G.state));
       if (JSON.stringify(stripTransient(incoming)) === localJson) return;
       if (incoming.updatedAt > G.state.updatedAt || Math.abs(incoming.updatedAt - G.state.updatedAt) <= 5 && incoming.score !== G.state.score) {
+        var beforeLang = lang();
         var keepIp = G.state.ip; G.state = incoming; G.state.ip = keepIp || incoming.ip; G.state.device = deviceObj();
+        // the account language (users/{uid}/lang) stays authoritative over a stale save copy
+        if (G.accountLang === 'ko' || G.accountLang === 'en') G.state.settings.i18n = G.accountLang;
         recompute(); refreshDynamic();
+        if (lang() !== beforeLang) { applyI18n(); renderAll(); }
         if (G.modal === 'data') renderDataModal();
+      } else if (incoming.settings && (incoming.settings.i18n === 'ko' || incoming.settings.i18n === 'en') && incoming.settings.i18n !== G.state.settings.i18n) {
+        // admin changed only the save's language leaf → apply it live (unless it conflicts with the account preference users/{uid}/lang)
+        if (!G.accountLang || incoming.settings.i18n === G.accountLang) {
+          G.state.settings.i18n = incoming.settings.i18n;
+          applyI18n(); renderAll(); if (G.modal) renderModalBody();
+        }
       }
     }, function () {}));
     G.unsub.push(S.onValue('customItemIndex', async function (index) {
@@ -416,7 +489,12 @@
   async function loadCustomItems() {
     // fetch defs for every key referenced by the public index or my assignments
     var keys = {};
-    Object.keys(G.customIndex || {}).forEach(function (k) { var e = G.customIndex[k]; if (e && e.deleted !== true) keys[k] = true; });
+    Object.keys(G.customIndex || {}).forEach(function (k) {
+      var e = G.customIndex[k]; if (!e || e.deleted === true) return;
+      // assigned items are only readable when granted to me (userCustomItems/{uid}) — skip others
+      if (e.mode === 'assigned' && !(G.assigned && G.assigned[k] && G.assigned[k].deleted !== true)) return;
+      keys[k] = true;
+    });
     Object.keys(G.assigned || {}).forEach(function (k) { var a = G.assigned[k]; if (a && a.deleted !== true) keys[k] = true; });
     var ids = Object.keys(keys).filter(function (id) { return !G.customDefs[id] || G.customDefs[id]._stale; });
     for (var i = 0; i < ids.length; i++) {
@@ -445,7 +523,7 @@
   function applyLowPower(on, silent) {
     if (G.state) G.state.settings.lowPower = !!on;
     document.body.classList.toggle('low-power', !!on);
-    if (!silent) toast(on ? '🔋 Low-power mode ON (fewer animations)' : '⚡ Low-power mode OFF');
+    if (!silent) toast(on ? tr('🔋 Low-power mode ON (fewer animations)', '🔋 저전력 모드 켜짐 (애니메이션 최소화)') : tr('⚡ Low-power mode OFF', '⚡ 저전력 모드 꺼짐'));
     if (G.tickTimer) { clearInterval(G.tickTimer); G.tickTimer = null; }
     if (G.booted && G.state) G.tickTimer = setInterval(tick, on ? 250 : 100);
   }
@@ -520,7 +598,7 @@
         var prev = G.bestSplits && G.bestSplits[g.key];
         G.session.splits[g.key] = ms;
         G.state.splits[g.key] = ms;
-        if (prev && prev > ms) toast('🏆 ' + g.key + ' reached — new PB split ' + Big.fmtDuration(ms) + ' (' + Big.fmtDuration(prev - ms) + ' faster)');
+        if (prev && prev > ms) toast('🏆 ' + g.key + tr(' reached — new PB split ', ' 달성 — 신기록 스플릿 ') + Big.fmtDuration(ms) + ' (' + Big.fmtDuration(prev - ms) + tr(' faster', ' 단축') + ')');
       }
     });
   }
@@ -530,7 +608,7 @@
     newly.forEach(function (id) {
       G.state.achievements[id] = nowMs();
       var a = window.ACHIEVEMENTS.filter(function (x) { return x.id === id; })[0];
-      if (a) toast('🎖️ Achievement unlocked: ' + L(a), 'ok');
+      if (a) toast('🎖️ ' + tr('Achievement unlocked: ', '업적 달성: ') + L(a), 'ok');
     });
     updateBadges();
   }
@@ -557,7 +635,7 @@
       G.event.lastCandyAt = now;
       spawnFloater('candy', '🍬', function (el) {
         G.state.eventCurrency = (G.state.eventCurrency || 0) + 1;
-        el.remove(); toast('🍬 +1 event candy'); updateHud();
+        el.remove(); toast('🍬 ' + tr('+1 event candy', '이벤트 캔디 +1')); updateHud();
       }, 8000);
     }
     // boss (bossRush flag)
@@ -578,7 +656,7 @@
       var jackpot = Math.max(d.manualCPS * 30, d.autoCPS * 45, 100);
       addScore(jackpot);
       G.event.golden = null; e.remove();
-      burst('🌟', 16); toast('🌟 GOLDEN SPACEBAR! +' + fmt(jackpot, notation()), 'ok'); beep('claim');
+      burst('🌟', 16); toast('🌟 ' + tr('GOLDEN SPACEBAR! +', '황금 스페이스바! +') + fmt(jackpot, notation()), 'ok'); beep('claim');
     }, 12000);
     g.el = el;
     setTimeout(function () { if (G.event.golden === g) removeGolden(); }, 12000);
@@ -598,7 +676,7 @@
       var d = G.derived; var reward = Math.max(500, d.autoCPS * 90 + d.manualCPS * 120);
       addScore(reward);
       G.state.stardust = (G.state.stardust || 0) + (G.state.lifetimeScore >= window.STARDUST_UNLOCK ? 10 : 0);
-      burst('💥', 18); toast('🐲 Boss defeated! +' + fmt(reward, notation()), 'ok'); beep('claim');
+      burst('💥', 18); toast('🐲 ' + tr('Boss defeated! +', '보스 처치! +') + fmt(reward, notation()), 'ok'); beep('claim');
       endBoss();
     } else updateBossBar();
   }
@@ -606,7 +684,7 @@
   function updateBossBar() {
     var b = G.event.boss; if (!b) return;
     var pct = Math.max(0, Math.min(100, (b.hp / b.maxHp) * 100));
-    $('bossFill').style.width = pct + '%'; $('bossLabel').textContent = 'BOSS ' + Math.ceil(pct) + '%';
+    $('bossFill').style.width = pct + '%'; $('bossLabel').textContent = tr('BOSS ', '보스 ') + Math.ceil(pct) + '%';
   }
 
   function checkGiftDrop() {
@@ -615,7 +693,7 @@
     if (G.state.giftTree.gifts[gd.id]) return;
     if (Object.keys(G.state.giftTree.gifts).length >= G.state.giftTree.cap) return;
     G.state.giftTree.gifts[gd.id] = { from: String(gd.from || 'admin').slice(0, 40), at: gd.at, opened: false, value: Number(gd.value) || 5, emoji: String(gd.emoji || '🎁').slice(0, 8) };
-    toast('🎁 A gift drop from Admin arrived!', 'ok'); updateBadges();
+    toast('🎁 ' + tr('A gift drop from Admin arrived!', '관리자로부터 선물이 도착했습니다!'), 'ok'); updateBadges();
   }
 
   function addScore(v) {
@@ -630,8 +708,8 @@
     if (!G.state || !G.derived) return;
     var blocked = clickingBlocked();
     if (blocked === 'maintenance') { toast('🛠️ ' + t('maintenanceMsg'), 'warn'); return; }
-    if (blocked === 'frozen') { toast('❄️ Clicking is frozen by the admin right now.', 'warn'); return; }
-    if (blocked === 'spectator') { toast('👀 Spectator mode', 'warn'); return; }
+    if (blocked === 'frozen') { toast('❄️ ' + tr('Clicking is frozen by the admin right now.', '지금은 관리자가 클릭을 동결했습니다.'), 'warn'); return; }
+    if (blocked === 'spectator') { toast('👀 ' + tr('Spectator mode', '관전 모드'), 'warn'); return; }
     if (blocked === 'banned') return;
     var now = nowMs();
     // silent rate-limit (Slow Mode): admin-set max clicks per second — extra clicks are ignored quietly
@@ -697,7 +775,7 @@
     if (layer.querySelectorAll('.popup.fx').length > 24) return;
     var el = document.createElement('span');
     el.className = 'popup fx' + (isCrit ? ' crit' : '');
-    el.textContent = (isCrit ? 'CRIT +' : '+') + fmt(value, notation()) + (star ? ' ✨' : '');
+    el.textContent = (isCrit ? tr('CRIT +', '치명타 +') : '+') + fmt(value, notation()) + (star ? ' ✨' : '');
     el.style.left = (x !== undefined ? x + 'px' : (30 + Math.random() * 40) + '%');
     el.style.top = (y !== undefined ? y + 'px' : (40 + Math.random() * 30) + '%');
     layer.appendChild(el);
@@ -705,7 +783,7 @@
   }
 
   /* ── shop buying ──────────────────────────────────────────────────────── */
-  function canBuy() { if (restriction('lockShop')) { toast('🔒 The shop is locked by an admin for your account.', 'warn'); return false; } return true; }
+  function canBuy() { if (restriction('lockShop')) { toast('🔒 ' + tr('The shop is locked by an admin for your account.', '관리자가 이 계정의 상점을 잠갔습니다.'), 'warn'); return false; } return true; }
   function eraUnlocked(eraId) {
     var e = window.ERA_MAP[eraId]; if (!e) return false;
     if (G.econ && G.econ.tierLocks && G.econ.tierLocks[eraId] === true) return false;
@@ -718,7 +796,7 @@
   function buyItem(id, amtOpt) {
     if (!canBuy()) return false;
     var it = window.CATALOG_MAP[id]; if (!it || itemLocked(it)) return false;
-    if (!eraUnlocked(it.era)) { toast('🔒 Locked era', 'warn'); return false; }
+    if (!eraUnlocked(it.era)) { toast('🔒 ' + tr('Locked era', '잠긴 시대'), 'warn'); return false; }
     var owned = G.state.owned[id] || 0;
     if (owned >= it.maxOwned) return false;
     var amt = amtOpt || G.buyAmt;
@@ -751,7 +829,7 @@
     if (price > G.state.score) return false;
     G.state.score -= price; G.state.customOwned[id] = owned + 1;
     recompute(); afterPurchase(); beep('buy');
-    toast('✨ Bought ' + (def.emoji || '✨') + ' ' + def.name, 'ok');
+    toast('✨ ' + tr('Bought ', '구매 완료: ') + (def.emoji || '✨') + ' ' + def.name, 'ok');
     return true;
   }
   function afterPurchase() {
@@ -765,7 +843,7 @@
     if (e.cost > G.state.score) return false;
     G.state.score -= e.cost; G.state.epics[id] = nowMs();
     recompute(); afterPurchase(); burst(e.icon, 16); beep('claim');
-    toast('🏆 EPIC UNLOCKED: ' + L(e) + ' — ×' + e.mult + ' all CPS forever!', 'ok', 3600);
+    toast('🏆 ' + tr('EPIC UNLOCKED: ', '에픽 해금: ') + L(e) + ' — ×' + e.mult + tr(' all CPS forever!', ' 모든 CPS 영구 배수!'), 'ok', 3600);
     if (G.modal === 'epics') renderModalBody();
     return true;
   }
@@ -773,7 +851,7 @@
   /* ── Stardust Universe ────────────────────────────────────────────────── */
   function stardustUnlocked() { return G.state.lifetimeScore >= window.STARDUST_UNLOCK; }
   function switchUniverse(u) {
-    if (u === 'stardust' && !stardustUnlocked()) { toast('🔒 Reach ' + fmt(window.STARDUST_UNLOCK, notation()) + ' lifetime score to open the wormhole.', 'warn'); return; }
+    if (u === 'stardust' && !stardustUnlocked()) { toast('🔒 ' + tr('Reach ' + fmt(window.STARDUST_UNLOCK, notation()) + ' lifetime score to open the wormhole.', '웜홀을 열려면 누적 점수 ' + fmt(window.STARDUST_UNLOCK, notation()) + '이 필요합니다.'), 'warn'); return; }
     G.state.currentUniverse = u; recompute(); applyTheme(); refreshDynamic();
   }
   function genCost(g, owned) { return g.cost * Math.pow(1.15, owned); }
@@ -799,11 +877,11 @@
     else { if (cost > G.state.stardust) return false; G.state.stardust -= cost; }
     G.state.upgrades[id] = lvl + 1;
     recompute(); afterPurchase(); beep('claim');
-    if (id === 'forge') toast('🔥 Star Forge Lv.' + (lvl + 1) + ' — Stardust output boosted');
+    if (id === 'forge') toast('🔥 ' + tr('Star Forge Lv.', '별의 용광로 Lv.') + (lvl + 1) + tr(' — Stardust output boosted', ' — 스타더스트 생산량 증가'));
     return true;
   }
   function applyPrestige() {
-    if (!stardustUnlocked() || !prestigeReady()) { toast('♾️ Prestige needs ' + fmt(C.prestigeReq(G.state.prestiges), notation()) + ' lifetime score.', 'warn'); return false; }
+    if (!stardustUnlocked() || !prestigeReady()) { toast('♾️ ' + tr('Prestige needs ' + fmt(C.prestigeReq(G.state.prestiges), notation()) + ' lifetime score.', '환생에는 누적 점수 ' + fmt(C.prestigeReq(G.state.prestiges), notation()) + '이 필요합니다.'), 'warn'); return false; }
     G.backupSlot = JSON.parse(JSON.stringify(G.state)); // 1-slot rollback backup
     var keep = { version: 1, lifetimeScore: G.state.lifetimeScore, totalManualClicks: G.state.totalManualClicks, peakManualCPS: G.state.peakManualCPS, peakCPS: G.state.peakCPS, best10sBurstCPS: G.state.best10sBurstCPS,
       personalManualMult: G.state.personalManualMult, personalAutoMult: G.state.personalAutoMult, personalGlobalMult: G.state.personalGlobalMult,
@@ -820,7 +898,7 @@
     G.state = M.normalizeState(keep);
     if (stardustUnlocked()) { var grant = 25 * G.state.prestiges; G.state.stardust += grant; G.state.lifetimeStardust += grant; }
     recompute(); applyTheme(); renderAll(); closeModal(); beep('claim'); burst('♾️', 18);
-    toast('♾️ Prestige #' + G.state.prestiges + ' — permanent CPS bonus ×' + G.derived.prestigeMult.toFixed(2) + '!', 'ok', 3600);
+    toast('♾️ ' + tr('Prestige #', '환생 #') + G.state.prestiges + tr(' — permanent CPS bonus ×', ' — 영구 CPS 보너스 ×') + G.derived.prestigeMult.toFixed(2) + '!', 'ok', 3600);
     doSync('prestige');
     return true;
   }
@@ -836,7 +914,7 @@
     G.syncTimer = setInterval(function () { doSync('auto'); }, v * 1000);
     updateSyncHint();
   }
-  function updateSyncHint() { var el = $('syncHint'); if (el) el.textContent = '· every ' + G.saveInterval + ' s'; }
+  function updateSyncHint() { var el = $('syncHint'); if (el) el.textContent = tr('· every ' + G.saveInterval + ' s', '· 매 ' + G.saveInterval + '초'); }
 
   function buildSavePayload() {
     var s = M.normalizeState(G.state);
@@ -852,13 +930,13 @@
     if (!G.state || G.guest || !G.user) return { ok: false, reason: 'guest' };
     if (G.isSyncing) return { ok: false, reason: 'busy' };
     if (!isAdmin()) {
-      if (banned()) { setSyncStatus('Banned — save blocked', 'err'); return { ok: false, reason: 'banned' }; }
-      if (G.maintenance) { setSyncStatus('Maintenance — read only', 'busy'); return { ok: false, reason: 'maintenance' }; }
-      if (restriction('spectator')) { setSyncStatus('Spectator — save blocked', 'busy'); return { ok: false, reason: 'spectator' }; }
-      if (reason === 'auto' && restriction('disableAutoSave')) { setSyncStatus('Auto-save disabled by admin', 'busy'); return { ok: false, reason: 'disabled' }; }
-      if (G.freezeClicking) { setSyncStatus('Clicking frozen — save paused', 'busy'); return { ok: false, reason: 'frozen' }; }
+      if (banned()) { setSyncStatus(tr('Banned — save blocked', '차단됨 — 저장 차단'), 'err'); return { ok: false, reason: 'banned' }; }
+      if (G.maintenance) { setSyncStatus(tr('Maintenance — read only', '점검 중 — 읽기 전용'), 'busy'); return { ok: false, reason: 'maintenance' }; }
+      if (restriction('spectator')) { setSyncStatus(tr('Spectator — save blocked', '관전 모드 — 저장 차단'), 'busy'); return { ok: false, reason: 'spectator' }; }
+      if (reason === 'auto' && restriction('disableAutoSave')) { setSyncStatus(tr('Auto-save disabled by admin', '관리자가 자동 저장을 비활성화함'), 'busy'); return { ok: false, reason: 'disabled' }; }
+      if (G.freezeClicking) { setSyncStatus(tr('Clicking frozen — save paused', '클릭 동결 — 저장 일시정지'), 'busy'); return { ok: false, reason: 'frozen' }; }
     }
-    G.isSyncing = true; setSyncStatus('Syncing…', 'busy');
+    G.isSyncing = true; setSyncStatus(tr('Syncing…', '동기화 중…'), 'busy');
     var uid = G.user.uid;
     try {
       var p = buildSavePayload();
@@ -875,7 +953,7 @@
           await S.set('leaderboard/' + uid, { uid: uid, name: name, score: G.state.lifetimeScore, lifetimeScore: G.state.lifetimeScore, manualCPS: G.derived.manualCPS, autoCPS: G.derived.autoCPS, stardust: G.state.stardust || 0, updatedAt: p.now, hidden: false, dq: false, pinned: false, flagged: false });
         }
       } catch (eL) { if (!(eL && eL.code === 'PERMISSION_DENIED')) console.warn('leaderboard write failed', eL); }
-      setSyncStatus('Saved ' + new Date(p.now).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + ' · ' + (reason || 'manual'), 'ok');
+      setSyncStatus(tr('Saved ', '저장됨 ') + new Date(p.now).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + ' · ' + tr(({ manual: 'manual', auto: 'auto', lang: 'language', logout: 'logout', visibility: 'visibility', prestige: 'prestige' })[reason] || (reason || 'manual'), ({ manual: '수동', auto: '자동', lang: '언어', logout: '로그아웃', visibility: '화면 숨김', prestige: '환생' })[reason] || (reason || '수동')), 'ok');
       saveLocal();
       G.isSyncing = false;
       return { ok: true };
@@ -883,12 +961,13 @@
       G.isSyncing = false;
       var code = e && e.code ? e.code : '';
       G.lastSaveError = code || (e && e.message) || 'error';
-      if (code === 'PERMISSION_DENIED') { G.syncBlocked = true; setSyncStatus('Write blocked by rules (' + (reason || 'sync') + ')', 'err'); }
-      else setSyncStatus('Sync failed: ' + G.lastSaveError, 'err');
+      if (code === 'PERMISSION_DENIED') { G.syncBlocked = true; setSyncStatus(tr('Write blocked by rules (', '규칙에 의해 쓰기 차단 (') + (reason || 'sync') + ')', 'err'); }
+      else setSyncStatus(tr('Sync failed: ', '동기화 실패: ') + G.lastSaveError, 'err');
       return { ok: false, error: G.lastSaveError, code: code };
     }
   }
   function setSyncStatus(text, cls) {
+    G.lastSyncText = text || '';
     var st = $('syncStatus'); if (st) st.textContent = text;
     var dot = $('syncDot'); if (dot) dot.className = 'dot' + (cls ? ' ' + cls : '');
   }
@@ -899,11 +978,11 @@
     var type = d.directive, msg = d.message || '';
     var uid = G.user && G.user.uid; if (!uid) return;
     try {
-      if (type === 'toast') toast('📢 Admin: ' + msg, 'warn', 5000);
-      else if (type === 'modal') openModal('directive', '📢 Message from the Admin', '<div class="kv"><p>' + esc(msg) + '</p><button class="btn btn-primary btn-block" data-close="1">OK</button></div>');
-      else if (type === 'golden') { spawnGolden(); if (msg) toast('📢 Admin: ' + msg); }
-      else if (type === 'boss') { spawnBoss(); if (msg) toast('📢 Admin: ' + msg); }
-      else if (type === 'meteor') { var g = Math.max(10, G.derived.stardustPerPress * 20); G.state.stardust += g; G.state.lifetimeStardust += g; burst('☄️', 12); toast('☄️ Meteor shower! +' + fmt(g, notation()) + ' Stardust'); }
+      if (type === 'toast') toast('📢 ' + tr('Admin: ', '관리자: ') + msg, 'warn', 5000);
+      else if (type === 'modal') openModal('directive', '📢 ' + tr('Message from the Admin', '관리자 메시지'), '<div class="kv"><p>' + esc(msg) + '</p><button class="btn btn-primary btn-block" data-close="1">' + t('ok') + '</button></div>');
+      else if (type === 'golden') { spawnGolden(); if (msg) toast('📢 ' + tr('Admin: ', '관리자: ') + msg); }
+      else if (type === 'boss') { spawnBoss(); if (msg) toast('📢 ' + tr('Admin: ', '관리자: ') + msg); }
+      else if (type === 'meteor') { var g = Math.max(10, G.derived.stardustPerPress * 20); G.state.stardust += g; G.state.lifetimeStardust += g; burst('☄️', 12); toast('☄️ ' + tr('Meteor shower! +', '유성우! +') + fmt(g, notation()) + ' ' + t('stardustTab')); }
       else if (type === 'fever') { G.feverUntil = nowMs() + 15000; recompute(); if (msg) toast('🔥 ' + msg); }
       else if (type === 'gift') { var gid = 'adm-' + (d.at || nowMs()); if (!G.state.giftTree.gifts[gid]) G.state.giftTree.gifts[gid] = { from: d.issuedBy || 'admin', at: d.at || nowMs(), opened: false, value: 5, emoji: '🎁' }; updateBadges(); if (msg) toast('🎁 ' + msg); }
       else if (type === 'refresh') { setTimeout(function () { location.reload(); }, 150); }
@@ -935,7 +1014,7 @@
     $('wormholeLock').textContent = unlocked ? '🌀' : '🔒';
     document.body.classList.toggle('uni-stardust', u === 'stardust' && unlocked);
     $('stardustSection').classList.toggle('hidden', !unlocked);
-    $('spacebarText').textContent = (u === 'stardust' && unlocked) ? 'SPACEBAR · ✨ STARDUST' : 'SPACEBAR';
+    $('spacebarText').textContent = (u === 'stardust' && unlocked) ? (t('spacebar') + ' · ✨ ' + t('stardustTab')) : t('spacebar');
   }
 
   function updateHud() {
@@ -946,7 +1025,7 @@
     $('statAuto').textContent = f(d.autoCPS);
     $('statManual').textContent = f(d.manualCPS);
     $('statStardust').textContent = f(s.stardust || 0);
-    $('statStardustRate').textContent = '+' + f(d.stardustRate) + '/s · press +' + f(d.stardustPerPress);
+    $('statStardustRate').textContent = '+' + f(d.stardustRate) + '/s · ' + tr('press', '클릭') + ' +' + f(d.stardustPerPress);
     $('statPlaytime').textContent = Big.fmtDuration(s.playtimeSeconds * 1000);
     $('statStreak').textContent = s.dailyStreak;
     $('cpsAutoVal').textContent = d.autoCPS < 1000 ? d.autoCPS.toFixed(3) : f(d.autoCPS);
@@ -958,7 +1037,7 @@
     $('feverBar').classList.toggle('hidden', feverLeft <= 0);
     if (feverLeft > 0) { $('feverMultVal').textContent = d.feverMult; $('feverClock').textContent = Big.fmtClock(feverLeft); $('feverTimeClock').textContent = Big.fmtClock(feverLeft); }
     // title
-    document.title = f(s.score) + ' ⚡ SPACEBAR CLICKER';
+    document.title = f(s.score) + ' ⚡ ' + t('title');
     // golden/boss extras
     if (G.event.boss) updateBossBar();
   }
@@ -968,7 +1047,7 @@
     var heat = Math.min(1, G.combo.count / 50);
     var mult = 1 + comboPower * heat;
     $('comboFill').style.width = (heat * 100).toFixed(1) + '%';
-    $('comboText').textContent = 'COMBO ×' + mult.toFixed(2) + (G.combo.count > 1 ? ' · ' + G.combo.count + ' taps' : '');
+    $('comboText').textContent = tr('COMBO', '콤보') + ' ×' + mult.toFixed(2) + (G.combo.count > 1 ? ' · ' + G.combo.count + tr(' taps', ' 탭') : '');
   }
 
   function renderEraTabs() {
@@ -1003,7 +1082,7 @@
     var html = '';
     if (!unlocked) {
       var e = window.ERA_MAP[era];
-      html += '<div class="shopCard locked"><div class="ico">🔒</div><div><h4>' + e.icon + ' ' + esc(L(e)) + '</h4><div class="desc">Locked — reach <b>' + f(e.unlockAt) + '</b> lifetime score to unlock this era. (You have ' + f(G.state.lifetimeScore) + ')</div></div></div>';
+      html += '<div class="shopCard locked"><div class="ico">🔒</div><div><h4>' + e.icon + ' ' + esc(L(e)) + '</h4><div class="desc">' + tr('Locked — reach ', '잠김 — 누적 점수 ') + '<b>' + f(e.unlockAt) + '</b> ' + tr('lifetime score to unlock this era. (You have ' + f(G.state.lifetimeScore) + ')', '가 되면 이 시대가 열립니다. (현재 ' + f(G.state.lifetimeScore) + ')') + '</div></div></div>';
     }
     items.forEach(function (it) {
       var locked = !unlocked || itemLocked(it);
@@ -1019,27 +1098,27 @@
       if (G.filterHideMax && maxed) return;
       var share = 0; var totalAuto = d.autoCPSBase || 0;
       if (it.cps > 0 && d.rawAuto > 0) share = Math.min(100, (it.cps * owned / ((d.rawAuto + (d.autoCPSBase - d.rawAuto)) || 1)) * 100);
-      var gainTxt = it.mult > 0 ? ('×' + it.mult + ' ALL clicks') : ('+' + f(it.cps) + '/s each');
-      var totalGain = it.mult > 0 ? '' : (' · total +' + f(toN(Big.mul(B(it.cps), B(owned)))) + '/s');
+      var gainTxt = it.mult > 0 ? ('×' + it.mult + ' ' + tr('ALL clicks', '모든 클릭')) : ('+' + f(it.cps) + '/s ' + tr('each', '개당'));
+      var totalGain = it.mult > 0 ? '' : (' · ' + tr('total', '합계') + ' +' + f(toN(Big.mul(B(it.cps), B(owned)))) + '/s');
       var roi = (it.cps > 0 && cost > 0) ? Big.fmtDuration((cost / Math.max(1e-12, it.cps * (d.autoCPS / Math.max(1e-12, d.autoCPSBase)))) * 1000) : '';
       html += '<div class="shopCard' + (locked ? ' locked' : '') + (maxed ? ' maxed' : '') + (owned > 0 ? ' owned' : '') + '" data-item="' + it.id + '">' +
         '<div class="ico">' + it.icon + '</div><div>' +
         '<h4>' + esc(L(it)) + (owned > 0 ? ' <span class="ownedBadge">×' + owned + '</span>' : '') +
-        (bestId === it.id && !locked ? ' <span class="tagBest">BEST ROI</span>' : '') +
-        (it.mult > 0 ? ' <span class="rarity rarity-legendary">MULTIPLIER</span>' : '') +
-        (locked ? ' <span class="tagLock">🔒 locked</span>' : '') + '</h4>' +
-        '<div class="desc">' + (it.mult > 0 ? esc(it.desc || it.descEn || '') : (esc(L({ en: it.descEn, ko: '' })) || '')) + '</div>' +
-        '<div class="statRow"><span>+' + esc(gainTxt.replace('+', '')) + '</span><span>total <b>' + (it.mult ? ('×' + Math.pow(it.mult, owned + (can ? 1 : 0))) : ('+' + f(toN(Big.mul(B(it.cps), B(owned))) ) + '/s')) + '</b></span>' +
+        (bestId === it.id && !locked ? ' <span class="tagBest">' + tr('BEST ROI', '최고 효율') + '</span>' : '') +
+        (it.mult > 0 ? ' <span class="rarity rarity-legendary">' + tr('MULTIPLIER', '배수 아이템') + '</span>' : '') +
+        (locked ? ' <span class="tagLock">🔒 ' + tr('locked', '잠김') + '</span>' : '') + '</h4>' +
+        '<div class="desc">' + (it.mult > 0 ? esc(tr(it.desc || it.descEn || '', it.descKo || it.desc || '')) : (esc(L({ en: it.descEn, ko: it.descKo || it.descEn })) || '')) + '</div>' +
+        '<div class="statRow"><span>+' + esc(gainTxt.replace('+', '')) + '</span><span>' + tr('total', '합계') + ' <b>' + (it.mult ? ('×' + Math.pow(it.mult, owned + (can ? 1 : 0))) : ('+' + f(toN(Big.mul(B(it.cps), B(owned))) ) + '/s')) + '</b></span>' +
         (roi ? '<span>ROI <b>' + roi + '</b></span>' : '') + '</div>' +
-        '<div class="contribBar" title="Share of your auto CPS"><div style="width:' + share.toFixed(1) + '%"></div></div>' +
+        '<div class="contribBar" title="' + tr('Share of your auto CPS', '자동 CPS 기여율') + '"><div style="width:' + share.toFixed(1) + '%"></div></div>' +
         '<button type="button" class="buyBtn" data-buy="' + it.id + '"' + (can ? '' : ' disabled') + '>' +
-        (maxed ? 'MAXED (' + owned + ')' : (restriction('lockShop') ? '🔒 Shop locked' : (it.mult > 0 ? 'Buy ×1 — ' : ('Buy ×' + n + ' — ')) + f(cost) + (locked ? ' (locked)' : ''))) + '</button>' +
+        (maxed ? tr('MAXED (', '최대 (') + owned + ')' : (restriction('lockShop') ? '🔒 ' + tr('Shop locked', '상점 잠김') : (it.mult > 0 ? tr('Buy ×1 — ', '×1 구매 — ') : (tr('Buy ×', '구매 ×') + n + ' — ')) + f(cost) + (locked ? ' ' + tr('(locked)', '(잠김)') : ''))) + '</button>' +
         '</div></div>';
     });
     list.innerHTML = html;
     $('shopEmpty').classList.toggle('hidden', html !== '');
     var e2 = window.ERA_MAP[era]; var next = window.ERAS[window.ERAS.indexOf(e2) + 1];
-    $('earaProgress').textContent = next ? ('· next era ' + next.icon + ' ' + L(next) + ' at ' + f(next.unlockAt)) : '· final era';
+    $('earaProgress').textContent = next ? ('· ' + tr('next era ', '다음 시대 ') + next.icon + ' ' + L(next) + ' ' + tr('at ', '— ') + f(next.unlockAt)) : tr('· final era', '· 마지막 시대');
   }
 
   function updateBuyButtons() {
@@ -1078,10 +1157,10 @@
       var can = own < max && price <= G.state.score && !restriction('lockShop');
       html += '<div class="shopCard" data-custom="' + esc(def.id) + '">' +
         '<div class="ico">' + esc(def.emoji || '✨') + '</div><div>' +
-        '<h4>' + esc(def.name) + ' <span class="badgeSale">판매 중 · FOR SALE</span> <span class="rarity rarity-' + esc(def.rarity || 'common') + '">' + esc(def.rarity || 'common') + '</span>' + (own > 0 ? ' <span class="ownedBadge">×' + own + '</span>' : '') + '</h4>' +
+        '<h4>' + esc(def.name) + ' <span class="badgeSale">판매 중 · FOR SALE</span> <span class="rarity rarity-' + esc(def.rarity || 'common') + '">' + esc(t('rarity' + (def.rarity || 'common').charAt(0).toUpperCase() + (def.rarity || 'common').slice(1))) + '</span>' + (own > 0 ? ' <span class="ownedBadge">×' + own + '</span>' : '') + '</h4>' +
         '<div class="desc">' + esc(def.description || '') + '</div>' +
         '<div class="statRow">' + customStatsHtml(def) + '</div>' +
-        '<button type="button" class="buyBtn" data-buy-custom="' + esc(def.id) + '"' + (can ? '' : ' disabled') + '>' + (own >= max ? 'MAXED (' + own + '/' + max + ')' : 'Buy — ' + f(price) + (own > 0 ? ' · ' + own + '/' + max : '')) + '</button>' +
+        '<button type="button" class="buyBtn" data-buy-custom="' + esc(def.id) + '"' + (can ? '' : ' disabled') + '>' + (own >= max ? tr('MAXED (', '최대 (') + own + '/' + max + ')' : tr('Buy — ', '구매 — ') + f(price) + (own > 0 ? ' · ' + own + '/' + max : '')) + '</button>' +
         '</div></div>';
     });
     // assigned items
@@ -1091,10 +1170,10 @@
       if (a.source === 'assign' || def.mode === 'assigned' || def.mode === 'sale') {
         html += '<div class="shopCard" data-custom="' + esc(id) + '">' +
           '<div class="ico">' + esc(def.emoji || '✨') + '</div><div>' +
-          '<h4>' + esc(def.name) + ' <span class="badgeAssigned">할당됨 · ASSIGNED</span> <span class="rarity rarity-' + esc(def.rarity || 'common') + '">' + esc(def.rarity || 'common') + '</span> <span class="ownedBadge">×' + a.count + '</span></h4>' +
+          '<h4>' + esc(def.name) + ' <span class="badgeAssigned">할당됨 · ASSIGNED</span> <span class="rarity rarity-' + esc(def.rarity || 'common') + '">' + esc(t('rarity' + (def.rarity || 'common').charAt(0).toUpperCase() + (def.rarity || 'common').slice(1))) + '</span> <span class="ownedBadge">×' + a.count + '</span></h4>' +
           '<div class="desc">' + esc(def.description || '') + '</div>' +
           '<div class="statRow">' + customStatsHtml(def, a.count) + '</div>' +
-          '<div class="statRow"><span>Granted by <b>' + esc(a.grantedBy || 'admin') + '</b> · ' + new Date(a.grantedAt || nowMs()).toLocaleDateString() + '</span></div>' +
+          '<div class="statRow"><span>' + tr('Granted by ', '지급자 ') + '<b>' + esc(a.grantedBy || 'admin') + '</b> · ' + new Date(a.grantedAt || nowMs()).toLocaleDateString() + '</span></div>' +
           '</div></div>';
       }
     });
@@ -1104,9 +1183,9 @@
   function customStatsHtml(def, count) {
     var c = count || 1;
     var parts = [];
-    if (def.manualCpsFlat || def.manualCpsPct) parts.push('Manual: <b>+' + f((def.manualCpsFlat || 0) * c) + '</b>' + (def.manualCpsPct ? ' & <b>+' + (def.manualCpsPct * c) + '%</b>' : ''));
-    if (def.autoCpsFlat || def.autoCpsPct) parts.push('Auto: <b>+' + f((def.autoCpsFlat || 0) * c) + '/s</b>' + (def.autoCpsPct ? ' & <b>+' + (def.autoCpsPct * c) + '%</b>' : ''));
-    if (!parts.length) parts.push('No CPS bonus');
+    if (def.manualCpsFlat || def.manualCpsPct) parts.push(tr('Manual', '수동') + ': <b>+' + f((def.manualCpsFlat || 0) * c) + '</b>' + (def.manualCpsPct ? ' & <b>+' + (def.manualCpsPct * c) + '%</b>' : ''));
+    if (def.autoCpsFlat || def.autoCpsPct) parts.push(tr('Auto', '자동') + ': <b>+' + f((def.autoCpsFlat || 0) * c) + '/s</b>' + (def.autoCpsPct ? ' & <b>+' + (def.autoCpsPct * c) + '%</b>' : ''));
+    if (!parts.length) parts.push(tr('No CPS bonus', 'CPS 보너스 없음'));
     return parts.map(function (p) { return '<span>' + p + '</span>'; }).join('');
   }
 
@@ -1120,15 +1199,15 @@
       var cur = u.currency === 'score' ? G.state.score : G.state.stardust;
       var can = !maxed && cost <= cur && !restriction('lockShop');
       var effect = '';
-      if (u.id === 'resonance') effect = 'Home CPS ×' + C.resonanceMult(lvl).toFixed(3) + ' → ×' + C.resonanceMult(Math.min(u.max, lvl + 1)).toFixed(3);
-      else if (u.id === 'hyperdrive') effect = 'Stardust gens ×' + C.hyperdriveMult(lvl).toFixed(3) + ' → ×' + C.hyperdriveMult(Math.min(u.max, lvl + 1)).toFixed(3);
-      else if (u.id === 'tap') effect = 'Stardust per press ×' + Math.pow(2, lvl) + ' → ×' + Math.pow(2, Math.min(u.max, lvl + 1));
-      else if (u.id === 'lens') effect = 'Press collects ' + lvl + '% → ' + Math.min(u.max, lvl + 1) + '% of /s';
-      else if (u.id === 'forge') effect = 'Stardust output +' + (lvl * 5) + '% → +' + (Math.min(u.max, lvl + 1) * 5) + '%';
+      if (u.id === 'resonance') effect = tr('Home CPS ×', '홈 CPS ×') + C.resonanceMult(lvl).toFixed(3) + ' → ×' + C.resonanceMult(Math.min(u.max, lvl + 1)).toFixed(3);
+      else if (u.id === 'hyperdrive') effect = tr('Stardust gens ×', '스타더스트 생성기 ×') + C.hyperdriveMult(lvl).toFixed(3) + ' → ×' + C.hyperdriveMult(Math.min(u.max, lvl + 1)).toFixed(3);
+      else if (u.id === 'tap') effect = tr('Stardust per press ×', '클릭 스타더스트 ×') + Math.pow(2, lvl) + ' → ×' + Math.pow(2, Math.min(u.max, lvl + 1));
+      else if (u.id === 'lens') effect = tr('Press collects ', '클릭 시 ') + lvl + '% → ' + Math.min(u.max, lvl + 1) + tr('% of /s', '%/s 획득');
+      else if (u.id === 'forge') effect = tr('Stardust output +', '스타더스트 생산량 +') + (lvl * 5) + '% → +' + (Math.min(u.max, lvl + 1) * 5) + '%';
       upHtml += '<div class="shopCard' + (lvl > 0 ? ' owned' : '') + '">' +
         '<div class="ico">' + u.icon + '</div><div><h4>' + esc(L(u)) + ' <span class="ownedBadge">Lv.' + lvl + '/' + u.max + '</span></h4>' +
-        '<div class="desc">' + esc(u.descEn) + '</div><div class="statRow"><span>' + effect + '</span></div>' +
-        '<button type="button" class="buyBtn" data-buy-upgrade="' + u.id + '"' + (can ? '' : ' disabled') + '>' + (maxed ? 'MAX' : 'Buy — ' + f(cost) + (u.currency === 'score' ? ' pts' : ' ✨')) + '</button></div></div>';
+        '<div class="desc">' + esc(tr(u.descEn, u.descKo || u.descEn)) + '</div><div class="statRow"><span>' + effect + '</span></div>' +
+        '<button type="button" class="buyBtn" data-buy-upgrade="' + u.id + '"' + (can ? '' : ' disabled') + '>' + (maxed ? t('max') : tr('Buy — ', '구매 — ') + f(cost) + (u.currency === 'score' ? ' ' + tr('pts', '점') : ' ✨')) + '</button></div></div>';
     });
     $('stardustUpgrades').innerHTML = upHtml;
     var gHtml = '';
@@ -1138,9 +1217,9 @@
       var can = cost <= G.state.stardust && !restriction('lockShop');
       gHtml += '<div class="shopCard' + (n > 0 ? ' owned' : '') + '"><div class="ico">' + g.icon + '</div><div>' +
         '<h4>' + esc(L(g)) + (n > 0 ? ' <span class="ownedBadge">×' + n + '</span>' : '') + '</h4>' +
-        '<div class="desc">+' + f(g.rate) + ' Stardust/s each' + (n > 0 ? ' · total +' + f(g.rate * n) + '/s' : '') + '</div>' +
-        '<div class="statRow"><span>×2 output at ' + (n + 10) + ' owned</span></div>' +
-        '<button type="button" class="buyBtn" data-buy-gen="' + g.id + '"' + (can ? '' : ' disabled') + '>Buy — ' + f(cost) + ' ✨</button></div></div>';
+        '<div class="desc">+' + f(g.rate) + ' ' + tr('Stardust/s each', '스타더스트/s 개당') + (n > 0 ? ' · ' + tr('total', '합계') + ' +' + f(g.rate * n) + '/s' : '') + '</div>' +
+        '<div class="statRow"><span>' + tr('×2 output at ', '×2 생산: 보유 ') + (n + 10) + tr(' owned', '개') + '</span></div>' +
+        '<button type="button" class="buyBtn" data-buy-gen="' + g.id + '"' + (can ? '' : ' disabled') + '>' + tr('Buy — ', '구매 — ') + f(cost) + ' ✨</button></div></div>';
     });
     $('stardustGens').innerHTML = gHtml;
   }
@@ -1200,13 +1279,13 @@
       var st = taskState(tk);
       G.state.tasks[id] = { count: (st.count || 0) + 1, lastClaimedAt: nowMs(), claimed: (st.claimed || 0) + 1 };
       applyTaskReward(tk.rewardType, tk.rewardValue, tk.themeId);
-      beep('claim'); toast('📜 Claimed: ' + L(tk) + ' (' + rewardText(tk.rewardType, tk.rewardValue) + ')', 'ok');
+      beep('claim'); toast('📜 ' + tr('Claimed: ', '보상 수령: ') + L(tk) + ' (' + rewardText(tk.rewardType, tk.rewardValue) + ')', 'ok');
     } else {
       var t = window.TASKS_MAP[id] || (G.customTasks || {})[id];
       if (!t || !customTaskClaimReady(t)) return false;
       G.state.tasks[id] = { count: 1, lastClaimedAt: nowMs(), claimed: 1 };
       applyTaskReward(t.rewardType, t.rewardValue, null);
-      beep('claim'); toast('📜 Claimed: ' + t.name + ' (' + rewardText(t.rewardType, t.rewardValue) + ')', 'ok');
+      beep('claim'); toast('📜 ' + tr('Claimed: ', '보상 수령: ') + t.name + ' (' + rewardText(t.rewardType, t.rewardValue) + ')', 'ok');
     }
     recompute(); afterPurchase(); updateBadges(); if (G.modal === 'tasks') renderModalBody();
     return true;
@@ -1219,16 +1298,16 @@
     // cps_bonus is derived from claimed tasks automatically
   }
   function rewardText(type, value) {
-    if (type === 'score') return '+' + f(value) + ' pts';
+    if (type === 'score') return '+' + f(value) + tr(' pts', ' 점');
     if (type === 'stardust') return '+' + f(value) + ' ✨';
     if (type === 'eventCurrency') return '+' + value + ' 🍬';
-    if (type === 'cps_bonus') return '+' + Math.round(value * 100) + '% CPS (permanent)';
-    if (type === 'theme') return 'theme';
+    if (type === 'cps_bonus') return '+' + Math.round(value * 100) + '% CPS ' + tr('(permanent)', '(영구)');
+    if (type === 'theme') return tr('theme', '테마');
     return String(value);
   }
   function claimAllTasks() {
     var n = 0; claimableTasks().slice().forEach(function (id) { if (claimTask(id)) n++; });
-    if (n === 0) toast('Nothing to claim yet');
+    if (n === 0) toast(tr('Nothing to claim yet', '받을 보상이 없습니다'));
     return n;
   }
 
@@ -1238,8 +1317,8 @@
   function themeOwned(id) { var th = window.THEMES_MAP[id]; if (!th) return false; if (th.source === 'default') return true; return !!(G.state.themes.owned && G.state.themes.owned[id]); }
   function themeBonusOf(th) { return (G.econ && G.econ.themeBonus && typeof G.econ.themeBonus[th.id] === 'number') ? G.econ.themeBonus[th.id] : (th.bonus || 0); }
   function equipTheme(id) {
-    if (restriction('lockThemes')) { toast('🔒 Themes are locked by an admin for your account.', 'warn'); return false; }
-    if (!themeOwned(id)) { toast('Buy or unlock this theme first', 'warn'); return false; }
+    if (restriction('lockThemes')) { toast('🔒 ' + tr('Themes are locked by an admin for your account.', '관리자가 이 계정의 테마를 잠갔습니다.'), 'warn'); return false; }
+    if (!themeOwned(id)) { toast(tr('Buy or unlock this theme first', '이 테마를 먼저 구매하거나 해금하세요'), 'warn'); return false; }
     G.state.themes.equipped = id; recompute(); applyTheme(); afterPurchase();
     if (G.modal === 'themes') renderModalBody();
     return true;
@@ -1250,7 +1329,7 @@
     if (th.currency === 'stardust') { if (th.cost > G.state.stardust) return false; G.state.stardust -= th.cost; }
     else { if (th.cost > G.state.score) return false; G.state.score -= th.cost; }
     G.state.themes.owned[id] = true; recompute(); afterPurchase(); beep('buy');
-    toast('🎨 Bought theme: ' + L(th), 'ok');
+    toast('🎨 ' + tr('Bought theme: ', '테마 구매: ') + L(th), 'ok');
     if (G.modal === 'themes') renderModalBody();
     return true;
   }
@@ -1262,7 +1341,7 @@
     var bonus = G.state.score * (Math.max(0, g.value) / 100);
     if (bonus > 0) addScore(bonus);
     recompute(); afterPurchase(); beep('claim');
-    toast('🎁 Opened gift from ' + g.from + ': +' + f(bonus) + ' (' + g.value + '% of your score)', 'ok');
+    toast('🎁 ' + tr('Opened gift from ', '선물 열기: ') + g.from + ': +' + f(bonus) + ' (' + g.value + tr('% of your score)', '% • 현재 점수 기준)'), 'ok');
     if (G.modal === 'gifts') renderModalBody();
     return true;
   }
@@ -1271,45 +1350,59 @@
      DATA PAGE — export / import / rollback / reset code / settings
      ══════════════════════════════════════════════════════════════════════ */
   function doExport() {
-    if (restriction('lockExport')) { toast('🔒 Save export is locked by an admin for your account.', 'warn'); return ''; }
+    if (restriction('lockExport')) { toast('🔒 ' + tr('Save export is locked by an admin for your account.', '관리자가 이 계정의 저장 내보내기를 잠갔습니다.'), 'warn'); return ''; }
     var s = M.exportSave(G.state);
     try { navigator.clipboard.writeText(s); } catch (e) {}
     S.logAccess(G.user && G.user.uid, G.user && G.user.email, G.role, 'export', 'save exported', G.ip, deviceStr());
     return s;
   }
+  function localizeSaveError(err) {
+    var map = {
+      'Not valid JSON.': 'JSON 형식이 올바르지 않습니다.',
+      'Checksum mismatch — the export is corrupted.': '체크섬 불일치 — 내보내기 파일이 손상되었습니다.',
+      'Corrupted save payload.': '저장 데이터가 손상되었습니다.',
+      'Unrecognized save format.': '인식할 수 없는 저장 형식입니다.',
+      'Save schema invalid (score / lifetimeScore / owned missing).': '저장 스키마가 올바르지 않습니다 (score / lifetimeScore / owned 누락).',
+      'Negative values are not allowed.': '음수 값은 허용되지 않습니다.'
+    };
+    var s = String(err || '');
+    if (lang() === 'ko' && map[s]) return map[s];
+    if (lang() === 'ko' && s.indexOf('Unknown fields dropped: ') === 0) return '알 수 없는 필드 제거됨: ' + s.slice('Unknown fields dropped: '.length);
+    return s;
+  }
   function doImport(text) {
     var r = M.importSave(text);
-    if (!r.ok) { toast('Import failed: ' + r.error, 'err', 3600); return r; }
+    if (!r.ok) { var le = localizeSaveError(r.error); toast(tr('Import failed: ', '가져오기 실패: ') + le, 'err', 3600); r.localizedError = le; return r; }
     G.backupSlot = JSON.parse(JSON.stringify(G.state));
     G.state = r.state; G.state.device = deviceObj(); G.state.ip = G.ip || '';
     recompute(); applyTheme(); renderAll(); saveLocal();
-    toast('Save imported' + (r.warnings && r.warnings.length ? ' (' + r.warnings.join('; ') + ')' : ''), 'ok', 3600);
+    toast(tr('Save imported', '저장 가져오기 완료') + (r.warnings && r.warnings.length ? ' (' + r.warnings.map(localizeSaveError).join('; ') + ')' : ''), 'ok', 3600);
     if (G.modal === 'data') renderModalBody();
     return r;
   }
   function rollbackBackup() {
-    if (!G.backupSlot) { toast('No rollback backup yet', 'warn'); return false; }
+    if (!G.backupSlot) { toast(tr('No rollback backup yet', '되돌릴 백업이 아직 없습니다'), 'warn'); return false; }
     var cur = JSON.parse(JSON.stringify(G.state));
     G.state = M.normalizeState(G.backupSlot); G.backupSlot = cur;
     recompute(); applyTheme(); renderAll(); saveLocal();
-    toast('↩️ Rolled back to the 1-slot backup (current state saved as the new backup)', 'ok');
+    toast('↩️ ' + tr('Rolled back to the 1-slot backup (current state saved as the new backup)', '1슬롯 백업으로 되돌렸습니다 (현재 상태는 새 백업으로 저장됨)'), 'ok');
     if (G.modal === 'data') renderModalBody();
     return true;
   }
   function setResetCode(code) {
-    code = String(code || '').trim(); if (code.length < 4) { toast('Reset code must be at least 4 characters', 'warn'); return false; }
+    code = String(code || '').trim(); if (code.length < 4) { toast(tr('Reset code must be at least 4 characters', '리셋 코드는 4자 이상이어야 합니다'), 'warn'); return false; }
     G.state.resetCodeHash = M.resetCodeHash(code); G.state.resetLockUntil = 0; saveLocal();
-    toast('🛡️ Reset code set (making or typing a code never erases progress)', 'ok');
+    toast('🛡️ ' + tr('Reset code set (making or typing a code never erases progress)', '리셋 코드가 설정되었습니다 (코드를 만들거나 입력해도 진행도는 지워지지 않습니다)'), 'ok');
     if (G.modal === 'data') renderModalBody(); return true;
   }
   function enterResetCode(code) {
     var h = M.resetCodeHash(String(code || '').trim());
-    if (G.state.resetCodeHash && h === G.state.resetCodeHash) { G.resetCodeOkUntil = nowMs() + 5 * 60000; toast('✅ Reset code accepted for 5 minutes', 'ok'); if (G.modal === 'data') renderModalBody(); return true; }
-    toast('❌ Wrong reset code', 'err'); return false;
+    if (G.state.resetCodeHash && h === G.state.resetCodeHash) { G.resetCodeOkUntil = nowMs() + 5 * 60000; toast('✅ ' + tr('Reset code accepted for 5 minutes', '리셋 코드 인증됨 (5분 유효)'), 'ok'); if (G.modal === 'data') renderModalBody(); return true; }
+    toast('❌ ' + tr('Wrong reset code', '리셋 코드가 올바르지 않습니다'), 'err'); return false;
   }
   function requestForgotReset() {
     G.state.resetLockUntil = nowMs() + 30 * 60000; saveLocal();
-    toast('⏳ Forgot your code? Erase will be available after a 30-minute wait.', 'warn', 3600);
+    toast('⏳ ' + tr('Forgot your code? Erase will be available after a 30-minute wait.', '코드를 잊었나요? 30분 대기 후에 초기화할 수 있습니다.'), 'warn', 3600);
     if (G.modal === 'data') renderModalBody();
   }
   function resetLockRemaining() { return Math.max(0, (G.state.resetLockUntil || 0) - nowMs()); }
@@ -1326,14 +1419,24 @@
     fresh.resetCodeHash = ''; fresh.lastLoginDate = G.state.lastLoginDate; fresh.dailyStreak = G.state.dailyStreak;
     G.state = fresh; recompute(); applyTheme(); renderAll(); saveLocal();
     S.logAccess(G.user && G.user.uid, G.user && G.user.email, G.role, 'reset', 'progress erased', G.ip, deviceStr());
-    toast('🗑️ Progress erased. A safety backup was kept (Rollback restores it).', 'warn', 3600);
+    toast('🗑️ ' + tr('Progress erased. A safety backup was kept (Rollback restores it).', '진행도가 초기화되었습니다. 안전 백업이 보관되어 있습니다 (되돌리기로 복원 가능).'), 'warn', 3600);
     if (G.modal === 'data') renderModalBody();
     return true;
   }
 
   function setSetting(key, value) {
     if (key === 'lowPower') { applyLowPower(!!value); }
-    else if (key === 'i18n') { G.state.settings.i18n = value === 'ko' ? 'ko' : 'en'; applyI18n(); }
+    else if (key === 'i18n') {
+      G.state.settings.i18n = value === 'ko' ? 'ko' : 'en';
+      G.accountLang = G.state.settings.i18n; G.authLang = G.state.settings.i18n;
+      try { localStorage.setItem('clicker_lang_v1', G.state.settings.i18n); } catch (e0) {}
+      applyI18n(); renderAll();
+      // persist the choice to BOTH localStorage (below) and Firebase RTDB (users/{uid}/lang + save settings.i18n)
+      if (G.user && !G.guest) {
+        S.set('users/' + G.user.uid + '/lang', G.state.settings.i18n).catch(function () {});
+        doSync('lang');
+      }
+    }
     else if (key === 'notation') G.state.settings.notation = ['short', 'sci', 'full'].indexOf(value) >= 0 ? value : 'short';
     else if (key === 'sound') G.state.settings.sound = ['thock', 'click', 'retro', 'silent'].indexOf(value) >= 0 ? value : 'thock';
     else if (key === 'keybind') G.state.settings.keybind = String(value || 'Space').slice(0, 20) || 'Space';
@@ -1373,37 +1476,38 @@
   }
 
   /* tasks modal */
+  function goalLabel(goalType) { var k = 'goal' + goalType.charAt(0).toUpperCase() + goalType.slice(1); var v = t(k); return v === k ? goalType.replace(/([A-Z])/g, ' $1') : v; }
   function renderTasksModal() {
     var tab = G.tabs.tasks || 'regular';
-    var tabs = [['regular', 'Regular'], ['limited', 'Limited'], ['repeatable', 'Repeatable']];
+    var tabs = [['regular', t('tabRegular')], ['limited', t('tabLimited')], ['repeatable', t('tabRepeatable')]];
     var html = '<div class="tabs">' + tabs.map(function (x) { return '<button type="button" class="' + (tab === x[0] ? 'active' : '') + '" data-task-tab="' + x[0] + '">' + x[1] + '</button>'; }).join('') +
-      '<button type="button" class="btn small btn-primary" id="btnClaimAll" style="margin-left:auto">Claim All</button></div>';
+      '<button type="button" class="btn small btn-primary" id="btnClaimAll" style="margin-left:auto">' + t('claimAll') + '</button></div>';
     var list = window.TASKS.filter(function (tk) { return tk.category === tab && (taskAvailable(tk) || (G.state.tasks[tk.id] && G.state.tasks[tk.id].claimed >= 1)); });
-    if (!list.length) html += '<p class="muted">No tasks in this tab yet.</p>';
+    if (!list.length) html += '<p class="muted">' + t('noTasks') + '</p>';
     list.forEach(function (tk) {
       var st = taskState(tk); var pr = M.taskProgress(tk, G.state, G.derived, G.session);
       var ready = taskClaimReady(tk);
       var cd = taskCooldownLeft(tk);
       var claimedOnce = st.claimed >= 1 && tk.category !== 'repeatable';
       var btn = '';
-      if (tk.category === 'repeatable') btn = '<button type="button" class="btn small ' + (ready ? 'btn-primary' : '') + '" data-claim="' + tk.id + '"' + (ready ? '' : ' disabled') + '>' + (cd > 0 ? 'Next in ' + Big.fmtClock(cd) : (ready ? 'Claim' : 'Claim')) + '</button>';
-      else if (claimedOnce) btn = '<button type="button" class="btn small" disabled>Claimed</button>';
-      else btn = '<button type="button" class="btn small ' + (ready ? 'btn-primary' : '') + '" data-claim="' + tk.id + '"' + (ready ? '' : ' disabled') + '>' + (ready ? 'Claim Now!' : (pr.ratio * 100).toFixed(0) + '%') + '</button>';
-      html += '<div class="taskRow"><div class="tIco">' + tk.icon + '</div><div class="tMain"><div class="tName">' + esc(L(tk)) + (tk.expiresAt ? ' <span class="pill">⏳ limited</span>' : '') + '</div>' +
-        '<div class="tDesc">' + esc(tk.goalType.replace(/([A-Z])/g, ' $1')) + ' ' + f(pr.value) + ' / ' + f(pr.goal) + ' · Reward: ' + esc(rewardText(tk.rewardType, tk.rewardValue)) + '</div>' +
+      if (tk.category === 'repeatable') btn = '<button type="button" class="btn small ' + (ready ? 'btn-primary' : '') + '" data-claim="' + tk.id + '"' + (ready ? '' : ' disabled') + '>' + (cd > 0 ? tr('Next in ', '다음 보상까지 ') + Big.fmtClock(cd) : t('claim')) + '</button>';
+      else if (claimedOnce) btn = '<button type="button" class="btn small" disabled>' + t('claimed') + '</button>';
+      else btn = '<button type="button" class="btn small ' + (ready ? 'btn-primary' : '') + '" data-claim="' + tk.id + '"' + (ready ? '' : ' disabled') + '>' + (ready ? tr('Claim Now!', '지금 받기!') : (pr.ratio * 100).toFixed(0) + '%') + '</button>';
+      html += '<div class="taskRow"><div class="tIco">' + tk.icon + '</div><div class="tMain"><div class="tName">' + esc(L(tk)) + (tk.expiresAt ? ' <span class="pill">' + t('taskLimitedPill') + '</span>' : '') + '</div>' +
+        '<div class="tDesc">' + esc(goalLabel(tk.goalType)) + ' ' + f(pr.value) + ' / ' + f(pr.goal) + ' · ' + t('rewardLabel') + ': ' + esc(rewardText(tk.rewardType, tk.rewardValue)) + '</div>' +
         '<div class="progBar"><div style="width:' + (pr.ratio * 100).toFixed(1) + '%"></div></div></div>' + btn + '</div>';
     });
     // admin-created custom tasks
     var cts = Object.keys(G.customTasks || {}).map(function (k) { return G.customTasks[k]; }).filter(function (t) { return t && t.deleted !== true && t.active !== false; });
     if (cts.length) {
-      html += '<h4>✨ Admin Tasks</h4>';
+      html += '<h4>✨ ' + t('adminTasks') + '</h4>';
       cts.forEach(function (t) {
         var st = taskState(t); var ready = customTaskClaimReady(t);
         var prog = Math.min(1, G.state.lifetimeScore / Math.max(1, t.target || 1));
-        html += '<div class="taskRow"><div class="tIco">' + esc(t.icon || '🏁') + '</div><div class="tMain"><div class="tName">' + esc(t.name) + (t.kind === 'tournament' ? ' <span class="pill">🏆 tournament</span>' : '') + '</div>' +
-          '<div class="tDesc">' + esc(t.description || '') + ' · target ' + f(t.target) + ' · Reward: ' + esc(rewardText(t.rewardType, t.rewardValue)) + '</div>' +
+        html += '<div class="taskRow"><div class="tIco">' + esc(t.icon || '🏁') + '</div><div class="tMain"><div class="tName">' + esc(t.name) + (t.kind === 'tournament' ? ' <span class="pill">' + t('taskTournamentPill') + '</span>' : '') + '</div>' +
+          '<div class="tDesc">' + esc(t.description || '') + ' · ' + t('targetLabel') + ' ' + f(t.target) + ' · ' + t('rewardLabel') + ': ' + esc(rewardText(t.rewardType, t.rewardValue)) + '</div>' +
           '<div class="progBar"><div style="width:' + (prog * 100).toFixed(1) + '%"></div></div></div>' +
-          '<button type="button" class="btn small ' + (ready ? 'btn-primary' : '') + '" data-claim="' + esc(t.id) + '"' + (ready ? '' : ' disabled') + '>' + (st.claimed >= 1 ? 'Claimed' : (ready ? 'Claim' : (prog * 100).toFixed(0) + '%')) + '</button></div>';
+          '<button type="button" class="btn small ' + (ready ? 'btn-primary' : '') + '" data-claim="' + esc(t.id) + '"' + (ready ? '' : ' disabled') + '>' + (st.claimed >= 1 ? t('claimed') : (ready ? t('claim') : (prog * 100).toFixed(0) + '%')) + '</button></div>';
       });
     }
     $('modalBody').innerHTML = html;
@@ -1412,9 +1516,9 @@
   /* themes modal */
   function renderThemesModal() {
     var tab = G.tabs.themes || 'owned';
-    var tabs = [['owned', 'Owned'], ['shop', 'Purchasable'], ['task', 'Task Rewards'], ['admin', 'Admin']];
+    var tabs = [['owned', t('tabOwned')], ['shop', t('tabShop')], ['task', t('tabTask')], ['admin', t('tabAdmin')]];
     var html = '<div class="tabs">' + tabs.map(function (x) { return '<button type="button" class="' + (tab === x[0] ? 'active' : '') + '" data-theme-tab="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>' +
-      '<p class="muted" style="font-size:12px">✶ CPS bonuses are active only while the theme is equipped.</p>';
+      '<p class="muted" style="font-size:12px">' + t('themesNote') + '</p>';
     var list = window.THEMES.filter(function (th) {
       if (tab === 'owned') return themeOwned(th.id);
       if (tab === 'shop') return th.source === 'shop';
@@ -1422,35 +1526,40 @@
       if (tab === 'admin') return th.source === 'admin';
       return false;
     });
-    if (!list.length) html += '<p class="muted">No themes here yet.</p>';
+    if (!list.length) html += '<p class="muted">' + t('noThemes') + '</p>';
     list.forEach(function (th) {
       var owned = themeOwned(th.id); var eq = G.state.themes.equipped === th.id;
       var bonus = themeBonusOf(th);
       var v = th.vars; var sw = 'background:linear-gradient(135deg,' + v.bg1 + ',' + v.bg2 + ');border:2px solid ' + v.accent + ';';
       var action = '';
-      if (eq) action = '<span class="pill">✓ Equipped</span>';
-      else if (owned) action = '<button type="button" class="btn small btn-primary" data-equip-theme="' + th.id + '">Equip</button>';
+      if (eq) action = '<span class="pill">' + t('equippedPill') + '</span>';
+      else if (owned) action = '<button type="button" class="btn small btn-primary" data-equip-theme="' + th.id + '">' + t('equip') + '</button>';
       else if (th.source === 'shop') {
         var cur = th.currency === 'stardust' ? G.state.stardust : G.state.score;
-        action = '<button type="button" class="btn small btn-primary" data-buy-theme="' + th.id + '"' + (cur >= th.cost ? '' : ' disabled') + '>Buy — ' + f(th.cost) + (th.currency === 'stardust' ? ' ✨' : '') + '</button>';
-      } else if (th.source === 'task') action = '<a class="btn small" data-open="tasks">View Tasks</a>';
-      else action = '<span class="pill">Admin only</span>';
+        action = '<button type="button" class="btn small btn-primary" data-buy-theme="' + th.id + '"' + (cur >= th.cost ? '' : ' disabled') + '>' + tr('Buy — ', '구매 — ') + f(th.cost) + (th.currency === 'stardust' ? ' ✨' : '') + '</button>';
+      } else if (th.source === 'task') action = '<a class="btn small" data-open="tasks">' + t('viewTasks') + '</a>';
+      else action = '<span class="pill">' + t('adminOnly') + '</span>';
       html += '<div class="themeRow' + (eq ? ' equippedRow' : '') + '"><div class="tIco" style="border-radius:12px;' + sw + 'width:46px;height:40px"></div>' +
         '<div class="tMain"><div class="tName">' + th.icon + ' ' + esc(L(th)) + ' <span class="pill">+' + Math.round(bonus * 100) + '% CPS</span></div>' +
-        '<div class="tDesc">' + esc(th.descEn || themeDesc(th)) + '</div></div>' + action + '</div>';
+        '<div class="tDesc">' + esc(themeDesc(th)) + '</div></div>' + action + '</div>';
     });
     $('modalBody').innerHTML = html;
   }
-  function themeDesc(th) { return th.descEn || (th.id === 'default' ? 'Your starting room.' : (th.en + ' theme — cosmetic background & spacebar skin.')); }
+  function themeDesc(th) {
+    if (th.descEn) return th.descEn;
+    if (th.id === 'default') return tr('Your starting room.', '기본으로 주어지는 방입니다.');
+    var name = L(th);
+    return tr(name + ' theme — cosmetic background & spacebar skin.', name + ' 테마 — 꾸미기 배경과 스페이스바 스킨.');
+  }
 
   /* epics modal */
   function renderEpicsModal() {
-    var html = '<p class="muted" style="font-size:12.5px">🏆 <b>Epic Trophy Shelf</b> — one-time milestone purchases. Each is permanent (kept through Prestige) and multiplies ALL CPS forever.</p>';
+    var html = '<p class="muted" style="font-size:12.5px">🏆 <b>' + t('epics') + '</b> — ' + tr('one-time milestone purchases. Each is permanent (kept through Prestige) and multiplies ALL CPS forever.', '1회성 마일스톤 구매입니다. 영구 적용(환생 유지)되며 모든 CPS에 영원히 곱해집니다.') + '</p>';
     window.EPICS.forEach(function (e) {
       var got = G.state.epics[e.id]; var can = !got && e.cost <= G.state.score;
-      html += '<div class="epicRow"><div class="eIco">' + e.icon + '</div><div class="eMain"><div class="tName">' + esc(L(e)) + ' <span class="pill">×' + e.mult + ' ALL CPS</span>' + (got ? ' <span class="pill pill-gold">UNLOCKED ' + new Date(got).toLocaleDateString() + '</span>' : '') + '</div>' +
-        '<div class="tDesc">' + esc(e.desc) + '</div></div>' +
-        (got ? '' : '<button type="button" class="btn small ' + (can ? 'btn-gold' : '') + '" data-buy-epic="' + e.id + '"' + (can ? '' : ' disabled') + '>Buy — ' + f(e.cost) + '</button>') + '</div>';
+      html += '<div class="epicRow"><div class="eIco">' + e.icon + '</div><div class="eMain"><div class="tName">' + esc(L(e)) + ' <span class="pill">×' + e.mult + ' ALL CPS</span>' + (got ? ' <span class="pill pill-gold">' + tr('UNLOCKED ', '해금 ') + new Date(got).toLocaleDateString() + '</span>' : '') + '</div>' +
+        '<div class="tDesc">' + esc(tr(e.desc, e.descKo || e.desc)) + '</div></div>' +
+        (got ? '' : '<button type="button" class="btn small ' + (can ? 'btn-gold' : '') + '" data-buy-epic="' + e.id + '"' + (can ? '' : ' disabled') + '>' + tr('Buy — ', '구매 — ') + f(e.cost) + '</button>') + '</div>';
     });
     $('modalBody').innerHTML = html;
   }
@@ -1467,37 +1576,42 @@
     var s = G.state, d = G.derived;
     var sessSec = Math.max(1, (nowMs() - G.session.startAt) / 1000);
     var html = '<div class="statGrid">' +
-      tile('Session Score', f(G.session.sessionScore)) + tile('Lifetime Score', f(s.lifetimeScore)) + tile('Score (current)', f(s.score)) +
-      tile('Session Clicks', String(G.session.clicks)) + tile('Lifetime Clicks', String(s.totalManualClicks)) +
-      tile('Peak Manual CPS', f(s.peakManualCPS)) + tile('Best 10s Burst CPS', f(s.best10sBurstCPS)) +
-      tile('Average CPS (session)', f(G.session.sessionScore / sessSec)) + tile('Playtime', Big.fmtDuration(s.playtimeSeconds * 1000)) + tile('Prestiges', String(s.prestiges || 0)) +
-      '</div><h4>📈 Lifetime score trend</h4>' + sparkline() +
-      '<h4>🏆 Speedrun Goals <span class="muted" style="font-weight:400;font-size:12px">— PB splits (playtime at first reach)</span></h4>' +
-      '<table class="runTable"><thead><tr><th>Score</th><th class="num">PB split</th><th class="num">Live</th></tr></thead><tbody>';
+      tile(t('statSessionScore'), f(G.session.sessionScore)) + tile(t('statLifetimeScore'), f(s.lifetimeScore)) + tile(t('statScoreCurrent'), f(s.score)) +
+      tile(t('statSessionClicks'), String(G.session.clicks)) + tile(t('statLifetimeClicks'), String(s.totalManualClicks)) +
+      tile(t('statPeakManualCps'), f(s.peakManualCPS)) + tile(t('statBest10sBurst'), f(s.best10sBurstCPS)) +
+      tile(t('statAvgCpsSession'), f(G.session.sessionScore / sessSec)) + tile(t('statPlaytime'), Big.fmtDuration(s.playtimeSeconds * 1000)) + tile(t('statPrestiges'), String(s.prestiges || 0)) +
+      '</div><h4>📈 ' + t('statsTrend') + '</h4>' + sparkline() +
+      '<h4>🏆 ' + t('statsSpeedrunTitle') + ' <span class="muted" style="font-weight:400;font-size:12px">' + t('statsSpeedrunSub') + '</span></h4>' +
+      '<table class="runTable"><thead><tr><th>' + t('thScore') + '</th><th class="num">' + t('thPbSplit') + '</th><th class="num">' + t('thLive') + '</th></tr></thead><tbody>';
     window.SPEEDRUN_GOALS.forEach(function (g) {
       var pb = s.splits[g.key]; var reached = s.lifetimeScore >= g.value;
-      html += '<tr><td>' + g.key + (g.target ? ' <span class="pill pill-gold">1h target</span>' : '') + '</td><td class="num">' + (pb ? Big.fmtDuration(pb) : '—') + '</td><td class="num">' + (reached ? '✓' : ((s.lifetimeScore / g.value * 100).toFixed(1) + '%')) + '</td></tr>';
+      html += '<tr><td>' + g.key + (g.target ? ' <span class="pill pill-gold">' + t('oneHourTarget') + '</span>' : '') + '</td><td class="num">' + (pb ? Big.fmtDuration(pb) : '—') + '</td><td class="num">' + (reached ? '✓' : ((s.lifetimeScore / g.value * 100).toFixed(1) + '%')) + '</td></tr>';
     });
     html += '</tbody></table>';
     // achievements
-    html += '<h4>🎖️ Achievements (' + Object.keys(s.achievements || {}).length + '/' + window.ACHIEVEMENTS.length + ')</h4>';
+    html += '<h4>🎖️ ' + t('achievementsTitle') + ' (' + Object.keys(s.achievements || {}).length + '/' + window.ACHIEVEMENTS.length + ')</h4>';
     window.ACHIEVEMENTS.forEach(function (a) {
       var got = !!s.achievements[a.id]; var val = M.taskValue(a.type, s, d, G.session); var ratio = Math.max(0, Math.min(1, val / a.value));
-      html += '<div class="achRow' + (got ? '' : ' locked') + '"><span>' + a.icon + '</span><span style="flex:1">' + esc(L(a)) + ' — ' + a.type + ' ' + f(val) + '/' + f(a.value) + '</span>' + (got ? '<span class="pill">✓ ' + new Date(s.achievements[a.id]).toLocaleDateString() + '</span>' : '<div class="progBar" style="width:120px"><div style="width:' + (ratio * 100) + '%"></div></div>') + '</div>';
+      html += '<div class="achRow' + (got ? '' : ' locked') + '"><span>' + a.icon + '</span><span style="flex:1">' + esc(L(a)) + ' — ' + esc(goalLabel(a.type)) + ' ' + f(val) + '/' + f(a.value) + '</span>' + (got ? '<span class="pill">✓ ' + new Date(s.achievements[a.id]).toLocaleDateString() + '</span>' : '<div class="progBar" style="width:120px"><div style="width:' + (ratio * 100) + '%"></div></div>') + '</div>';
     });
     // run log
     var runs = Object.keys(s.runs || {}).map(function (k) { return s.runs[k]; }).sort(function (a, b) { return b.at - a.at; }).slice(0, 10);
-    html += '<h4>🗂️ Run log</h4>' + (runs.length ? '<table class="runTable"><thead><tr><th>When</th><th class="num">Score</th><th class="num">CPS</th><th>Mode</th></tr></thead><tbody>' + runs.map(function (r) { return '<tr><td>' + new Date(r.at).toLocaleString() + '</td><td class="num">' + f(r.score) + '</td><td class="num">' + f(r.cps) + '</td><td>' + esc(r.mode) + '</td></tr>'; }).join('') + '</tbody></table>' : '<p class="muted">No runs logged yet (logged every 5 min and on Prestige).</p>');
+    html += '<h4>🗂️ ' + tr('Run log', '런 기록') + '</h4>' + (runs.length ? '<table class="runTable"><thead><tr><th>' + t('thWhen') + '</th><th class="num">' + t('thScore') + '</th><th class="num">' + t('thCps') + '</th><th>' + t('thMode') + '</th></tr></thead><tbody>' + runs.map(function (r) { return '<tr><td>' + new Date(r.at).toLocaleString() + '</td><td class="num">' + f(r.score) + '</td><td class="num">' + f(r.cps) + '</td><td>' + esc(tr(r.mode, ({ session: '세션', prestige: '환생', normal: '일반' })[r.mode] || r.mode)) + '</td></tr>'; }).join('') + '</tbody></table>' : '<p class="muted">' + t('noRuns') + '</p>');
     // benchmark
-    html += '<h4>🌍 Global benchmark</h4><table class="runTable"><thead><tr><th>Milestone</th><th>Your position</th></tr></thead><tbody>' +
-      [[1e3, 'Beginner'], [1e6, 'Investor'], [1e9, 'Tycoon'], [1e12, 'Mogul'], [1e15, 'Magnate'], [1e18, 'Cosmic player'], [1e21, 'Stardust pioneer'], [1e24, 'Deep-sea legend']].map(function (x) {
-        return '<tr><td>' + f(x[0]) + ' · ' + x[1] + '</td><td>' + (s.lifetimeScore >= x[0] ? '✅ reached' : '🔒 ' + ((s.lifetimeScore / x[0]) * 100).toFixed(2) + '%') + '</td></tr>';
+    html += '<h4>🌍 ' + t('statsBenchmarkTitle') + '</h4><table class="runTable"><thead><tr><th>' + t('thMilestone') + '</th><th>' + t('thYourPosition') + '</th></tr></thead><tbody>' +
+      [[1e3, 'tierBeginner'], [1e6, 'tierInvestor'], [1e9, 'tierTycoon'], [1e12, 'tierMogul'], [1e15, 'tierMagnate'], [1e18, 'tierCosmic'], [1e21, 'tierStardust'], [1e24, 'tierDeepsea']].map(function (x) {
+        return '<tr><td>' + f(x[0]) + ' · ' + t(x[1]) + '</td><td>' + (s.lifetimeScore >= x[0] ? t('reached') : '🔒 ' + ((s.lifetimeScore / x[0]) * 100).toFixed(2) + '%') + '</td></tr>';
       }).join('') + '</tbody></table>';
     // share card
     var top = window.CATALOG.filter(function (c) { return (s.owned[c.id] || 0) > 0; }).sort(function (a, b) { return (b.cps * (s.owned[b.id] || 0)) - (a.cps * (s.owned[a.id] || 0)); })[0];
-    var shareTxt = '⌨️ SPACEBAR CLICKER — ' + ((G.profile && G.profile.displayName) || 'Player') + '\nLifetime: ' + f(s.lifetimeScore) + ' · Auto CPS: ' + f(d.autoCPS) + ' · Manual CPS: ' + f(d.manualCPS) + '\nEpics: ' + d.epicsCount + '/9 · Prestiges: ' + (s.prestiges || 0) + ' · Stardust: ' + f(s.stardust || 0) + '\nFavorite helper: ' + (top ? (top.icon + ' ' + L(top) + ' ×' + s.owned[top.id]) : '—') + '\nClicker_Game challenge code: ' + btoa(JSON.stringify({ u: (G.profile && G.profile.displayName) || 'Player', l: s.lifetimeScore, s: s.stardust || 0 })).replace(/=+$/, '');
-    html += '<h4>📤 Shareable summary card</h4><textarea readonly id="shareCard" rows="6" style="font-size:12px">' + esc(shareTxt) + '</textarea>' +
-      '<button type="button" class="btn small btn-primary" id="btnCopyShare" style="margin-top:6px">Copy summary</button>';
+    var pname = (G.profile && G.profile.displayName) || tr('Player', '플레이어');
+    var shareTxt = tr('⌨️ SPACEBAR CLICKER — ', '⌨️ 스페이스바 클리커 — ') + pname + '\n' +
+      tr('Lifetime: ', '누적: ') + f(s.lifetimeScore) + ' · ' + tr('Auto CPS: ', '자동 CPS: ') + f(d.autoCPS) + ' · ' + tr('Manual CPS: ', '수동 CPS: ') + f(d.manualCPS) + '\n' +
+      tr('Epics: ', '에픽: ') + d.epicsCount + '/9 · ' + tr('Prestiges: ', '환생: ') + (s.prestiges || 0) + ' · ' + tr('Stardust: ', '스타더스트: ') + f(s.stardust || 0) + '\n' +
+      tr('Favorite helper: ', '최애 도우미: ') + (top ? (top.icon + ' ' + L(top) + ' ×' + s.owned[top.id]) : '—') + '\n' +
+      tr('Clicker_Game challenge code: ', 'Clicker_Game 챌린지 코드: ') + btoa(JSON.stringify({ u: (G.profile && G.profile.displayName) || 'Player', l: s.lifetimeScore, s: s.stardust || 0 })).replace(/=+$/, '');
+    html += '<h4>📤 ' + t('shareCardTitle') + '</h4><textarea readonly id="shareCard" rows="6" style="font-size:12px">' + esc(shareTxt) + '</textarea>' +
+      '<button type="button" class="btn small btn-primary" id="btnCopyShare" style="margin-top:6px">' + t('copySummary') + '</button>';
     $('modalBody').innerHTML = html;
   }
   function tile(k, v) { return '<div class="statTile"><div class="k">' + k + '</div><div class="v">' + v + '</div></div>'; }
@@ -1515,66 +1629,72 @@
   }
 
   /* data modal */
+  function resetStatusText() {
+    var s = G.state; var lockLeft = resetLockRemaining();
+    if (!s.resetCodeHash) return '';
+    if (lockLeft > 0) return tr('Forgot-code wait: ', '코드 분실 대기: ') + Big.fmtClock(lockLeft);
+    if (canEraseNow()) return tr('Code verified — you may erase.', '코드 인증됨 — 초기화할 수 있습니다.');
+    return tr('Enter your reset code or choose "Forgot code?" (30-min wait).', '리셋 코드를 입력하거나 "코드 분실?"을 선택하세요 (30분 대기).');
+  }
   function renderDataModal() {
     var s = G.state;
     var exportStr = M.exportSave(s);
     var lowPower = s.settings.lowPower;
     var lockLeft = resetLockRemaining();
     var canErase = canEraseNow();
-    var html = '<h4>☁️ Periodic RTDB activity sync</h4>' +
-      '<div class="kv"><p>Every <b>' + G.saveInterval + ' s</b> your activity snapshot is written to <code>saves/' + esc((G.user && G.user.uid) || 'guest') + '</code> (set live by the admin: <code>settings/saveIntervalSec</code>).<br>' +
-      'Last saved: <b>' + (G.lastSavedOkAt ? new Date(G.lastSavedOkAt).toLocaleTimeString() : '—') + '</b> · Status: <span id="dataSyncState">' + ($('syncStatus') ? esc($('syncStatus').textContent) : '') + '</span></div>' +
-      '<button type="button" class="btn small btn-primary" id="btnDataSyncNow" style="margin:6px 0 4px">⟳ Sync now</button>' +
+    var html = '<h4>☁️ ' + t('dataSyncTitle') + '</h4>' +
+      '<div class="kv"><p>' + tr('Every ', '매 ') + '<b>' + G.saveInterval + ' s</b> ' + tr('your activity snapshot is written to ', '마다 활동 스냅샷을 ') + '<code>saves/' + esc((G.user && G.user.uid) || 'guest') + '</code> ' + tr('(set live by the admin: ', '(관리자가 실시간 설정: ') + '<code>settings/saveIntervalSec</code>).<br>' +
+      tr('Last saved: ', '마지막 저장: ') + '<b>' + (G.lastSavedOkAt ? new Date(G.lastSavedOkAt).toLocaleTimeString() : '—') + '</b> · ' + tr('Status: ', '상태: ') + '<span id="dataSyncState">' + ($('syncStatus') ? esc($('syncStatus').textContent) : '') + '</span></div>' +
+      '<button type="button" class="btn small btn-primary" id="btnDataSyncNow" style="margin:6px 0 4px">⟳ ' + t('syncNow') + '</button>' +
       '<div id="dataSyncMsg" class="muted" style="font-size:12px;min-height:16px"></div>';
 
-    html += '<h4>📦 Export</h4><textarea id="dataExportText" readonly rows="4" style="font-size:11px">' + esc(exportStr) + '</textarea>' +
-      '<div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap"><button type="button" class="btn small btn-primary" id="btnDataCopyExport">Copy export</button>' +
-      '<button type="button" class="btn small" id="btnDataDownload">Download .json</button></div>';
+    html += '<h4>📦 ' + t('dataExportTitle') + '</h4><textarea id="dataExportText" readonly rows="4" style="font-size:11px">' + esc(exportStr) + '</textarea>' +
+      '<div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap"><button type="button" class="btn small btn-primary" id="btnDataCopyExport">' + t('copyExport') + '</button>' +
+      '<button type="button" class="btn small" id="btnDataDownload">' + t('downloadJson') + '</button></div>';
 
-    html += '<h4>📥 Import <span class="muted" style="font-weight:400;font-size:12px">(schema-validated, checksum verified)</span></h4>' +
-      '<textarea id="dataImportText" rows="3" placeholder="Paste a CLICKER1 export or raw save JSON…" style="font-size:11px"></textarea>' +
-      '<div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap"><button type="button" class="btn small btn-primary" id="btnDataImport">Validate & Import</button>' +
-      '<button type="button" class="btn small" id="btnDataRollback"' + (G.backupSlot ? '' : ' disabled') + '>↩ Rollback 1-slot backup</button></div>' +
+    html += '<h4>📥 ' + t('dataImportTitle') + ' <span class="muted" style="font-weight:400;font-size:12px">' + tr('(schema-validated, checksum verified)', '(스키마 검증 · 체크섬 확인)') + '</span></h4>' +
+      '<textarea id="dataImportText" rows="3" placeholder="' + tr('Paste a CLICKER1 export or raw save JSON…', 'CLICKER1 내보내기 또는 저장 JSON을 붙여넣으세요…') + '" style="font-size:11px"></textarea>' +
+      '<div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap"><button type="button" class="btn small btn-primary" id="btnDataImport">' + t('validateImport') + '</button>' +
+      '<button type="button" class="btn small" id="btnDataRollback"' + (G.backupSlot ? '' : ' disabled') + '>' + t('rollbackBackupBtn') + '</button></div>' +
       '<div id="dataImportMsg" class="muted" style="font-size:12px;min-height:16px"></div>';
 
-    html += '<h4>🔑 Reset Code Protection</h4><div class="kv"><p>' +
-      (s.resetCodeHash ? 'Status: <b>🔒 Protected</b> — a reset code is set. Making or typing a code never erases progress.' : 'Status: <b>🪪 Not protected</b> — set a reset code to protect your save.') +
+    html += '<h4>🔑 ' + t('dataResetTitle') + '</h4><div class="kv"><p>' +
+      (s.resetCodeHash ? tr('Status: <b>🔒 Protected</b> — a reset code is set. Making or typing a code never erases progress.', '상태: <b>🔒 보호됨</b> — 리셋 코드가 설정되어 있습니다. 코드를 만들거나 입력해도 진행도는 지워지지 않습니다.') : tr('Status: <b>🪪 Not protected</b> — set a reset code to protect your save.', '상태: <b>🪪 미보호</b> — 저장을 보호하려면 리셋 코드를 설정하세요.')) +
       '</p></div><div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
-      '<input type="password" id="resetCodeInput" class="codeInput" placeholder="Reset code (4+ chars)" style="max-width:220px">' +
-      '<button type="button" class="btn small" id="btnSetResetCode">Set code</button>' +
-      '<button type="button" class="btn small" id="btnEnterResetCode">Enter code</button></div>' +
+      '<input type="password" id="resetCodeInput" class="codeInput" placeholder="' + tr('Reset code (4+ chars)', '리셋 코드 (4자 이상)') + '" style="max-width:220px">' +
+      '<button type="button" class="btn small" id="btnSetResetCode">' + tr('Set code', '코드 설정') + '</button>' +
+      '<button type="button" class="btn small" id="btnEnterResetCode">' + tr('Enter code', '코드 입력') + '</button></div>' +
       '<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
-      '<button type="button" class="btn small" id="btnForgotReset">Forgot code?</button>' +
-      '<button type="button" class="btn small btn-danger" id="btnHoldErase"' + (canErase ? '' : ' disabled') + '>Hold 2s to erase all progress</button>' +
-      '<span id="eraseLockMsg" class="muted" style="font-size:12px">' + (!s.resetCodeHash ? '' : (lockLeft > 0 ? ('Forgot-code wait: ' + Big.fmtClock(lockLeft)) : (canErase ? 'Code verified — you may erase.' : 'Enter your reset code or choose "Forgot code?" (30-min wait).'))) + '</span></div>';
+      '<button type="button" class="btn small" id="btnForgotReset">' + tr('Forgot code?', '코드 분실?') + '</button>' +
+      '<button type="button" class="btn small btn-danger" id="btnHoldErase"' + (canErase ? '' : ' disabled') + '>' + tr('Hold 2s to erase all progress', '2초간 눌러 모든 진행도 초기화') + '</button>' +
+      '<span id="eraseLockMsg" class="muted" style="font-size:12px">' + esc(resetStatusText()) + '</span></div>';
 
-    html += '<h4>⚙️ Settings</h4><div class="statGrid">' +
-      '<div class="statTile"><div class="k">Low-power / Chromebook</div><label class="chk"><input type="checkbox" id="chkLowPower"' + (lowPower ? ' checked' : '') + '> reduced effects (250ms tick)</label></div>' +
-      '<div class="statTile"><div class="k">Notation</div><select id="selNotation"><option value="short"' + (s.settings.notation === 'short' ? ' selected' : '') + '>Short (1.23M)</option><option value="sci"' + (s.settings.notation === 'sci' ? ' selected' : '') + '>Scientific (1.23e6)</option><option value="full"' + (s.settings.notation === 'full' ? ' selected' : '') + '>Full (1,234,567)</option></select></div>' +
-      '<div class="statTile"><div class="k">Sound</div><select id="selSound">' + ['thock', 'click', 'retro', 'silent'].map(function (x) { return '<option value="' + x + '"' + (s.settings.sound === x ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></div>' +
-      '<div class="statTile"><div class="k">Language</div><select id="selLang"><option value="en"' + (lang() === 'en' ? ' selected' : '') + '>English</option><option value="ko"' + (lang() === 'ko' ? ' selected' : '') + '>한국어</option></select></div>' +
-      '<div class="statTile"><div class="k">Trigger key</div><input type="text" id="inputKeybind" value="' + esc(s.settings.keybind) + '" maxlength="20"></div>' +
-      '<div class="statTile"><div class="k">Effects</div><label class="chk"><input type="checkbox" id="chkParticles"' + (s.settings.particles ? ' checked' : '') + '> particles</label><label class="chk"><input type="checkbox" id="chkHaptics"' + (s.settings.haptics ? ' checked' : '') + '> haptics</label></div>' +
+    html += '<h4>⚙️ ' + t('dataSettingsTitle') + '</h4><div class="statGrid">' +
+      '<div class="statTile"><div class="k">' + t('lowPowerSetting') + '</div><label class="chk"><input type="checkbox" id="chkLowPower"' + (lowPower ? ' checked' : '') + '> ' + tr('reduced effects (250ms tick)', '효과 축소 (250ms 틱)') + '</label></div>' +
+      '<div class="statTile"><div class="k">' + t('notationSetting') + '</div><select id="selNotation"><option value="short"' + (s.settings.notation === 'short' ? ' selected' : '') + '>' + t('notationShort') + '</option><option value="sci"' + (s.settings.notation === 'sci' ? ' selected' : '') + '>' + t('notationSci') + '</option><option value="full"' + (s.settings.notation === 'full' ? ' selected' : '') + '>' + t('notationFull') + '</option></select></div>' +
+      '<div class="statTile"><div class="k">' + t('soundSetting') + '</div><select id="selSound">' + ['thock', 'click', 'retro', 'silent'].map(function (x) { return '<option value="' + x + '"' + (s.settings.sound === x ? ' selected' : '') + '>' + ({ thock: tr('thock', '톡'), click: tr('click', '클릭'), retro: tr('retro', '레트로'), silent: tr('silent', '무음') })[x] + '</option>'; }).join('') + '</select></div>' +
+      '<div class="statTile"><div class="k">' + t('lang') + '</div><select id="selLang"><option value="en"' + (lang() === 'en' ? ' selected' : '') + '>' + t('langEn') + '</option><option value="ko"' + (lang() === 'ko' ? ' selected' : '') + '>' + t('langKo') + '</option></select></div>' +
+      '<div class="statTile"><div class="k">' + t('keybindSetting') + '</div><input type="text" id="inputKeybind" value="' + esc(s.settings.keybind) + '" maxlength="20"></div>' +
+      '<div class="statTile"><div class="k">' + t('effectsSetting') + '</div><label class="chk"><input type="checkbox" id="chkParticles"' + (s.settings.particles ? ' checked' : '') + '> ' + t('particlesLabel') + '</label><label class="chk"><input type="checkbox" id="chkHaptics"' + (s.settings.haptics ? ' checked' : '') + '> ' + t('hapticsLabel') + '</label></div>' +
       '</div>';
-    html += '<h4>📝 Changelog</h4><button type="button" class="btn small" data-open="changelog">Open changelog (v1.0.0)</button>';
+    html += '<h4>📝 ' + t('dataChangelogTitle') + '</h4><button type="button" class="btn small" data-open="changelog">' + t('openChangelog') + '</button>';
     $('modalBody').innerHTML = html;
     wireDataModal();
   }
   function renderDataDynamicBits() {
-    var lockLeft = resetLockRemaining();
     var m = $('eraseLockMsg'); var btn = $('btnHoldErase');
-    if (m) m.textContent = !G.state.resetCodeHash ? '' : (lockLeft > 0 ? ('Forgot-code wait: ' + Big.fmtClock(lockLeft)) : (canEraseNow() ? 'Code verified — you may erase.' : 'Enter your reset code or choose "Forgot code?" (30-min wait).'));
+    if (m) m.textContent = resetStatusText();
     if (btn) btn.disabled = !canEraseNow();
   }
   function wireDataModal() {
     var g = function (id, ev, fn) { var el = $(id); if (el) el.addEventListener(ev, fn); };
-    g('btnDataSyncNow', 'click', async function () { var r = await doSync('manual'); var m = $('dataSyncMsg'); if (m) m.textContent = r.ok ? 'Synced ✓' : ('Sync failed: ' + (r.error || r.reason || '')); });
-    g('btnDataCopyExport', 'click', function () { try { navigator.clipboard.writeText(M.exportSave(G.state)); } catch (e) {} toast('Export copied', 'ok'); });
+    g('btnDataSyncNow', 'click', async function () { var r = await doSync('manual'); var m = $('dataSyncMsg'); if (m) m.textContent = r.ok ? tr('Synced ✓', '동기화 완료 ✓') : (tr('Sync failed: ', '동기화 실패: ') + (r.error || r.reason || '')); });
+    g('btnDataCopyExport', 'click', function () { try { navigator.clipboard.writeText(M.exportSave(G.state)); } catch (e) {} toast(tr('Export copied', '내보내기 복사됨'), 'ok'); });
     g('btnDataDownload', 'click', function () {
       var blob = new Blob([M.exportSave(G.state)], { type: 'application/json' }); var a = document.createElement('a');
       a.href = URL.createObjectURL(blob); a.download = 'clicker-game-save.json'; document.body.appendChild(a); a.click(); a.remove();
     });
-    g('btnDataImport', 'click', function () { var t = $('dataImportText'); var r = doImport(t ? t.value : ''); var m = $('dataImportMsg'); if (m) m.textContent = r.ok ? 'Imported ✓ (backup slot replaced)' : ('✗ ' + r.error); });
+    g('btnDataImport', 'click', function () { var t = $('dataImportText'); var r = doImport(t ? t.value : ''); var m = $('dataImportMsg'); if (m) m.textContent = r.ok ? tr('Imported ✓ (backup slot replaced)', '가져오기 완료 ✓ (백업 슬롯 교체됨)') : ('✗ ' + (r.localizedError || r.error)); });
     g('btnDataRollback', 'click', function () { rollbackBackup(); });
     g('btnSetResetCode', 'click', function () { setResetCode($('resetCodeInput') ? $('resetCodeInput').value : ''); });
     g('btnEnterResetCode', 'click', function () { enterResetCode($('resetCodeInput') ? $('resetCodeInput').value : ''); });
@@ -1582,11 +1702,11 @@
     var holdBtn = $('btnHoldErase');
     if (holdBtn) {
       var holdTimer = null, startAt = 0;
-      var cancel = function () { if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; } holdBtn.textContent = 'Hold 2s to erase all progress'; holdBtn.dataset.holding = ''; };
+      var cancel = function () { if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; } holdBtn.textContent = tr('Hold 2s to erase all progress', '2초간 눌러 모든 진행도 초기화'); holdBtn.dataset.holding = ''; };
       holdBtn.addEventListener('pointerdown', function () {
         if (holdBtn.disabled) return;
-        holdBtn.dataset.holding = '1'; startAt = nowMs(); holdBtn.textContent = 'Keep holding… 2';
-        var tickTxt = setInterval(function () { if (!holdTimer) { clearInterval(tickTxt); return; } var left = 2000 - (nowMs() - startAt); holdBtn.textContent = 'Keep holding… ' + Math.max(1, Math.ceil(left / 1000)); }, 200);
+        holdBtn.dataset.holding = '1'; startAt = nowMs(); holdBtn.textContent = tr('Keep holding… 2', '계속 누르세요… 2');
+        var tickTxt = setInterval(function () { if (!holdTimer) { clearInterval(tickTxt); return; } var left = 2000 - (nowMs() - startAt); holdBtn.textContent = tr('Keep holding… ', '계속 누르세요… ') + Math.max(1, Math.ceil(left / 1000)); }, 200);
         holdTimer = setTimeout(function () { clearInterval(tickTxt); holdBtn.dataset.holding = ''; holdTimer = null; eraseProgress(); }, 2000);
       });
       ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (ev) { holdBtn.addEventListener(ev, cancel); });
@@ -1610,8 +1730,8 @@
       return (b.score || 0) - (a.score || 0);
     });
     var myUid = G.user && G.user.uid;
-    var html = '<p class="muted" style="font-size:12.5px">Public leaderboard (hidden / DQ / flagged entries are excluded). Updated on every RTDB sync.</p>';
-    if (!rows.length) html += '<p class="muted">No scores yet — be the first!</p>';
+    var html = '<p class="muted" style="font-size:12.5px">' + t('boardIntro') + '</p>';
+    if (!rows.length) html += '<p class="muted">' + t('boardEmpty') + '</p>';
     rows.slice(0, 50).forEach(function (e, i) {
       html += '<div class="boardRow' + (e.uid === myUid ? ' me' : '') + '"><div class="rank">' + (e.pinned ? '📌' : '#' + (i + 1)) + '</div><div class="bName">' + esc(e.name || 'player') + '</div><div class="muted" style="font-size:12px">' + f(e.lifetimeScore || e.score) + '</div></div>';
     });
@@ -1621,12 +1741,12 @@
   /* gifts modal */
   function renderGiftsModal() {
     var gifts = G.state.giftTree.gifts || {}; var ids = Object.keys(gifts);
-    var html = '<p class="muted" style="font-size:12.5px">Gift Tree — holds up to ' + G.state.giftTree.cap + ' gifts. Open one for +value% of your current score.</p>';
-    if (!ids.length) html += '<p class="muted">No gifts yet. Friends and the admin can send you one.</p>';
+    var html = '<p class="muted" style="font-size:12.5px">' + t('giftsIntro').replace('{cap}', G.state.giftTree.cap) + '</p>';
+    if (!ids.length) html += '<p class="muted">' + t('giftsEmpty') + '</p>';
     ids.forEach(function (id) {
       var g = gifts[id];
-      html += '<div class="giftRow"><div class="tIco">' + esc(g.emoji || '🎁') + '</div><div class="tMain"><div class="tName">Gift from ' + esc(g.from || 'admin') + ' · +' + g.value + '% score</div><div class="tDesc">' + new Date(g.at || 0).toLocaleString() + '</div></div>' +
-        (g.opened ? '<span class="pill">✓ opened</span>' : '<button type="button" class="btn small btn-primary" data-open-gift="' + esc(id) + '">Open</button>') + '</div>';
+      html += '<div class="giftRow"><div class="tIco">' + esc(g.emoji || '🎁') + '</div><div class="tMain"><div class="tName">' + tr('Gift from ', '보낸 사람: ') + esc(g.from || 'admin') + ' · +' + g.value + tr('% score', '% 점수') + '</div><div class="tDesc">' + new Date(g.at || 0).toLocaleString() + '</div></div>' +
+        (g.opened ? '<span class="pill">' + tr('✓ opened', '✓ 열림') + '</span>' : '<button type="button" class="btn small btn-primary" data-open-gift="' + esc(id) + '">' + t('openBtn') + '</button>') + '</div>';
     });
     $('modalBody').innerHTML = html;
   }
@@ -1634,14 +1754,14 @@
   /* prestige modal */
   function renderPrestigeModal() {
     var s = G.state; var ready = prestigeReady();
-    var html = '<div class="kv"><p><b>♾️ Prestige Preview</b></p>' +
-      '<p>Current prestige level: <b>' + (s.prestiges || 0) + '</b> → next: <b>' + ((s.prestiges || 0) + 1) + '</b><br>' +
-      'Requirement: lifetime score ≥ <b>' + f(C.prestigeReq(s.prestiges)) + '</b> (you have ' + f(s.lifetimeScore) + ')<br>' +
-      'Permanent CPS bonus after this Prestige: <b>×' + (1 + 0.25 * ((s.prestiges || 0) + 1)).toFixed(2) + '</b> (currently ×' + (1 + 0.25 * (s.prestiges || 0)).toFixed(2) + ')<br>' +
-      'Stardust bonus: <b>+' + (25 * ((s.prestiges || 0) + 1)) + ' ✨</b></p>' +
-      '<p><b>Kept:</b> Epics 🏆, Themes 🎨, Achievements 🎖️, Admin-assigned custom items ✨, Tasks, Stardust & its upgrades, Splits, Streak.<br>' +
-      '<b>Reset:</b> Score, regular item counts, Stardust generators, current universe → Home.</p></div>' +
-      '<button type="button" class="btn btn-gold btn-block" id="btnDoPrestige"' + (ready ? '' : ' disabled') + '>' + (ready ? '♾️ Prestige now — enter Prestige #' + ((s.prestiges || 0) + 1) : '🔒 Not ready — need ' + f(C.prestigeReq(s.prestiges))) + '</button>';
+    var html = '<div class="kv"><p><b>♾️ ' + t('prestigePreview') + '</b></p>' +
+      '<p>' + tr('Current prestige level: ', '현재 환생 레벨: ') + '<b>' + (s.prestiges || 0) + '</b> → ' + tr('next: ', '다음: ') + '<b>' + ((s.prestiges || 0) + 1) + '</b><br>' +
+      tr('Requirement: lifetime score ≥ ', '조건: 누적 점수 ≥ ') + '<b>' + f(C.prestigeReq(s.prestiges)) + '</b> (' + tr('you have ', '현재 ') + f(s.lifetimeScore) + ')<br>' +
+      tr('Permanent CPS bonus after this Prestige: ', '이번 환생 후 영구 CPS 보너스: ') + '<b>×' + (1 + 0.25 * ((s.prestiges || 0) + 1)).toFixed(2) + '</b> (' + tr('currently ×', '현재 ×') + (1 + 0.25 * (s.prestiges || 0)).toFixed(2) + ')<br>' +
+      tr('Stardust bonus: ', '스타더스트 보너스: ') + '<b>+' + (25 * ((s.prestiges || 0) + 1)) + ' ✨</b></p>' +
+      '<p><b>' + tr('Kept:', '유지:') + '</b> ' + tr('Epics 🏆, Themes 🎨, Achievements 🎖️, Admin-assigned custom items ✨, Tasks, Stardust & its upgrades, Splits, Streak.', '에픽 🏆, 테마 🎨, 업적 🎖️, 관리자 할당 커스텀 아이템 ✨, 과제, 스타더스트와 업그레이드, 스플릿, 연속 접속.<br>') +
+      '<b>' + tr('Reset:', '초기화:') + '</b> ' + tr('Score, regular item counts, Stardust generators, current universe → Home.', '점수, 일반 아이템 보유 수, 스타더스트 생성기, 현재 유니버스 → 홈.') + '</p></div>' +
+      '<button type="button" class="btn btn-gold btn-block" id="btnDoPrestige"' + (ready ? '' : ' disabled') + '>' + (ready ? ('♾️ ' + tr('Prestige now — enter Prestige #', '지금 환생 — 환생 #') + ((s.prestiges || 0) + 1)) : ('🔒 ' + tr('Not ready — need ', '조건 미달 — 필요: ') + f(C.prestigeReq(s.prestiges)))) + '</button>';
     $('modalBody').innerHTML = html;
     var b = $('btnDoPrestige'); if (b) b.addEventListener('click', function () { applyPrestige(); });
   }
@@ -1651,7 +1771,8 @@
   function renderChangelogModal() {
     var html = '';
     window.CHANGELOG.forEach(function (c) {
-      html += '<h4>v' + c.v + ' <span class="muted" style="font-weight:400">— ' + c.at + '</span></h4><ul>' + c.items.map(function (i) { return '<li>' + esc(i) + '</li>'; }).join('') + '</ul>';
+      var items = (lang() === 'ko' && c.itemsKo) ? c.itemsKo : c.items;
+      html += '<h4>v' + c.v + ' <span class="muted" style="font-weight:400">— ' + c.at + '</span></h4><ul>' + items.map(function (i) { return '<li>' + esc(i) + '</li>'; }).join('') + '</ul>';
     });
     $('modalBody').innerHTML = html;
   }
@@ -1664,37 +1785,45 @@
     $('authForm').addEventListener('submit', async function (ev) {
       ev.preventDefault();
       var email = $('authEmail').value.trim(), pw = $('authPassword').value;
-      var signup = !$('authName').classList.contains('hidden');
+      var signup = G.signupMode;
       if (!email || !pw) return;
       authMsg('');
+      if (signup && !pwOk(pw)) { authMsg(t('pwWeakMsg')); updatePwChecklist(); return; }
       try {
         if (signup) {
-          var cred = await S.signUp(email, pw);
-          if (cred && cred.user && $('authName').value.trim()) {
-            try { await S.update({ ['users/' + cred.user.uid + '/displayName']: $('authName').value.trim().slice(0, 30) }); } catch (e2) {}
-          }
+          var chosenLang = ($('authLang') && $('authLang').value === 'ko') ? 'ko' : 'en';
+          G.signupLang = chosenLang; G.authLang = chosenLang;
+          try { localStorage.setItem('clicker_lang_v1', chosenLang); } catch (e0) {}
+          G.pendingSignup = { displayName: ($('authName') ? $('authName').value.trim() : '').slice(0, 30), lang: chosenLang };
+          await S.signUp(email, pw);
         } else {
           await S.signIn(email, pw);
         }
       } catch (e) {
         var m = (e && e.code ? e.code : '') + ' ' + (e && e.message ? e.message : '');
-        if (/invalid-credential|wrong-password|user-not-found/.test(m)) authMsg('Wrong email or password.');
-        else if (/email-already-in-use/.test(m)) authMsg('That email already has an account — try signing in.');
-        else if (/weak-password/.test(m)) authMsg('Password must be at least 6 characters.');
-        else authMsg('Sign-in failed: ' + m);
+        if (/password-does-not-meet-requirements/.test(m)) authMsg(t('pwWeakMsg'));
+        else if (/invalid-credential|wrong-password|user-not-found/.test(m)) authMsg(tr('Wrong email or password.', '이메일 또는 비밀번호가 올바르지 않습니다.'));
+        else if (/email-already-in-use/.test(m)) authMsg(tr('That email already has an account — try signing in.', '이미 가입된 이메일입니다 — 로그인해 보세요.'));
+        else if (/weak-password/.test(m)) authMsg(t('pwWeakMsg'));
+        else authMsg(tr('Sign-in failed: ', '로그인 실패: ') + m);
       }
     });
+    $('authPassword').addEventListener('input', updatePwChecklist);
     $('btnToggleSignup').addEventListener('click', function () {
-      var nameEl = $('authName'); var toSignup = nameEl.classList.contains('hidden');
-      nameEl.classList.toggle('hidden', !toSignup);
-      $('authSubmit').textContent = toSignup ? t('signUp') : t('signIn');
-      $('authSwitchText').textContent = toSignup ? 'Already have an account?' : 'New here?';
-      $('btnToggleSignup').textContent = toSignup ? 'Sign in instead' : 'Create an account';
+      G.signupMode = !G.signupMode;
+      authMsg('');
+      syncAuthModeTexts();
+      if (G.signupMode && $('authLang')) $('authLang').value = (G.signupLang || G.authLang) === 'ko' ? 'ko' : 'en';
     });
+    var alSel = $('authLang');
+    if (alSel) alSel.addEventListener('change', function (e) { G.signupLang = e.target.value === 'ko' ? 'ko' : 'en'; setAuthLang(e.target.value); });
     $('btnSignOut').addEventListener('click', function () { saveLocal(); if (G.user) doSync('logout'); S.signOut(); });
     $('btnStatusSignOut').addEventListener('click', function () { S.signOut(); });
     $('btnStatusCheck').addEventListener('click', function () { location.reload(); });
-    $('btnLang').addEventListener('click', function () { setSetting('i18n', lang() === 'ko' ? 'en' : 'ko'); if (G.modal) renderModalBody(); });
+    $('btnLang').addEventListener('click', function () {
+      if (!G.state) { var nl = lang() === 'ko' ? 'en' : 'ko'; if (G.signupMode) G.signupLang = nl; setAuthLang(nl); return; }
+      setSetting('i18n', lang() === 'ko' ? 'en' : 'ko'); if (G.modal) renderModalBody();
+    });
     $('btnLowPower').addEventListener('click', function () { applyLowPower(!G.state.settings.lowPower); });
 
     // spacebar
@@ -1726,20 +1855,20 @@
     });
     $('chkAffordable').addEventListener('change', function (e) { G.filterAffordable = e.target.checked; renderShop(); });
     $('chkHideMax').addEventListener('change', function (e) { G.filterHideMax = e.target.checked; renderShop(); });
-    $('btnSyncNow').addEventListener('click', function () { doSync('manual').then(function (r) { if (r.ok) toast('☁️ Synced', 'ok'); }); });
+    $('btnSyncNow').addEventListener('click', function () { doSync('manual').then(function (r) { if (r.ok) toast('☁️ ' + tr('Synced', '동기화 완료'), 'ok'); }); });
     $('btnUniHome').addEventListener('click', function () { switchUniverse('home'); });
     $('btnUniStardust').addEventListener('click', function () { switchUniverse('stardust'); });
 
     // tool buttons
-    $('btnTasks').addEventListener('click', function () { openModal('tasks', '📜 Tasks & Quests'); renderTasksModal(); });
-    $('btnThemes').addEventListener('click', function () { openModal('themes', '🎨 Themes — Extra Shop'); renderThemesModal(); });
-    $('btnEpics').addEventListener('click', function () { openModal('epics', '🏆 Epic Trophy Shelf'); renderEpicsModal(); });
-    $('btnStats').addEventListener('click', function () { openModal('stats', '📊 Statistics'); renderStatsModal(); });
-    $('btnData').addEventListener('click', function () { openModal('data', '🛡️ Data & Save Protection'); renderDataModal(); });
-    $('btnBoard').addEventListener('click', function () { openModal('board', '🏆 Leaderboard'); renderBoardModal(); });
-    $('btnGifts').addEventListener('click', function () { openModal('gifts', '🎁 Gift Tree'); renderGiftsModal(); });
-    $('btnChangelog').addEventListener('click', function () { openModal('changelog', '📝 Changelog — v1.0.0'); renderChangelogModal(); });
-    $('btnPrestige').addEventListener('click', function () { openModal('prestige', '♾️ Prestige Preview'); renderPrestigeModal(); });
+    $('btnTasks').addEventListener('click', function () { openModal('tasks', '📜 ' + tr('Tasks & Quests', '과제 · 퀘스트')); renderTasksModal(); });
+    $('btnThemes').addEventListener('click', function () { openModal('themes', '🎨 ' + tr('Themes — Extra Shop', '테마 — 추가 상점')); renderThemesModal(); });
+    $('btnEpics').addEventListener('click', function () { openModal('epics', '🏆 ' + t('epics')); renderEpicsModal(); });
+    $('btnStats').addEventListener('click', function () { openModal('stats', '📊 ' + t('stats')); renderStatsModal(); });
+    $('btnData').addEventListener('click', function () { openModal('data', '🛡️ ' + tr('Data & Save Protection', '데이터 · 저장 보호')); renderDataModal(); });
+    $('btnBoard').addEventListener('click', function () { openModal('board', '🏆 ' + t('leaderboard')); renderBoardModal(); });
+    $('btnGifts').addEventListener('click', function () { openModal('gifts', '🎁 ' + t('giftTree')); renderGiftsModal(); });
+    $('btnChangelog').addEventListener('click', function () { openModal('changelog', '📝 ' + t('changelog') + ' — v1.0.0'); renderChangelogModal(); });
+    $('btnPrestige').addEventListener('click', function () { openModal('prestige', '♾️ ' + t('prestigePreview')); renderPrestigeModal(); });
 
     // modal close
     $('modalClose').addEventListener('click', closeModal);
@@ -1758,8 +1887,8 @@
       if ((el = tgt.closest('[data-buy-theme]'))) { if (!el.disabled) buyTheme(el.getAttribute('data-buy-theme')); return; }
       if ((el = tgt.closest('[data-buy-epic]'))) { if (!el.disabled) buyEpic(el.getAttribute('data-buy-epic')); return; }
       if ((el = tgt.closest('[data-open-gift]'))) { openGift(el.getAttribute('data-open-gift')); return; }
-      if ((el = tgt.closest('[data-open]'))) { var id = el.getAttribute('data-open'); openModal(id, id === 'tasks' ? '📜 Tasks & Quests' : '📝 Changelog'); renderModalBody(); return; }
-      if ((el = tgt.closest('#btnCopyShare'))) { var sc = $('shareCard'); if (sc) { try { navigator.clipboard.writeText(sc.value); } catch (e) {} toast('Summary copied', 'ok'); } return; }
+      if ((el = tgt.closest('[data-open]'))) { var id = el.getAttribute('data-open'); openModal(id, id === 'tasks' ? ('📜 ' + tr('Tasks & Quests', '과제 · 퀘스트')) : ('📝 ' + t('changelog')), null); renderModalBody(); return; }
+      if ((el = tgt.closest('#btnCopyShare'))) { var sc = $('shareCard'); if (sc) { try { navigator.clipboard.writeText(sc.value); } catch (e) {} toast(tr('Summary copied', '요약 복사됨'), 'ok'); } return; }
     });
 
     // auto-save on hide/unload

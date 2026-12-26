@@ -92,7 +92,9 @@ def text(maxlen, minlen=0, field="newData"):
     return {".validate": A(*ps)}
 
 def enum(*vals, field="newData"):
-    return {".validate": f"{field}.isString() && {field}.matches(/^({'|'.join(vals)})$/)", }
+    return {".validate": f"{field}.isString() && {field}.val().matches(/^({'|'.join(vals)})$/)", }
+    # RTDB Rules: .matches() is a String method — call it on the primitive from .val(),
+    # never on the RuleDataSnapshot itself ("No such method/property 'matches'.").
 
 def boolean(field="newData"):
     return {".validate": f"{field}.isBoolean()"}
@@ -142,12 +144,14 @@ SAVE_USER_WRITE = A(
 ITEM_KEY = r"/^[a-z0-9_-]{1,32}$/"
 CUSTOM_KEY = r"/^[A-Za-z0-9_-]{2,40}$/"
 
-def idmap(val_node, max_entries):
-    """{ $itemId: validate } map with key regex + entry cap"""
+def idmap(val_node):
+    """{ $mapKey: validate } map with key regex (single $wildcard child only).
+    NOTE: RTDB Rules cannot count dynamic children — arbitrary map size caps cannot be
+    expressed in rules, so entry counts stay client-enforced while the key regex and the
+    per-entry value validation remain harsh."""
     return {
-        ".validate": A(IS_OBJ, f"newData.numChildren() <= {max_entries}"),
-        "$mapKey": {".validate": f"$mapKey.matches({ITEM_KEY})"},
-        "$other": {".validate": "$other.matches(" + ITEM_KEY + ") && " + val_node[".validate"]},
+        ".validate": A(IS_OBJ),
+        "$mapKey": {".validate": A(f"$mapKey.matches({ITEM_KEY})", val_node[".validate"])},
     }
 
 def make_saves():
@@ -195,23 +199,23 @@ def make_saves():
             "lastClickDelta": num(0, 1e9),
             "ip": text(64),
             "owned": {
-                ".validate": A(IS_OBJ, "newData.numChildren() <= 140"),
+                ".validate": A(IS_OBJ),
                 "$itemId": {".validate": A(f"$itemId.matches({ITEM_KEY})", num(0, 1e9, integer=True)[".validate"])},
             },
             "customOwned": {
-                ".validate": A(IS_OBJ, "newData.numChildren() <= 300"),
+                ".validate": A(IS_OBJ),
                 "$customId": {".validate": A(f"$customId.matches(/^[A-Za-z0-9_-]{{2,40}}$/)", num(0, 1e6, integer=True)[".validate"])},
             },
             "epics": {
-                ".validate": A(IS_OBJ, "newData.numChildren() <= 60"),
+                ".validate": A(IS_OBJ),
                 "$epicId": {".validate": A(f"$epicId.matches({ITEM_KEY})", num(0, 1e15, integer=True)[".validate"])},
             },
             "stardustOwned": {
-                ".validate": A(IS_OBJ, "newData.numChildren() <= 40"),
+                ".validate": A(IS_OBJ),
                 "$genId": {".validate": A(f"$genId.matches({ITEM_KEY})", num(0, 1e9, integer=True)[".validate"])},
             },
             "upgrades": {
-                ".validate": A(IS_OBJ, "newData.numChildren() <= 5"),
+                ".validate": A(IS_OBJ),
                 "resonance": num(0, 20, integer=True),
                 "hyperdrive": num(0, 10, integer=True),
                 "tap": num(0, 30, integer=True),
@@ -220,10 +224,10 @@ def make_saves():
                 "$other": {".validate": False},
             },
             "themes": {
-                ".validate": A(IS_OBJ, "newData.numChildren() <= 2"),
+                ".validate": A(IS_OBJ),
                 "equipped": text(40),
                 "owned": {
-                    ".validate": A(IS_OBJ, "newData.numChildren() <= 80"),
+                    ".validate": A(IS_OBJ),
                     "$themeId": {
                         ".validate": A(
                             f"$themeId.matches({ITEM_KEY})",
@@ -234,7 +238,7 @@ def make_saves():
                 "$other": {".validate": False},
             },
             "tasks": {
-                ".validate": A(IS_OBJ, "newData.numChildren() <= 120"),
+                ".validate": A(IS_OBJ),
                 "$taskId": {
                     ".validate": IS_OBJ,
                     "count": num(0, 1e6, integer=True),
@@ -244,15 +248,15 @@ def make_saves():
                 },
             },
             "achievements": {
-                ".validate": A(IS_OBJ, "newData.numChildren() <= 120"),
+                ".validate": A(IS_OBJ),
                 "$achId": {".validate": A(f"$achId.matches({ITEM_KEY})", num(0, 1e15)[".validate"])},
             },
             "splits": {
-                ".validate": A(IS_OBJ, "newData.numChildren() <= 20"),
+                ".validate": A(IS_OBJ),
                 "$splitKey": {".validate": A(f"$splitKey.matches(/^[0-9A-Za-z]{{1,10}}$/)", num(0, 1e15)[".validate"])},
             },
             "runs": {
-                ".validate": A(IS_OBJ, "newData.numChildren() <= 30"),
+                ".validate": A(IS_OBJ),
                 "$runId": {
                     ".validate": IS_OBJ,
                     "at": num(0, 1e15),
@@ -263,10 +267,10 @@ def make_saves():
                 },
             },
             "giftTree": {
-                ".validate": A(IS_OBJ, "newData.numChildren() <= 2"),
+                ".validate": A(IS_OBJ),
                 "cap": num(0, 100, integer=True),
                 "gifts": {
-                    ".validate": A(IS_OBJ, "newData.numChildren() <= 100"),
+                    ".validate": A(IS_OBJ),
                     "$giftId": {
                         ".validate": IS_OBJ,
                         "from": text(40),
@@ -280,13 +284,13 @@ def make_saves():
                 "$other": {".validate": False},
             },
             "customPricing": {
-                ".validate": A(IS_OBJ, "newData.numChildren() <= 300"),
+                ".validate": A(IS_OBJ),
                 "$priceId": {".validate": A(f"$priceId.matches(/^[A-Za-z0-9_-]{{2,40}}$/)", num(0.01, 10)[".validate"])},
             },
             "resetCodeHash": text(128),
             "resetLockUntil": num(0, 1e15),
             "settings": {
-                ".validate": A(IS_OBJ, "newData.numChildren() <= 10"),
+                ".validate": A(IS_OBJ),
                 "notation": enum("short", "sci", "full"),
                 "lowPower": {".validate": "newData.isBoolean()"},
                 "sound": enum("thock", "click", "retro", "silent"),
@@ -443,7 +447,7 @@ def make_accounts():
             "$uid": {
                 ".read": O(ADMIN, OWN()),
                 ".write": False,   # Console only — admin 포함 누구도 클라이언트에서 수정 불가
-                ".validate": "newData.isString() && newData.matches(/^(admin|subadmin|user)$/) && $uid.matches(/^[A-Za-z0-9_-]{1,64}$/)",
+                ".validate": "newData.isString() && newData.val().matches(/^(admin|subadmin|user)$/) && $uid.matches(/^[A-Za-z0-9_-]{1,64}$/)",
             }
         },
         "permissions": {
@@ -464,7 +468,8 @@ def make_accounts():
                     "newData.hasChildren(['email','displayName','status','createdAt','updatedAt'])",
                     "$uid.matches(/^[A-Za-z0-9_-]{1,64}$/)",
                 ),
-                "email": {".validate": "newData.isString() && newData.val().length <= 120 && newData.matches(/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/)"},
+                "email": {".validate": "newData.isString() && newData.val().length <= 120 && newData.val().matches(/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/)"},
+                "lang": enum("en", "ko"),
                 "displayName": text(30, 1),
                 "status": enum("pending", "approved", "rejected"),
                 "createdAt": num(0, 1e15),
@@ -534,7 +539,7 @@ def make_settings_economy():
             "updatedAt": num(0, 1e15),
             "updatedBy": text(64),
             "events": {
-                ".validate": A(IS_OBJ, "newData.numChildren() <= 12"),
+                ".validate": A(IS_OBJ),
                 "candyComet": {".validate": "newData.isBoolean()"},
                 "goldenHour": {".validate": "newData.isBoolean()"},
                 "bossRush": {".validate": "newData.isBoolean()"},
@@ -544,11 +549,11 @@ def make_settings_economy():
                 "$other": {".validate": False},
             },
             "themeBonus": {
-                ".validate": A(IS_OBJ, "newData.numChildren() <= 60"),
+                ".validate": A(IS_OBJ),
                 "$themeId": {".validate": A(f"$themeId.matches({ITEM_KEY})", num(0, 10)[".validate"])},
             },
             "catalogOverrides": {
-                ".validate": A(IS_OBJ, "newData.numChildren() <= 200"),
+                ".validate": A(IS_OBJ),
                 "$itemId": {
                     ".validate": IS_OBJ,
                     "cost": num(0, NUM_MAX),
@@ -560,16 +565,16 @@ def make_settings_economy():
                 },
             },
             "tierLocks": {
-                ".validate": A(IS_OBJ, "newData.numChildren() <= 60"),
+                ".validate": A(IS_OBJ),
                 "$eraId": {".validate": A(f"$eraId.matches({ITEM_KEY})", "newData.isBoolean()")},
             },
             "giftDrop": {
-                ".validate": A(IS_OBJ, "newData.numChildren() <= 6"),
+                ".validate": A(IS_OBJ),
                 "id": text(40), "value": num(0, 100000), "at": num(0, 1e15), "emoji": text(8), "from": text(40),
                 "$other": {".validate": False},
             },
             "anticheat": {
-                ".validate": A(IS_OBJ, "newData.numChildren() <= 12"),
+                ".validate": A(IS_OBJ),
                 "maxCps": num(1, 1000), "maxBurst": num(1, 1000), "autoFlag": {".validate": "newData.isBoolean()"},
                 "autoQuarantine": {".validate": "newData.isBoolean()"},
                 "$other": {".validate": False},
@@ -679,7 +684,7 @@ def make_logs():
                         A(
                             "newData.child('actorRole').val() !== 'admin'",
                             ACTUAL_ROLE_IS_SELF,
-                            "!newData.child('type').matches(/^(admin|perm|ban|ipban|mod|macro|customitem|economy|settings|job)/)",
+                            "!(newData.child('type').isString() && newData.child('type').val().matches(/^(admin|perm|ban|ipban|mod|macro|customitem|economy|settings|job)/))",
                         ),
                     ),
                 ),
@@ -737,7 +742,7 @@ def make_moderation():
                 "slowModeCps": num(0, 1000),
                 "flags": text(200),
                 "restrictions": {
-                    ".validate": A(IS_OBJ, "newData.numChildren() <= 6"),
+                    ".validate": A(IS_OBJ),
                     "disableAutoSave": {".validate": "newData.isBoolean()"},
                     "lockShop": {".validate": "newData.isBoolean()"},
                     "lockThemes": {".validate": "newData.isBoolean()"},

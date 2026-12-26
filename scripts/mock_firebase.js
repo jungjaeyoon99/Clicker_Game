@@ -387,7 +387,11 @@
         if (Object.keys(accounts).some((uid) => accounts[uid].email.toLowerCase() === String(email).toLowerCase())) {
           const e = new Error('Firebase: Error (auth/email-already-in-use).'); e.code = 'auth/email-already-in-use'; reject(e); return;
         }
-        if (String(pw).length < 6) { const e = new Error('Firebase: Error (auth/weak-password).'); e.code = 'auth/weak-password'; reject(e); return; }
+        // Firebase Auth sign-up password policy (Console: Notify mode — 8–4096 chars, lowercase + number +
+        // special character required; uppercase is NOT required). Existing sign-in/re-auth are not affected.
+        const spw = String(pw == null ? '' : pw);
+        const okPw = spw.length >= 8 && spw.length <= 4096 && /[a-z]/.test(spw) && /[0-9]/.test(spw) && /[^A-Za-z0-9\s]/.test(spw);
+        if (!okPw) { const e = new Error('Firebase: Error (auth/password-does-not-meet-requirements).'); e.code = 'auth/password-does-not-meet-requirements'; reject(e); return; }
         let uid = 'uid-new' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
         while (accounts[uid] || (DB.users && DB.users[uid])) uid = 'uid-new' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
         accounts[uid] = { email: String(email), password: String(pw) };

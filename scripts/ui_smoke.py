@@ -361,6 +361,97 @@ def scenario_unauth(browser, base):
     ctx.close()
 
 
+def scenario_signup(browser, base):
+    """Sign-up: language selector (한국어/English), live password policy checklist, weak passwords blocked,
+    pass123! (lowercase + number + special, no uppercase) accepted, pending gate in chosen language,
+    and post-signup top-bar toggle persisting to RTDB."""
+    C.set_group("signup")
+    ctx, _ = make_context(browser, build_seed(), base)
+    errs = []
+    page = new_page(ctx, None, errs, base + "/index.html")
+    page.wait_for_selector("#authView:not(.hidden)", timeout=8000)
+    page.wait_for_timeout(500)
+    page.click("#btnToggleSignup")
+    page.wait_for_timeout(250)
+    C.check("sign-up mode reveals name, language selector and password checklist", page.is_visible("#authName") and page.is_visible("#authLang") and page.is_visible("#pwChecklist"))
+    C.check("sign-up submit label switches to Sign up", "Sign up" in page.inner_text("#authSubmit"))
+    opts = page.eval_on_selector_all("#authLang option", "els => els.map(e => e.textContent)")
+    C.check("sign-up language selector offers English and 한국어", "English" in opts and "한국어" in opts, opts)
+    C.check("password input enforces minlength 8 / maxlength 4096", page.get_attribute("#authPassword", "minlength") == "8" and page.get_attribute("#authPassword", "maxlength") == "4096")
+    C.check("password input has NO uppercase requirement text", "uppercase" not in page.inner_text("#pwChecklist").lower())
+    page.screenshot(path=os.path.join(DOWNLOADS, "clicker-signup-en.png"))
+    # choose 한국어 on the sign-up form → auth screen switches to Korean
+    page.select_option("#authLang", "ko")
+    page.wait_for_timeout(250)
+    C.check("sign-up language = ko translates the auth screen (회원가입)", "회원가입" in page.inner_text("#authSubmit"), page.inner_text("#authSubmit"))
+    C.check("KO password checklist text shown (소문자 / 숫자 / 특수문자)", "소문자" in page.inner_text("#pwChecklist") and "숫자" in page.inner_text("#pwChecklist") and "특수문자" in page.inner_text("#pwChecklist"))
+    page.fill("#authName", "New Kid")
+    page.fill("#authEmail", "newkid@clicker.test")
+    page.screenshot(path=os.path.join(DOWNLOADS, "clicker-signup-ko.png"))
+    pw_msg_ko = page.evaluate("window.I18N.ko.pwWeakMsg")
+    pw_msg_en = page.evaluate("window.I18N.en.pwWeakMsg")
+    C.check("weak-password message exists in EN and KO", len(pw_msg_ko) > 10 and len(pw_msg_en) > 10)
+
+    def exists_newkid():
+        return page.evaluate("Object.values(window.__mockGet('users')||{}).some(u => u && u.email === 'newkid@clicker.test')")
+
+    weak = [("PASS123!", "lower", "missing lowercase"), ("password!", "num", "missing number"), ("pass1234", "special", "missing special"), ("pa1!", "len", "shorter than 8")]
+    for pw, rule, label in weak:
+        page.fill("#authPassword", pw)
+        page.wait_for_timeout(120)
+        row_cls = page.locator('[data-pw-rule="' + rule + '"]').get_attribute("class") or ""
+        C.check("live checklist flags missing rule (" + rule + "): " + label, "bad" in row_cls.split() and "ok" not in row_cls.split(), row_cls)
+        page.click("#authSubmit")
+        page.wait_for_timeout(350)
+        C.check("weak password blocked on sign-up: " + label, page.is_visible("#authView") and page.is_visible("#authMsg") and pw_msg_ko[:14] in page.inner_text("#authMsg"), page.inner_text("#authMsg"))
+        C.check("no account created for weak password (" + label + ")", not exists_newkid())
+    no_denied(page, "signup weak passwords")
+
+    # pass123! — lowercase + number + special, NO uppercase needed → all 4 checklist rules ok
+    page.fill("#authPassword", "pass123!")
+    page.wait_for_timeout(150)
+    ok_rules = page.evaluate("Array.from(document.querySelectorAll('#pwChecklist [data-pw-rule]')).every(el => el.classList.contains('ok'))")
+    C.check("live checklist: pass123! satisfies all 4 rules (no uppercase required)", ok_rules)
+    page.click("#authSubmit")
+    ok_pending = wait_until(lambda: page.is_visible("#statusView"), 7)
+    C.check("valid sign-up pass123! accepted → pending approval gate", ok_pending)
+    C.check("pending gate is Korean (승인 대기 중) for the ko sign-up", "승인 대기 중" in page.inner_text("#statusTitle"), page.inner_text("#statusTitle"))
+    uid = page.evaluate("(() => { var us = window.__mockGet('users')||{}; return Object.keys(us).find(k => us[k] && us[k].email === 'newkid@clicker.test') || ''; })()")
+    C.check("new user profile created with users/{uid}/lang = ko", bool(uid) and (mock_get(page, "users/" + uid) or {}).get("lang") == "ko", uid)
+    C.check("new user profile keeps chosen display name", bool(uid) and (mock_get(page, "users/" + uid) or {}).get("displayName") == "New Kid")
+    C.check("language choice remembered locally (clicker_lang_v1 = ko)", page.evaluate("localStorage.getItem('clicker_lang_v1')") == "ko")
+    no_denied(page, "signup valid account")
+
+    if uid:
+        prof = mock_get(page, "users/" + uid) or {}
+        prof["status"] = "approved"
+        mock_update(page, "users/" + uid, prof)
+        page.reload()
+        ok_game = wait_until(lambda: page.is_visible("#gameView"), 9)
+        C.check("approved sign-up enters the game in Korean (과제)", ok_game and "과제" in page.inner_text("#btnTasks"))
+        C.check("KO game shop shows 돌멩이", "돌멩이" in page.inner_text("#shopList"))
+        C.check("KO game: main tools translated (통계 / 데이터 / 순위표)", "통계" in page.inner_text("#btnStats") and "데이터" in page.inner_text("#btnData") and "순위표" in page.inner_text("#btnBoard"))
+        # top-bar toggle → English, persisted to RTDB users/{uid}/lang and saves/{uid}/settings/i18n
+        page.click("#btnLang")
+        page.wait_for_timeout(450)
+        C.check("top-bar toggle switches live UI to English (Tasks)", "Tasks" in page.inner_text("#btnTasks"))
+        C.check("toggle persists users/{uid}/lang = en", (mock_get(page, "users/" + uid) or {}).get("lang") == "en")
+        ok_sv = wait_until(lambda: ((mock_get(page, "saves/" + uid) or {}).get("settings") or {}).get("i18n") == "en", 7)
+        C.check("toggle persists saves/{uid}/settings/i18n = en", ok_sv, mock_get(page, "saves/" + uid))
+        page.click("#btnLang")
+        page.wait_for_timeout(450)
+        C.check("toggle back to Korean → 과제 + users/{uid}/lang = ko", "과제" in page.inner_text("#btnTasks") and (mock_get(page, "users/" + uid) or {}).get("lang") == "ko")
+        # a Korean-mode modal renders in Korean (Tasks modal: 일반 / 기간 한정 / 반복 / 모두 받기)
+        page.click("#btnTasks")
+        page.wait_for_timeout(350)
+        tb = page.inner_text("#modalBody")
+        C.check("KO Tasks modal translates tabs + buttons (일반 / 기간 한정 / 반복 / 모두 받기)", "일반" in tb and "기간 한정" in tb and "반복" in tb and "모두 받기" in tb, tb[:120])
+        page.click("#modalClose")
+    no_denied(page, "signup game flow")
+    no_errors(errs, "signup")
+    ctx.close()
+
+
 def scenario_pending_and_banned(browser, base):
     C.set_group("gate")
     ctx, _ = make_context(browser, build_seed(), base)
@@ -556,10 +647,33 @@ def scenario_user(browser, base, shots):
     C.check("low-power toggles body class", page.evaluate("document.body.classList.contains('low-power')"))
     page.uncheck("#chkLowPower")
     page.select_option("#selLang", "ko")
-    page.wait_for_timeout(200)
+    page.wait_for_timeout(350)
     C.check("language switch to Korean updates UI text", "과제" in page.inner_text("#btnTasks"))
-    page.select_option("#selLang", "en")
+    C.check("KO mode: top-bar language button offers English", "English" in page.inner_text("#btnLang"))
+    C.check("KO mode: era tabs translated (돌 시대)", "돌 시대" in page.inner_text("#eraTabs"))
+    C.check("KO mode: shop item labels translated (칼 in Tools era)", "칼" in page.inner_text("#shopList"))
+    C.check("KO mode: stat labels translated (점수 / 누적)", "점수" in page.inner_text("#statsRow") and "누적" in page.inner_text("#statsRow"))
+    C.check("KO mode: HTML lang attribute = ko", page.evaluate("document.documentElement.lang") == "ko")
+    C.check("KO mode: data modal is translated (주기적 RTDB 활동 동기화)", "주기적 RTDB 활동 동기화" in page.inner_text("#modalBody"))
+    C.check("language choice persisted to users/uid-user/lang = ko (RTDB)", (mock_get(page, "users/uid-user") or {}).get("lang") == "ko", mock_get(page, "users/uid-user"))
+    ok_lang_save = wait_until(lambda: ((mock_get(page, "saves/uid-user") or {}).get("settings") or {}).get("i18n") == "ko", 5)
+    C.check("language choice persisted to saves/uid-user/settings/i18n = ko (RTDB)", ok_lang_save)
+    C.check("language choice persisted to localStorage", page.evaluate("localStorage.getItem('clicker_lang_v1')") == "ko")
+    # top-bar toggle switches the live UI back to English and persists
+    page.click("#modalClose")
     page.wait_for_timeout(150)
+    page.click("#btnLang")
+    page.wait_for_timeout(400)
+    C.check("top-bar toggle switches live UI to English (Tasks / Stone Age)", "Tasks" in page.inner_text("#btnTasks") and "Stone Age" in page.inner_text("#eraTabs"))
+    C.check("toggle persists users/uid-user/lang = en", (mock_get(page, "users/uid-user") or {}).get("lang") == "en")
+    # reopen data modal and switch via Settings select back to en (canonical path)
+    page.click("#btnData")
+    page.wait_for_timeout(350)
+    page.select_option("#selLang", "ko")
+    page.wait_for_timeout(300)
+    C.check("settings select KO re-renders modal in Korean", "주기적 RTDB 활동 동기화" in page.inner_text("#modalBody"))
+    page.select_option("#selLang", "en")
+    page.wait_for_timeout(250)
     page.select_option("#selNotation", "full")
     page.wait_for_timeout(150)
     C.check("notation switch to full shows comma format", "," in page.inner_text("#lifeScore") or page.inner_text("#lifeScore").isdigit())
@@ -780,6 +894,24 @@ def scenario_admin(browser, base, shots):
         C.check("accounts CSV lists emails", "user@clicker.test" in raw)
     except Exception as e:
         C.check("accounts CSV download works", False, repr(e))
+    # ── Admin changes a user's language from the accounts table (Before → After diff + adminLogs) ──
+    C.check("accounts table has a Lang column with a per-user language selector", page.locator('#accountsTable [data-user-lang="uid-user"]').count() == 1 and page.input_value('#accountsTable [data-user-lang="uid-user"]') == "en")
+    page.select_option('#accountsTable [data-user-lang="uid-user"]', "ko")
+    page.wait_for_timeout(350)
+    C.check("changing language opens a Before → After diff modal", page.is_visible("#adminModal") and "BEFORE" in page.inner_text("#adminModalBody") and "AFTER" in page.inner_text("#adminModalBody") and "users/uid-user/lang" in page.inner_text("#adminModalBody"))
+    page.click("#langApplyBtn")
+    page.wait_for_timeout(500)
+    C.check("admin language change applied: users/uid-user/lang = ko", (mock_get(page, "users/uid-user") or {}).get("lang") == "ko")
+    C.check("admin language change applied: saves/uid-user/settings/i18n = ko", ((mock_get(page, "saves/uid-user/settings/i18n") or "") == "ko"))
+    C.check("admin language change logged to append-only adminLogs (user.lang.set)", any(l.get("action") == "user.lang.set" for l in (mock_get(page, "adminLogs") or {}).values()))
+    ok_pill = wait_until(lambda: "ko" in page.inner_text('#accountsTable [data-user-lang-pill="uid-user"]'), 4)
+    C.check("Lang pill reflects ko after change", ok_pill, page.inner_text('#accountsTable [data-user-lang-pill="uid-user"]') if page.locator('#accountsTable [data-user-lang-pill="uid-user"]').count() else "")
+    # switch back to en via the table select (cancel path tested second)
+    page.select_option('#accountsTable [data-user-lang="uid-user"]', "en")
+    page.wait_for_timeout(300)
+    page.click("#langCancelBtn")
+    page.wait_for_timeout(250)
+    C.check("cancelling the language modal writes nothing (stays ko)", (mock_get(page, "users/uid-user") or {}).get("lang") == "ko")
     # select uid-user row
     page.click('#accountsTable tr[data-uid="uid-user"]')
     page.wait_for_timeout(250)
@@ -798,6 +930,22 @@ def scenario_admin(browser, base, shots):
     C.check("raw editor opens for selected user", "uid-user" in page.inner_text("#tabContent") and page.locator('[data-raw-field="score"]').count() == 1)
     C.check("raw editor lists groups (core/speed/timer)", page.locator('[data-raw-field="manualCPSBase"]').count() == 1 and page.locator('[data-raw-field="playtimeSeconds"]').count() == 1)
     C.check("raw editor has JSON leaf inspector", page.locator("[data-json-leaf]").count() > 20)
+    # language card in the Per-User Raw Value Editor (diff preview + save + adminLogs)
+    C.check("raw editor shows the user's current language (ko · 한국어)", page.locator("#rawLangCurrent").count() == 1 and "ko" in page.inner_text("#rawLangCurrent"), page.inner_text("#rawLangCurrent") if page.locator("#rawLangCurrent").count() else "")
+    page.select_option("#rawLangSelect", "en")
+    page.click("#btnRawLangPreview")
+    page.wait_for_timeout(250)
+    rl_diff = page.inner_text("#rawLangDiff")
+    C.check("raw editor language Preview diff shows BEFORE → AFTER for users/{uid}/lang and settings/i18n", "BEFORE" in rl_diff and "AFTER" in rl_diff and "users/uid-user/lang" in rl_diff and "settings/i18n" in rl_diff, rl_diff[:200])
+    page.click("#btnRawLangSave")
+    page.wait_for_timeout(600)
+    C.check("raw editor language save writes users/uid-user/lang = en", (mock_get(page, "users/uid-user") or {}).get("lang") == "en")
+    C.check("raw editor language save writes saves/uid-user/settings/i18n = en", mock_get(page, "saves/uid-user/settings/i18n") == "en")
+    C.check("raw editor language save logs user.lang.set (≥2 entries)", sum(1 for l in (mock_get(page, "adminLogs") or {}).values() if l.get("action") == "user.lang.set") >= 2)
+    # set language back to ko via the same control and verify the editor stays compatible with raw edits
+    page.select_option("#rawLangSelect", "ko")
+    page.click("#btnRawLangSave")
+    page.wait_for_timeout(600)
     sc0 = (mock_get(page, "saves/uid-user") or {}).get("score")
     lf0 = (mock_get(page, "saves/uid-user") or {}).get("lifetimeScore")
     page.fill('[data-raw-field="score"]', "5000")
@@ -1104,6 +1252,24 @@ def scenario_bridge(browser, base):
     ok2 = wait_until(lambda: game.evaluate("Clicker.state.lastSavedAt") >= 0 and abs(game.evaluate("Clicker.state.score") - 55555) < 5000 and game.evaluate("Clicker.state.score") >= 55555, 7)
     C.check("game tab adopts admin raw edit in realtime (score → 55555)", ok2, game.evaluate("Clicker.state.score"))
 
+    # admin changes uid-user's language to Korean via the raw editor → live game tab switches immediately
+    admin.wait_for_selector("#rawLangSelect", timeout=5000)
+    admin.select_option("#rawLangSelect", "ko")
+    admin.click("#btnRawLangPreview")
+    admin.wait_for_timeout(250)
+    C.check("bridge: admin language diff preview shows BEFORE → AFTER", "BEFORE" in admin.inner_text("#rawLangDiff") and "AFTER" in admin.inner_text("#rawLangDiff"))
+    admin.click("#btnRawLangSave")
+    admin.wait_for_timeout(600)
+    C.check("bridge: admin language change stored users/uid-user/lang = ko", (mock_get(admin, "users/uid-user") or {}).get("lang") == "ko")
+    ok_lang = wait_until(lambda: game.evaluate("Clicker.G.state.settings.i18n") == "ko" and "과제" in game.inner_text("#btnTasks"), 7)
+    C.check("live game tab switches to Korean when Admin changes the user's language", ok_lang, game.evaluate("Clicker.G.state.settings.i18n"))
+    C.check("live game tab: shop shows Korean 돌멩이 after admin change", "돌멩이" in game.inner_text("#shopList"))
+    admin.select_option("#rawLangSelect", "en")
+    admin.click("#btnRawLangSave")
+    admin.wait_for_timeout(600)
+    ok_lang2 = wait_until(lambda: game.evaluate("Clicker.G.state.settings.i18n") == "en" and "Tasks" in game.inner_text("#btnTasks"), 7)
+    C.check("live game tab switches back to English when Admin sets en", ok_lang2)
+
     # admin sends directive toast → game shows toast & marks consumed
     admin.click('#subTabs [data-sub="bulk"]')
     admin.wait_for_timeout(350)
@@ -1153,6 +1319,7 @@ def main():
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         for name, fn in [("unauth", lambda: scenario_unauth(browser, base)),
+                         ("signup", lambda: scenario_signup(browser, base)),
                          ("gate", lambda: scenario_pending_and_banned(browser, base)),
                          ("user", lambda: scenario_user(browser, base, shots)),
                          ("mobile", lambda: scenario_mobile(browser, base, shots)),

@@ -1,8 +1,9 @@
 # ⌨️ Clicker_Game — Spacebar Clicker + Supreme Head-Admin Panel
 
-Jaeyun's (jungjaeyoon99) **Spacebar Clicker** — a full, polished, 24 h+ progression clicker modeled on
-[A Real Me's Spacebar Clicker](https://www.arealme.com/spacebar-clicker/) — plus a **Supreme Head-Admin**
+Jaeyun's (jungjaeyoon99) **Spacebar Clicker** — a full, polished, 24 h+ progression clicker — plus a **Supreme Head-Admin**
 console, backed by Firebase Auth + Realtime Database (`clicker-fca05`) with **harsh, tested security rules**.
+Full English / 한국어 UI (sign-up language selector, top-bar toggle, admin-managed user language), 17 eras, 9 Epics,
+Stardust Universe, and a sign-up password policy (8–4096 chars · lowercase · number · special character).
 
 ```
 index.html            game entry (Spacebar Clicker)

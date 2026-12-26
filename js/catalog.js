@@ -70,7 +70,7 @@
     ['knife', 'tools', '🔪', 'Knife', '칼', 30, 1.1, 0.2],
     ['revolver', 'tools', '🔫', 'Revolver', '리볼버', 120, 1.3, 2],
     ['rifle', 'tools', '🎯', 'Rifle', '소총', 500, 1.4, 5],
-    ['bullet', 'tools', '💥', 'Bullet', '총알', 6000, 4, 0, { mult: 2, maxOwned: 1, desc: 'A messenger of fate at deadly speed. x2 ALL clicks!' }],
+    ['bullet', 'tools', '💥', 'Bullet', '총알', 6000, 4, 0, { mult: 2, maxOwned: 1, desc: 'A messenger of fate at deadly speed. x2 ALL clicks!', descKo: '치명적인 속도로 달려오는 운명의 전령. 모든 클릭 ×2!' }],
     ['axe', 'tools', '🪓', 'Axe', '도끼', 8000, 1.25, 45],
     ['hammer', 'tools', '🔨', 'Hammer', '망치', 30000, 1.25, 160],
     ['pickaxe', 'tools', '⛏️', 'Pickaxe', '곡괭이', 120000, 1.28, 600],
@@ -80,7 +80,7 @@
     ['notebook', 'school', '📒', 'Notebook', '공책', 4.5e6, 1.32, 16000],
     ['calculator', 'school', '🧮', 'Calculator', '계산기', 2.2e7, 1.35, 75000],
     ['mini-launcher', 'school', '🧨', 'Mini Launcher', '미니 런처', 2.4e7, 1.5, 60000],
-    ['bullet-storm', 'school', '🔫', 'Bullets', '총탄 세례', 99999, 4, 0, { mult: 2, maxOwned: 1, desc: 'Heralds of war. x2 ALL clicks!' }],
+    ['bullet-storm', 'school', '🔫', 'Bullets', '총탄 세례', 99999, 4, 0, { mult: 2, maxOwned: 1, desc: 'Heralds of war. x2 ALL clicks!', descKo: '전쟁의 선봉. 모든 클릭 ×2!' }],
     ['machine-gun', 'school', '🔫', 'Machine Gun', '기관총', 4e7, 1.4, 1.1e5],
     ['laptop', 'school', '💻', 'Laptop', '노트북', 9e7, 1.38, 4.2e5],
     /* 4 Nature & Weather */
@@ -123,7 +123,7 @@
     ['kayak', 'water', '🛶', 'Kayak', '카약', 1.4e25, 1.56, 5.6e21],
     ['sailboat', 'water', '⛵', 'Sailboat', '요트', 5.6e25, 1.57, 2.2e22],
     ['speedboat', 'water', '🚤', 'Speedboat', '쾌속정', 2.2e26, 1.57, 8.5e22],
-    ['torpedo', 'water', '🚀', 'Torpedo', '어뢰', 99999999, 4, 0, { mult: 2, maxOwned: 1, desc: 'A silent stalker of the deep. x2 ALL clicks!' }],
+    ['torpedo', 'water', '🚀', 'Torpedo', '어뢰', 99999999, 4, 0, { mult: 2, maxOwned: 1, desc: 'A silent stalker of the deep. x2 ALL clicks!', descKo: '심해를 조용히 노리는 추적자. 모든 클릭 ×2!' }],
     ['submarine', 'water', '🚢', 'Submarine', '잠수함', 9e26, 1.58, 3.2e23],
     ['cruise-ship', 'water', '🛳️', 'Cruise Ship', '크루즈선', 3.6e27, 1.58, 1.25e24],
     /* 10 Aircraft */
@@ -148,11 +148,11 @@
     ['lunar-lander', 'spaceflight', '🌕', 'Lunar Lander', '달 착륙선', 5.6e36, 1.65, 1.3e34],
     ['mars-rover', 'spaceflight', '🔴', 'Mars Rover', '화성 탐사차', 2.2e37, 1.66, 5.2e34],
     ['starship', 'spaceflight', '🚀', 'Starship', '스타십', 9e37, 1.66, 2.1e35],
-    /* 14 Spaceship Series (arealme-inspired one-time multipliers) */
-    ['experimental-shuttle', 'spaceships', '🚀', 'Experimental Shuttle', '실험용 셔틀', 6e11, 4, 0, { mult: 2, maxOwned: 1, desc: 'A prototype testing the boundaries of flight. x2 ALL clicks!' }],
-    ['orbital-shuttle', 'spaceships', '🛸', 'Orbital Shuttle', '궤도 셔틀', 7e12, 4, 0, { mult: 2, maxOwned: 1, desc: 'Built for orbital missions. x2 ALL clicks!' }],
-    ['adv-space-shuttle', 'spaceships', '🛸', 'Advanced Space Shuttle', '최신형 셔틀', 8e13, 4, 0, { mult: 2, maxOwned: 1, desc: 'An advanced shuttle. x2 ALL clicks!' }],
-    ['interstellar-starship', 'spaceships', '🌠', 'Interstellar Starship', '성간 우주선', 1e16, 4, 0, { mult: 3, maxOwned: 1, desc: 'An interstellar starship traversing galaxies. x3 ALL clicks!' }],
+    /* 14 Spaceship Series (one-time multipliers) */
+    ['experimental-shuttle', 'spaceships', '🚀', 'Experimental Shuttle', '실험용 셔틀', 6e11, 4, 0, { mult: 2, maxOwned: 1, desc: 'A prototype testing the boundaries of flight. x2 ALL clicks!', descKo: '비행의 한계를 시험하는 시제기. 모든 클릭 ×2!' }],
+    ['orbital-shuttle', 'spaceships', '🛸', 'Orbital Shuttle', '궤도 셔틀', 7e12, 4, 0, { mult: 2, maxOwned: 1, desc: 'Built for orbital missions. x2 ALL clicks!', descKo: '궤도 임무를 위해 만들어진 셔틀. 모든 클릭 ×2!' }],
+    ['adv-space-shuttle', 'spaceships', '🛸', 'Advanced Space Shuttle', '최신형 셔틀', 8e13, 4, 0, { mult: 2, maxOwned: 1, desc: 'An advanced shuttle. x2 ALL clicks!', descKo: '최신형 셔틀. 모든 클릭 ×2!' }],
+    ['interstellar-starship', 'spaceships', '🌠', 'Interstellar Starship', '성간 우주선', 1e16, 4, 0, { mult: 3, maxOwned: 1, desc: 'An interstellar starship traversing galaxies. x3 ALL clicks!', descKo: '은하를 가로지르는 성간 우주선. 모든 클릭 ×3!' }],
     ['galactic-cruiser', 'spaceships', '🚀', 'Galactic Cruiser', '은하 순양함', 4e38, 1.67, 8.5e35],
     ['warp-dreadnought', 'spaceships', '🛸', 'Warp Dreadnought', '워프 드레드노트', 1.6e39, 1.68, 3.4e36],
     /* 15 Quantum & Theoretical Tech */
@@ -183,7 +183,7 @@
     var id = r[0], era = r[1], icon = r[2], en = r[3], ko = r[4], rawCost = r[5], scale = r[6], o = r[8] || {};
     var costN = sc(rawCost);
     if (o.mult) return { id: id, era: era, icon: icon, en: en, ko: ko, cost: costN, scale: scale, cps: 0,
-      mult: o.mult, maxOwned: 1, manual: 0, desc: o.desc || '', descEn: o.desc || '' };
+      mult: o.mult, maxOwned: 1, manual: 0, desc: o.desc || '', descEn: o.desc || '', descKo: o.descKo || '' };
     var idx = ERA_SEEN[era] || 0; ERA_SEEN[era] = idx + 1;
     var cnt = ERA_COUNTS[era] || 1;
     var fan = 0.75 + 0.55 * (cnt > 1 ? idx / (cnt - 1) : 0);
@@ -196,8 +196,8 @@
       mult: 0, maxOwned: 1e9, manual: 0, payback: payback, desc: '', descEn: '' };
   });
 
-  /* Era-fitting prices for the one-time multiplier items (the raw A Real Me costs
-     for Bullet/Torpedo/Shuttles belong to a different cost ladder; these land each
+  /* Era-fitting prices for the one-time multiplier items (the base costs for
+     Bullet/Torpedo/Shuttles belong to a different cost ladder; these land each
      one inside its own era so it can't be bought 10 eras early). Final-scale values. */
   var COST_FIX = {
     'heavy-tank': sc(1.5e9), 'bullet-storm': 2.5e5, 'torpedo': 2.5e15,
@@ -218,15 +218,15 @@
 
   /* ── Epics: one-time permanent milestone multipliers ────────────────────── */
   var EPICS = [
-    { id: 'first-spark', icon: '🔥', en: 'The First Spark', ko: '최초의 불꽃', cost: 1e5, mult: 2, desc: 'The spark that started everything. x2 all CPS forever.' },
-    { id: 'sound-barrier', icon: '✈️', en: 'Sound Barrier', ko: '음속 돌파', cost: 1e7, mult: 2, desc: 'Break the sound barrier. x2 all CPS forever.' },
-    { id: 'birth-of-oceans', icon: '🌊', en: 'The Birth of Oceans', ko: '바다의 탄생', cost: 2e15, mult: 2, desc: 'The first rains fall. x2 all CPS forever.' },
-    { id: 'first-orbit', icon: '🛰️', en: 'First Orbit', ko: '최초의 궤도', cost: 2e21, mult: 2, desc: 'Round and round the blue marble. x2 all CPS forever.' },
-    { id: 'quantum-singularity', icon: '🌀', en: 'Quantum Singularity', ko: '양자 특이점', cost: 6e22, mult: 2, desc: 'A point where physics folds. x2 all CPS forever.' },
-    { id: 'leviathan', icon: '🐋', en: 'The Leviathan', ko: '레비아탄', cost: 8e25, mult: 2, desc: 'The deep wakes up. x2 all CPS forever.' },
-    { id: 'abyssal-core', icon: '🔱', en: 'Abyssal Core', ko: '심연의 핵', cost: 4e26, mult: 2, desc: 'The heart of the hadal zone. x2 all CPS forever.' },
-    { id: 'white-hole-horizon', icon: '⚪', en: 'White Hole Horizon', ko: '화이트홀 지평선', cost: 8e26, mult: 2, desc: 'Time pours out. x2 all CPS forever.' },
-    { id: 'big-bang', icon: '💥', en: 'The Big Bang', ko: '빅뱅', cost: 2e27, mult: 3, desc: 'Everything, from nothing. x3 all CPS forever.' }
+    { id: 'first-spark', icon: '🔥', en: 'The First Spark', ko: '최초의 불꽃', cost: 1e5, mult: 2, desc: 'The spark that started everything. x2 all CPS forever.', descKo: '모든 것을 시작한 불꽃. 모든 CPS 영구 ×2.' },
+    { id: 'sound-barrier', icon: '✈️', en: 'Sound Barrier', ko: '음속 돌파', cost: 1e7, mult: 2, desc: 'Break the sound barrier. x2 all CPS forever.', descKo: '음속을 돌파하라. 모든 CPS 영구 ×2.' },
+    { id: 'birth-of-oceans', icon: '🌊', en: 'The Birth of Oceans', ko: '바다의 탄생', cost: 2e15, mult: 2, desc: 'The first rains fall. x2 all CPS forever.', descKo: '최초의 비가 내린다. 모든 CPS 영구 ×2.' },
+    { id: 'first-orbit', icon: '🛰️', en: 'First Orbit', ko: '최초의 궤도', cost: 2e21, mult: 2, desc: 'Round and round the blue marble. x2 all CPS forever.', descKo: '푸른 구체를 빙글빙글. 모든 CPS 영구 ×2.' },
+    { id: 'quantum-singularity', icon: '🌀', en: 'Quantum Singularity', ko: '양자 특이점', cost: 6e22, mult: 2, desc: 'A point where physics folds. x2 all CPS forever.', descKo: '물리학이 접히는 한 점. 모든 CPS 영구 ×2.' },
+    { id: 'leviathan', icon: '🐋', en: 'The Leviathan', ko: '레비아탄', cost: 8e25, mult: 2, desc: 'The deep wakes up. x2 all CPS forever.', descKo: '심연이 깨어난다. 모든 CPS 영구 ×2.' },
+    { id: 'abyssal-core', icon: '🔱', en: 'Abyssal Core', ko: '심연의 핵', cost: 4e26, mult: 2, desc: 'The heart of the hadal zone. x2 all CPS forever.', descKo: '극해대의 심장. 모든 CPS 영구 ×2.' },
+    { id: 'white-hole-horizon', icon: '⚪', en: 'White Hole Horizon', ko: '화이트홀 지평선', cost: 8e26, mult: 2, desc: 'Time pours out. x2 all CPS forever.', descKo: '시간이 흘러넘친다. 모든 CPS 영구 ×2.' },
+    { id: 'big-bang', icon: '💥', en: 'The Big Bang', ko: '빅뱅', cost: 2e27, mult: 3, desc: 'Everything, from nothing. x3 all CPS forever.', descKo: '무에서 유로, 모든 것. 모든 CPS 영구 ×3.' }
   ];
   var EPICS_MAP = {};
   EPICS.forEach(function (e) { EPICS_MAP[e.id] = e; });
@@ -247,15 +247,20 @@
   ];
   var STARDUST_UPGRADES = [
     { id: 'resonance', icon: '🔮', en: 'Resonance', ko: '공명', cost: 250, growth: 1.5, max: 20, currency: 'stardust',
-      descEn: 'Boost Home Universe CPS (auto & manual) with diminishing returns. Max 20 levels, x3 total.' },
+      descEn: 'Boost Home Universe CPS (auto & manual) with diminishing returns. Max 20 levels, x3 total.',
+      descKo: '홈 유니버스 CPS(자동·수동)를 체감형으로 강화합니다. 최대 20레벨, 합계 ×3.' },
     { id: 'hyperdrive', icon: '🚀', en: 'Hyperdrive', ko: '하이퍼드라이브', cost: 1000, growth: 2.5, max: 10, currency: 'stardust',
-      descEn: 'Boost Stardust generator output with diminishing returns. Max 10 levels, x2 total.' },
+      descEn: 'Boost Stardust generator output with diminishing returns. Max 10 levels, x2 total.',
+      descKo: '스타더스트 생성기 생산량을 체감형으로 강화합니다. 최대 10레벨, 합계 ×2.' },
     { id: 'tap', icon: '👆', en: 'Stardust Tap', ko: '스타더스트 탭', cost: 100, growth: 6, max: 30, currency: 'stardust',
-      descEn: 'A heavier key. Stardust per press x2 per level.' },
+      descEn: 'A heavier key. Stardust per press x2 per level.',
+      descKo: '더 묵직한 키. 레벨당 클릭 스타더스트 ×2.' },
     { id: 'lens', icon: '🔭', en: 'Gravity Lens', ko: '중력 렌즈', cost: 1000, growth: 3, max: 20, currency: 'stardust',
-      descEn: 'Each press also collects 1% of your Stardust per sec, per level.' },
+      descEn: 'Each press also collects 1% of your Stardust per sec, per level.',
+      descKo: '레벨당 클릭 시 초당 스타더스트의 1%를 추가로 획득합니다.' },
     { id: 'forge', icon: '🔥', en: 'Star Forge', ko: '별의 용광로', cost: 50000, growth: 4, max: 20, currency: 'score',
-      descEn: 'Optional: spend Home score for +5% Stardust output per level. Max 20 levels (x2).' }
+      descEn: 'Optional: spend Home score for +5% Stardust output per level. Max 20 levels (x2).',
+      descKo: '선택: 홈 점수로 레벨당 스타더스트 생산량 +5%. 최대 20레벨 (×2).' }
   ];
 
   function resonanceMult(level) { var t = Math.max(0, Math.min(20, level || 0)); return Math.min(3, 1 + 3.8 * t / (18 + t)); }
@@ -358,42 +363,148 @@
       'Admin-created Special/Custom items live in their own shop space (sale / assigned / draft-only).',
       'Periodic RTDB activity sync — default 60 s, configurable live by the admin (10–3600 s).',
       'Harsh Firebase rules: admin-only panel paths, append-only logs, soft-delete only, Console-only roles.'
+    ], itemsKo: [
+      '출시: 스페이스바 클리커 + 총괄 관리자 패널.',
+      '17개 클리커 시대, 9개 에픽 1회성 마일스톤, 스타더스트 유니버스 환생 영역.',
+      '관리자가 만든 특별/커스텀 아이템은 상점의 별도 공간에 표시됩니다 (판매 / 할당 / 초안 전용).',
+      '주기적 RTDB 활동 동기화 — 기본 60초, 관리자가 실시간 설정 (10~3600초).',
+      '엄격한 Firebase 규칙: 관리자 전용 패널 경로, 추가 전용 로그, 소프트 삭제 전용, Console 전용 역할.'
     ] }
   ];
 
-  /* ── i18n (UI labels; dynamic catalog text uses L({en,ko})) ─────────────── */
+  /* ── i18n (EN / KO). Static labels use t(key); dynamic templates use tr(en, ko). ── */
   var I18N = {
     en: {
       title: 'SPACEBAR CLICKER', tagline: 'Hit your Spacebar to score! Try to score 100M in one hour!',
       cpsAuto: 'CPS Auto', cpsManual: 'CPS Manual', spacebar: 'SPACEBAR',
+      score: 'SCORE', stardustLabel: 'STARDUST', fever: 'FEVER', feverTime: 'FEVER TIME',
       shop: 'Shop', special: 'Special · Custom Items', epics: 'Epic Trophy Shelf', stardustTab: 'Stardust',
       tasks: 'Tasks', themes: 'Themes', stats: 'Stats', data: 'Data', leaderboard: 'Leaderboard',
-      giftTree: 'Gift Tree', signIn: 'Sign in', signUp: 'Sign up', signOut: 'Sign out', admin: 'Admin Panel',
+      giftTree: 'Gift Tree', changelog: 'Changelog', signIn: 'Sign in', signUp: 'Sign up', signOut: 'Sign out', admin: 'Admin Panel',
       email: 'Email', password: 'Password', displayName: 'Display name',
+      pwPlaceholder: 'Password (8+ chars, lowercase + number + special)',
+      lang: 'Language', langEn: 'English', langKo: '한국어',
+      pwPolicyHint: 'Password: 8–4096 characters with a lowercase letter, a number, and a special character.',
+      pwRuleLen: '8–4096 characters', pwRuleLower: 'Lowercase letter (a–z)', pwRuleNum: 'Number (0–9)', pwRuleSpecial: 'Special character (! @ # $ % …)',
+      pwWeakMsg: 'Password must be 8–4096 characters and include a lowercase letter, a number, and a special character (e.g. pass123!).',
       buy: 'Buy', max: 'MAX', owned: 'Owned', locked: 'Locked', equipped: 'Equipped', equip: 'Equip',
-      claim: 'Claim', claimed: 'Claimed', claimAll: 'Claim All', close: 'Close', save: 'Save', cancel: 'Cancel',
+      claim: 'Claim', claimed: 'Claimed', claimAll: 'Claim All', close: 'Close', save: 'Save', cancel: 'Cancel', ok: 'OK',
       homeUniverse: 'Home Universe', stardustUniverse: 'Stardust Universe', lifetime: 'Lifetime', playtime: 'Playtime',
       streak: 'Streak', topup: 'Watch ad', level: 'Lv', ascendas: 'Ascend', prestige: 'Prestige',
       periodicSync: 'RTDB sync', saveInterval: 'Save interval', syncNow: 'Sync now',
       noticeLogin: 'Sign in to sync your score, leaderboard and special items.',
       pendingMsg: 'Your account is waiting for admin approval.', rejectedMsg: 'Your account was rejected by an admin.',
-      bannedMsg: 'Your account is banned.', maintenanceMsg: 'Maintenance in progress — the game is read-only for now.'
+      bannedMsg: 'Your account is banned.', maintenanceMsg: 'Maintenance in progress — the game is read-only for now.',
+      notSynced: 'Not synced yet', affordableOnly: 'Affordable only', hideMax: 'Hide maxed',
+      shopEmpty: 'Nothing here. Try a different filter.',
+      specialNote: 'A separate space for items created by the Head-Admin in the admin panel. FOR SALE items can be bought here; ASSIGNED items are already in your collection. Draft items never appear here.',
+      adminMade: 'ADMIN-MADE', customEmpty: 'No special items yet. The Head-Admin can create them in 🛡️ Admin Panel → 특별 아이템.',
+      stardustNote: 'Stardust is a second currency. Generators collect it in both universes. Resonance boosts Home CPS (max 20, ×3). Hyperdrive boosts generators (max 10, ×2).',
+      generators: 'Generators',
+      prestigeResetNote: 'Prestige Reset — reset Home progress for a permanent +25% bonus per prestige level. Keeps Epics, Themes, Achievements, Stardust upgrades and Admin-assigned custom items.',
+      prestigePreview: 'Prestige Preview', playOffline: '▶ Play offline (not synced)', checkAgain: 'Check again',
+      statusWaiting: 'Waiting for approval', statusBanned: 'Banned', statusRejected: 'Rejected',
+      authSwitchSignIn: 'New here?', authSwitchSignUp: 'Already have an account?', btnToggleSignUp: 'Create an account', btnToggleSignIn: 'Sign in instead',
+      rarityCommon: 'common', rarityRare: 'rare', rarityEpic: 'epic', rarityLegendary: 'legendary', rarityMythic: 'mythic',
+      tabRegular: 'Regular', tabLimited: 'Limited', tabRepeatable: 'Repeatable',
+      tabOwned: 'Owned', tabShop: 'Purchasable', tabTask: 'Task Rewards', tabAdmin: 'Admin',
+      themesNote: '✶ CPS bonuses are active only while the theme is equipped.',
+      noThemes: 'No themes here yet.', noTasks: 'No tasks in this tab yet.',
+      viewTasks: 'View Tasks', adminOnly: 'Admin only', equippedPill: '✓ Equipped',
+      epicsIntro: 'Epic Trophy Shelf — one-time milestone purchases. Each is permanent (kept through Prestige) and multiplies ALL CPS forever.',
+      boardIntro: 'Public leaderboard (hidden / DQ / flagged entries are excluded). Updated on every RTDB sync.',
+      boardEmpty: 'No scores yet — be the first!',
+      giftsIntro: 'Gift Tree — holds up to {cap} gifts. Open one for +value% of your current score.',
+      giftsEmpty: 'No gifts yet. Friends and the admin can send you one.',
+      statSessionScore: 'Session Score', statLifetimeScore: 'Lifetime Score', statScoreCurrent: 'Score (current)',
+      statSessionClicks: 'Session Clicks', statLifetimeClicks: 'Lifetime Clicks', statPeakManualCps: 'Peak Manual CPS',
+      statBest10sBurst: 'Best 10s Burst CPS', statAvgCpsSession: 'Average CPS (session)', statPlaytime: 'Playtime', statPrestiges: 'Prestiges',
+      statsTrend: 'Lifetime score trend', statsSpeedrunTitle: 'Speedrun Goals', statsSpeedrunSub: '— PB splits (playtime at first reach)',
+      thScore: 'Score', thPbSplit: 'PB split', thLive: 'Live', oneHourTarget: '1h target',
+      achievementsTitle: 'Achievements', thWhen: 'When', thCps: 'CPS', thMode: 'Mode',
+      noRuns: 'No runs logged yet (logged every 5 min and on Prestige).',
+      statsBenchmarkTitle: 'Global benchmark', thMilestone: 'Milestone', thYourPosition: 'Your position', reached: '✅ reached',
+      tierBeginner: 'Beginner', tierInvestor: 'Investor', tierTycoon: 'Tycoon', tierMogul: 'Mogul', tierMagnate: 'Magnate',
+      tierCosmic: 'Cosmic player', tierStardust: 'Stardust pioneer', tierDeepsea: 'Deep-sea legend',
+      shareCardTitle: 'Shareable summary card', copySummary: 'Copy summary',
+      dataSyncTitle: 'Periodic RTDB activity sync', dataExportTitle: 'Export', dataImportTitle: 'Import',
+      copyExport: 'Copy export', downloadJson: 'Download .json', validateImport: 'Validate & Import', rollbackBackupBtn: '↩ Rollback 1-slot backup',
+      dataResetTitle: 'Reset Code Protection', dataSettingsTitle: 'Settings',
+      lowPowerSetting: 'Low-power / Chromebook', notationSetting: 'Notation', soundSetting: 'Sound',
+      notationShort: 'Short (1.23M)', notationSci: 'Scientific (1.23e6)', notationFull: 'Full (1,234,567)',
+      keybindSetting: 'Trigger key', effectsSetting: 'Effects', particlesLabel: 'particles', hapticsLabel: 'haptics',
+      dataChangelogTitle: 'Changelog', openChangelog: 'Open changelog (v1.0.0)', openBtn: 'Open',
+      taskLimitedPill: '⏳ limited', taskTournamentPill: '🏆 tournament', rewardLabel: 'Reward',
+      goalTotalClicks: 'Total clicks', goalLifetime: 'Lifetime score', goalOwnedCount: 'Items owned', goalEpics: 'Epics owned',
+      goalStardustUnlocked: 'Stardust universe', goalLifetimeStardust: 'Lifetime Stardust', goalPrestiges: 'Prestiges',
+      goalStreak: 'Daily streak', goalThemeCount: 'Themes owned', goalSessionClicks: 'Session clicks', goalBest10sBurst: 'Best 10s burst CPS',
+      adminTasks: 'Admin Tasks', targetLabel: 'target'
     },
     ko: {
       title: '스페이스바 클리커', tagline: '스페이스바를 눌러 점수를 쌓으세요! 1시간 안에 1억 점수에 도전!',
       cpsAuto: '자동 CPS', cpsManual: '수동 CPS', spacebar: '스페이스바',
+      score: '점수', stardustLabel: '스타더스트', fever: '피버', feverTime: '피버 타임',
       shop: '상점', special: '관리자 특별 아이템', epics: '에픽 트로피 진열대', stardustTab: '스타더스트',
       tasks: '과제', themes: '테마', stats: '통계', data: '데이터', leaderboard: '순위표',
-      giftTree: '선물 나무', signIn: '로그인', signUp: '회원가입', signOut: '로그아웃', admin: '관리자 패널',
+      giftTree: '선물 나무', changelog: '변경 로그', signIn: '로그인', signUp: '회원가입', signOut: '로그아웃', admin: '관리자 패널',
       email: '이메일', password: '비밀번호', displayName: '표시 이름',
+      pwPlaceholder: '비밀번호 (8자 이상, 소문자+숫자+특수문자)',
+      lang: '언어', langEn: 'English', langKo: '한국어',
+      pwPolicyHint: '비밀번호: 8~4096자이며 영문 소문자·숫자·특수문자를 모두 포함해야 합니다.',
+      pwRuleLen: '8~4096자', pwRuleLower: '영문 소문자 포함 (a–z)', pwRuleNum: '숫자 포함 (0–9)', pwRuleSpecial: '특수문자 포함 (! @ # $ % …)',
+      pwWeakMsg: '비밀번호는 8~4096자이고 영문 소문자·숫자·특수문자를 모두 포함해야 합니다. (예: pass123!)',
       buy: '구매', max: '최대', owned: '보유', locked: '잠김', equipped: '장착 중', equip: '장착',
-      claim: '받기', claimed: '받음', claimAll: '모두 받기', close: '닫기', save: '저장', cancel: '취소',
+      claim: '받기', claimed: '받음', claimAll: '모두 받기', close: '닫기', save: '저장', cancel: '취소', ok: '확인',
       homeUniverse: '홈 유니버스', stardustUniverse: '스타더스트 유니버스', lifetime: '누적', playtime: '플레이 시간',
       streak: '연속 접속', topup: '광고 시청', level: '레벨', ascendas: '승천', prestige: '환생',
       periodicSync: 'RTDB 동기화', saveInterval: '저장 주기', syncNow: '지금 동기화',
       noticeLogin: '로그인하면 점수·순위표·특별 아이템이 동기화됩니다.',
       pendingMsg: '관리자 승인을 기다리는 중입니다.', rejectedMsg: '관리자가 계정을 거절했습니다.',
-      bannedMsg: '차단된 계정입니다.', maintenanceMsg: '점검 중입니다 — 지금은 읽기 전용입니다.'
+      bannedMsg: '차단된 계정입니다.', maintenanceMsg: '점검 중입니다 — 지금은 읽기 전용입니다.',
+      notSynced: '아직 동기화되지 않음', affordableOnly: '살 수 있는 것만', hideMax: '최대 보유 숨기기',
+      shopEmpty: '표시할 항목이 없습니다. 다른 필터를 시도해 보세요.',
+      specialNote: '관리자 패널에서 총괄 관리자가 만든 아이템 전용 공간입니다. 판매 중 아이템은 여기서 구매할 수 있고, 할당됨 아이템은 이미 내 컬렉션에 들어 있습니다. 초안 아이템은 절대 표시되지 않습니다.',
+      adminMade: '관리자 제작', customEmpty: '아직 특별 아이템이 없습니다. 총괄 관리자가 🛡️ 관리자 패널 → 특별 아이템에서 만들 수 있습니다.',
+      stardustNote: '스타더스트는 두 번째 재화입니다. 생성기는 두 유니버스 모두에서 모입니다. 공명은 홈 CPS를 (최대 20레벨, ×3), 하이퍼드라이브는 생성기를 (최대 10레벨, ×2) 강화합니다.',
+      generators: '생성기',
+      prestigeResetNote: '환생 리셋 — 환생 레벨당 영구 +25% 보너스를 얻고 홈 진행도를 초기화합니다. 에픽, 테마, 업적, 스타더스트 업그레이드, 관리자 할당 커스텀 아이템은 유지됩니다.',
+      prestigePreview: '환생 미리보기', playOffline: '▶ 오프라인 플레이 (동기화 안 됨)', checkAgain: '다시 확인',
+      statusWaiting: '승인 대기 중', statusBanned: '차단됨', statusRejected: '거절됨',
+      authSwitchSignIn: '처음이신가요?', authSwitchSignUp: '이미 계정이 있나요?', btnToggleSignUp: '회원가입', btnToggleSignIn: '로그인',
+      rarityCommon: '일반', rarityRare: '레어', rarityEpic: '에픽', rarityLegendary: '전설', rarityMythic: '신화',
+      tabRegular: '일반', tabLimited: '기간 한정', tabRepeatable: '반복',
+      tabOwned: '보유', tabShop: '구매 가능', tabTask: '과제 보상', tabAdmin: '관리자',
+      themesNote: '✶ CPS 보너스는 테마를 장착하는 동안에만 적용됩니다.',
+      noThemes: '아직 테마가 없습니다.', noTasks: '이 탭에는 아직 과제가 없습니다.',
+      viewTasks: '과제 보기', adminOnly: '관리자 전용', equippedPill: '✓ 장착 중',
+      epicsIntro: '에픽 트로피 진열대 — 1회성 기념 구매. 영구 적용(환생 유지)되며 모든 CPS에 영원히 곱해집니다.',
+      boardIntro: '공개 순위표 (숨김 / 실격 / 신고된 항목은 제외). RTDB 동기화마다 갱신됩니다.',
+      boardEmpty: '아직 점수가 없습니다 — 첫 번째가 되어 보세요!',
+      giftsIntro: '선물 나무 — 최대 {cap}개의 선물을 보관합니다. 하나를 열면 현재 점수의 +값%를 받습니다.',
+      giftsEmpty: '아직 선물이 없습니다. 친구나 관리자가 보낼 수 있습니다.',
+      statSessionScore: '세션 점수', statLifetimeScore: '누적 점수', statScoreCurrent: '현재 점수',
+      statSessionClicks: '세션 클릭', statLifetimeClicks: '누적 클릭', statPeakManualCps: '최고 수동 CPS',
+      statBest10sBurst: '최고 10초 버스트 CPS', statAvgCpsSession: '평균 CPS (세션)', statPlaytime: '플레이 시간', statPrestiges: '환생',
+      statsTrend: '누적 점수 추이', statsSpeedrunTitle: '스피드런 목표', statsSpeedrunSub: '— PB 스플릿 (처음 도달한 플레이 시간)',
+      thScore: '점수', thPbSplit: 'PB 스플릿', thLive: '현재', oneHourTarget: '1시간 목표',
+      achievementsTitle: '업적', thWhen: '시각', thCps: 'CPS', thMode: '모드',
+      noRuns: '아직 기록된 런이 없습니다 (5분마다 및 환생 시 기록).',
+      statsBenchmarkTitle: '글로벌 벤치마크', thMilestone: '마일스톤', thYourPosition: '내 위치', reached: '✅ 달성',
+      tierBeginner: '입문자', tierInvestor: '투자자', tierTycoon: '대부호', tierMogul: '거물', tierMagnate: '재벌',
+      tierCosmic: '우주 플레이어', tierStardust: '스타더스트 개척자', tierDeepsea: '심해 전설',
+      shareCardTitle: '공유용 요약 카드', copySummary: '요약 복사',
+      dataSyncTitle: '주기적 RTDB 활동 동기화', dataExportTitle: '내보내기', dataImportTitle: '가져오기',
+      copyExport: '내보내기 복사', downloadJson: '.json 다운로드', validateImport: '검증 후 가져오기', rollbackBackupBtn: '↩ 1슬롯 백업으로 되돌리기',
+      dataResetTitle: '리셋 코드 보호', dataSettingsTitle: '설정',
+      lowPowerSetting: '저전력 / 크롬북', notationSetting: '표기법', soundSetting: '사운드',
+      notationShort: '축약 (1.23M)', notationSci: '과학 (1.23e6)', notationFull: '전체 (1,234,567)',
+      keybindSetting: '트리거 키', effectsSetting: '효과', particlesLabel: '파티클', hapticsLabel: '진동',
+      dataChangelogTitle: '변경 로그', openChangelog: '변경 로그 열기 (v1.0.0)', openBtn: '열기',
+      taskLimitedPill: '⏳ 기간 한정', taskTournamentPill: '🏆 토너먼트', rewardLabel: '보상',
+      goalTotalClicks: '총 클릭', goalLifetime: '누적 점수', goalOwnedCount: '보유 아이템', goalEpics: '보유 에픽',
+      goalStardustUnlocked: '스타더스트 유니버스', goalLifetimeStardust: '누적 스타더스트', goalPrestiges: '환생',
+      goalStreak: '연속 접속', goalThemeCount: '보유 테마', goalSessionClicks: '세션 클릭', goalBest10sBurst: '최고 10초 버스트 CPS',
+      adminTasks: '관리자 과제', targetLabel: '목표'
     }
   };
 

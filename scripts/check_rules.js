@@ -223,92 +223,268 @@ const allowWrite = (uid, p, v, label, root) => { const r = canWrite(uid, p, v, r
 const denyWrite = (uid, p, v, label, root) => { const r = canWrite(uid, p, v, root); return check('DENY  write ' + (label || p), !r.allowed, 'unexpected allow'); };
 
 // ── static ──────────────────────────────────────────────────────────────────
+const RTDB_SNAPSHOT_METHODS = ['val', 'exists', 'child', 'parent', 'hasChild', 'hasChildren', 'isNumber', 'isString', 'isBoolean', 'getPriority'];
+const RTDB_STRING_METHODS = ['matches', 'contains', 'beginsWith', 'endsWith', 'replace', 'toLowerCase', 'toUpperCase'];
+const RTDB_ARITY = { val: [0], exists: [0], parent: [0], isNumber: [0], isString: [0], isBoolean: [0], getPriority: [0], toLowerCase: [0], toUpperCase: [0], child: [1], hasChild: [1], hasChildren: [0, 1], contains: [1], beginsWith: [1], endsWith: [1], matches: [1], replace: [2] };
+const RTDB_GLOBALS = ['auth', 'root', 'data', 'newData', 'now', 'query'];
+const AUTH_PROPS = ['uid', 'token', 'provider'];
+const AUTH_TOKEN_PROPS = ['email', 'email_verified', 'phone_number', 'name', 'sub', 'firebase', 'tenant', 'iss', 'aud', 'auth_time', 'iat', 'exp'];
+const AUTH_TOKEN_FIREBASE_PROPS = ['sign_in_provider', 'identities', 'tenant'];
+const RE2_UNSUPPORTED = [/\/\(\?[=!<]/, /\\[1-9]/];
+
+/* Receiver static-type inference for the RTDB Rules compiler lint.
+   'snapshot' = RuleDataSnapshot (root/data/newData/query, .child(), .parent())
+   'string'   = String ($wildcard, string literal, auth.uid/provider, auth.token.email/name/sub/..., string methods)
+   'any'      = dynamic primitive from .val() / .getPriority() (official docs allow newData.val().matches(...) / .length)
+   'number' | 'boolean' | 'object' | 'other' */
+function rtdbTypeOf(n) {
+  if (!n || typeof n !== 'object') return 'other';
+  switch (n.t) {
+    case 'lit':
+      if (n.type === 'string') return 'string';
+      if (n.type === 'number') return 'number';
+      if (n.type === 'bool') return 'boolean';
+      return 'other';
+    case 'ident':
+      if (['root', 'data', 'newData', 'query'].indexOf(n.name) >= 0) return 'snapshot';
+      if (n.name === 'now') return 'number';
+      if (n.name === 'auth') return 'object';
+      if (n.name.charAt(0) === '$') return 'string';
+      return 'other';
+    case 'member': {
+      const o = n.obj;
+      if (o && o.t === 'ident' && o.name === 'auth') {
+        if (n.prop === 'token') return 'object';
+        if (n.prop === 'uid' || n.prop === 'provider') return 'string';
+        return 'other';
+      }
+      if (o && o.t === 'member' && o.obj && o.obj.t === 'ident' && o.obj.name === 'auth' && o.prop === 'token') {
+        if (n.prop === 'email_verified') return 'boolean';
+        if (n.prop === 'firebase') return 'object';
+        if (AUTH_TOKEN_PROPS.indexOf(n.prop) >= 0) return 'string';
+        return 'other';
+      }
+      if (n.prop === 'length') return 'number';
+      return 'any';
+    }
+    case 'unary':
+      if (n.op === '!') return 'boolean';
+      return 'number';
+    case 'binary': {
+      if (['===', '!==', '==', '!=', '<', '<=', '>', '>='].indexOf(n.op) >= 0) return 'boolean';
+      if (n.op === '&&' || n.op === '||') return 'boolean';
+      return 'any';
+    }
+    case 'ternary':
+      return rtdbTypeOf(n.then);
+    case 'call': {
+      const c = n.callee;
+      if (c && c.t === 'member') {
+        const p = c.prop;
+        if (p === 'val' || p === 'getPriority') return 'any';
+        if (['exists', 'isNumber', 'isString', 'isBoolean', 'hasChild', 'hasChildren', 'matches', 'contains', 'beginsWith', 'endsWith'].indexOf(p) >= 0) return 'boolean';
+        if (p === 'child' || p === 'parent') return 'snapshot';
+        if (p === 'replace' || p === 'toLowerCase' || p === 'toUpperCase') return 'string';
+      }
+      return 'any';
+    }
+    default: return 'other';
+  }
+}
+
 function staticLint() {
   setGroup('static');
   const bytes = Buffer.byteLength(RULES_RAW, 'utf8');
   check('database.rules.json < 256 KiB (' + bytes + ' bytes)', bytes < 256 * 1024);
-  check('top-level "rules" object exists', RULES && RULES.rules && typeof RULES.rules === 'object');
+  check('top-level "rules" object exists', !!(RULES && RULES.rules && typeof RULES.rules === 'object'));
 
-  // 1) 중복 $wildcard 형제 금지
-  let dupWild = 0, trueWrites = [], writeCount = 0, readCount = 0, exprCount = 0;
-  const regexFlagBad = [];
-  const badMethods = [];
-  const ALLOWED_METHODS = new Set(['val', 'exists', 'child', 'parent', 'hasChild', 'hasChildren', 'numChildren',
-    'isNumber', 'isString', 'isBoolean', 'matches', 'beginsWith', 'endsWith', 'contains', 'replace',
-    'toLowerCase', 'toUpperCase', 'trim', 'length']);
-  const RX_OK = new Set(['val', 'exists', 'child', 'parent', 'hasChild', 'hasChildren', 'numChildren', 'isNumber', 'isString', 'isBoolean']);
+  // 1) RTDB compiler: numChildren() does not exist in the Realtime Database Rules language
+  check('zero numChildren anywhere in database.rules.json', RULES_RAW.indexOf('numChildren') < 0, 'found numChildren at ' + RULES_RAW.indexOf('numChildren'));
+
+  // 2) duplicate $wildcard siblings ("Cannot have multiple default rules") + rule-key format
+  const dupWild = [];
+  (function walk(node, p) {
+    if (!node || typeof node !== 'object' || Array.isArray(node)) return;
+    const wild = Object.keys(node).filter((k) => k.charAt(0) === '$');
+    if (wild.length > 1) dupWild.push((p || '/') + ' -> ' + wild.join(', '));
+    Object.keys(node).forEach((k) => walk(node[k], p + '/' + k));
+  })(RULES.rules, '');
+  check('no duplicate $wildcard siblings in any rule node', dupWild.length === 0, dupWild.slice(0, 5).join(' | '));
+
+  const badKeys = [];
+  (function walk(node, p) {
+    if (!node || typeof node !== 'object' || Array.isArray(node)) return;
+    Object.keys(node).forEach((k) => {
+      const at = p + '/' + k;
+      if (k.charAt(0) === '.') {
+        if (['.read', '.write', '.validate', '.indexOn'].indexOf(k) < 0) badKeys.push(at + ' (unknown dot key)');
+        else if (k !== '.indexOn' && typeof node[k] !== 'string' && typeof node[k] !== 'boolean') badKeys.push(at + ' (rule value must be string/boolean)');
+      } else if (k.charAt(0) === '$') {
+        if (!/^\$[A-Za-z_][A-Za-z0-9_]*$/.test(k)) badKeys.push(at + ' (invalid wildcard name)');
+      } else if (/[/#\[\]]/.test(k)) {
+        badKeys.push(at + ' (invalid key char)');
+      }
+      walk(node[k], at);
+    });
+  })(RULES.rules, '');
+  check('rules keys are valid RTDB keys & wildcard names', badKeys.length === 0, badKeys.slice(0, 5).join(' | '));
+
+  // 3) zero literal `.write: true` anywhere (every write is an explicit expression)
+  const trueWrites = [];
+  let writeCount = 0, readCount = 0, exprCount = 0;
   (function walk(node, p) {
     if (!node || typeof node !== 'object') return;
-    const wild = Object.keys(node).filter((k) => k[0] === '$');
-    if (wild.length > 1) { dupWild++; console.log('  dup wildcard at', p, wild); }
     for (const k of Object.keys(node)) {
       const v = node[k];
-      if (k === '.write') {
-        writeCount++;
-        if (v === true) trueWrites.push(p);
-        if (typeof v === 'string') {
-          const fn = RE.compileExpression(v, []);
-          if (fn.__compileError) check('compile .write @ ' + p, false, fn.__compileError.message);
-        }
-      } else if (k === '.read') {
-        readCount++;
-        if (typeof v === 'string') { const fn = RE.compileExpression(v, []); if (fn.__compileError) check('compile .read @ ' + p, false, fn.__compileError.message); }
-      } else if (k === '.validate') {
-        if (typeof v === 'string') { const fn = RE.compileExpression(v, []); if (fn.__compileError) check('compile .validate @ ' + p, false, fn.__compileError.message); }
-      } else if (k[0] !== '.') walk(v, p + '/' + k);
+      if (k === '.write') { writeCount++; if (v === true) trueWrites.push(p); }
+      else if (k === '.read') readCount++;
+      else if (k === '.validate') { /* counted below */ }
+      else if (k[0] !== '.') walk(v, p + '/' + k);
     }
   })(RULES.rules, '');
-  check('no duplicate $wildcard siblings in any rule node', dupWild === 0, dupWild + ' found');
   check('zero literal `.write: true` anywhere (every write is an explicit expression)', trueWrites.length === 0, JSON.stringify(trueWrites));
 
-  // 2) 모든 표현식: 정규식 플래그는 i 만, 허용된 메서드만
-  (function walk(node, p) {
-    if (!node || typeof node !== 'object') return;
-    for (const k of Object.keys(node)) {
-      const v = node[k];
-      if ((k === '.read' || k === '.write' || k === '.validate') && typeof v === 'string') {
-        exprCount++;
-        let inStr = null;
-        for (let i = 0; i < v.length; i++) {
-          const c = v[i];
-          if (inStr) { if (c === '\\') { i++; continue; } if (c === inStr) inStr = null; continue; }
-          if (c === "'" || c === '"') { inStr = c; continue; }
-          if (c === '/' && v[i - 1] !== '(' && v[i - 1] !== '=' ) {
-            // regex literal candidate: find closing / then flags
-            let j = i + 1, ok = false;
-            while (j < v.length) { if (v[j] === '\\') { j += 2; continue; } if (v[j] === '/') { ok = true; break; } j++; }
-            if (ok) {
-              let f = j + 1, flags = '';
-              while (f < v.length && /[a-z]/i.test(v[f])) { flags += v[f]; f++; }
-              if (flags && !/^i?$/.test(flags)) regexFlagBad.push(p + ' ' + k + ' /' + v.slice(i + 1, j) + '/' + flags);
-              i = f - 1; continue;
-            }
-          }
-          if (/[A-Za-z_$]/.test(c)) {
-            let j = i; while (j < v.length && /[A-Za-z0-9_$]/.test(v[j])) j++;
-            const ident = v.slice(i, j);
-            if (v[j] === '(' && !['if', 'true', 'false', 'null', 'matches'].includes(ident)) {
-              const prev = v.slice(Math.max(0, i - 12), i).trimEnd();
-              if (!prev.endsWith('.') || true) {
-                // method call: previous non-space char must be '.'
-                if (v[i - 1] !== '.') badMethods.push(p + ' ' + ident + '()');
-                else if (!ALLOWED_METHODS.has(ident)) badMethods.push(p + ' .' + ident + '()');
-              }
-            }
-            i = j - 1;
-          }
+  /* ══════════════════════════════════════════════════════════════════════
+     Firebase RTDB compiler static validity lint over EVERY .read/.write/.validate expression (AST)
+     ══════════════════════════════════════════════════════════════════════
+       · regex literal flags: only i (no g/m/y/u/s) — "regular expressions do not support flags other than i"
+       · regex literals only as the single argument of .matches()
+       · .matches()/String methods only on a String receiver or a dynamic .val() result — NEVER on a RuleDataSnapshot
+       · RuleDataSnapshot methods only on a snapshot receiver (root/data/newData/query/.child()/.parent())
+       · only official RTDB Rules methods, with official arity
+       · ! only on a Boolean operand; no bare function calls; identifiers limited to auth/root/data/newData/now/query/$wildcard
+       · .length is a property, never called; auth fields limited to official names; newData never in .read
+     ══════════════════════════════════════════════════════════════════════ */
+  const lint = { parseErrors: [], badRegexFlags: [], regexOutsideMatches: [], badRegexSyntax: [], matchesNonRegex: [], replaceRegexArg: [], badMethod: [], badArity: [], bareCall: [], badIdent: [], unknownWildcard: [], badProp: [], badAuthProp: [], badTokenProp: [], lengthCall: [], newDataInRead: [], snapshotMethodOnNonSnapshot: [], stringMethodOnSnapshot: [], notNonBoolean: [] };
+  const stats = { expressions: 0, regexLits: 0, calls: 0 };
+  const walkAst = (n, at, wildcards, kind, matchesArg) => {
+    if (!n || typeof n !== 'object') return;
+    switch (n.t) {
+      case 'lit':
+        if (n.type === 'regex') {
+          stats.regexLits++;
+          const flags = n.flags || '';
+          if (flags.replace(/i/g, '') !== '') lint.badRegexFlags.push(at + ' :: /' + n.v + '/' + flags);
+          if (!matchesArg) lint.regexOutsideMatches.push(at + ' :: /' + n.v + '/' + flags);
+          try { new RegExp(n.v); } catch (e) { lint.badRegexSyntax.push(at + ' :: /' + n.v + '/ :: ' + e.message); }
+          if (RE2_UNSUPPORTED.some((re) => re.test('/' + n.v + '/'))) lint.badRegexSyntax.push(at + ' :: RE2-unsupported /' + n.v + '/');
         }
-      } else if (k[0] !== '.') walk(v, p + '/' + k);
+        return;
+      case 'ident':
+        if (RTDB_GLOBALS.indexOf(n.name) < 0) {
+          if (n.name.charAt(0) === '$') { if (wildcards.indexOf(n.name) < 0) lint.unknownWildcard.push(at + ' :: ' + n.name); }
+          else lint.badIdent.push(at + ' :: ' + n.name);
+        }
+        if (n.name === 'newData' && kind === '.read') lint.newDataInRead.push(at);
+        return;
+      case 'array': n.elems.forEach((e) => walkAst(e, at, wildcards, kind, false)); return;
+      case 'unary':
+        if (n.op === '!' && rtdbTypeOf(n.arg) !== 'boolean') lint.notNonBoolean.push(at + ' :: ! on ' + rtdbTypeOf(n.arg));
+        walkAst(n.arg, at, wildcards, kind, false); return;
+      case 'binary': walkAst(n.left, at, wildcards, kind, false); walkAst(n.right, at, wildcards, kind, false); return;
+      case 'ternary': walkAst(n.cond, at, wildcards, kind, false); walkAst(n.then, at, wildcards, kind, false); walkAst(n.else, at, wildcards, kind, false); return;
+      case 'member': {
+        const obj = n.obj, prop = n.prop;
+        const isAuth = obj.t === 'ident' && obj.name === 'auth';
+        const isAuthToken = obj.t === 'member' && obj.obj.t === 'ident' && obj.obj.name === 'auth' && obj.prop === 'token';
+        const isAuthTokenFb = obj.t === 'member' && obj.obj.t === 'member' && obj.obj.obj.t === 'ident' && obj.obj.obj.name === 'auth' && obj.obj.prop === 'token' && obj.prop === 'firebase';
+        const recvType = rtdbTypeOf(obj);
+        if (isAuth) { if (AUTH_PROPS.indexOf(prop) < 0) lint.badAuthProp.push(at + ' :: auth.' + prop); }
+        else if (isAuthToken) { if (AUTH_TOKEN_PROPS.indexOf(prop) < 0) lint.badTokenProp.push(at + ' :: auth.token.' + prop); }
+        else if (isAuthTokenFb) { if (AUTH_TOKEN_FIREBASE_PROPS.indexOf(prop) < 0) lint.badTokenProp.push(at + ' :: auth.token.firebase.' + prop); }
+        else if (prop === 'length') {
+          if (recvType !== 'string' && recvType !== 'any') lint.stringMethodOnSnapshot.push(at + ' :: .length on ' + recvType);
+        } else if (prop !== 'firebase') {
+          lint.badProp.push(at + ' :: .' + prop + ' on ' + recvType);
+        }
+        walkAst(obj, at, wildcards, kind, false);
+        return;
+      }
+      case 'call': {
+        stats.calls++;
+        const c = n.callee;
+        if (c.t !== 'member') {
+          lint.bareCall.push(at + ' :: ' + (c.name || c.t));
+          walkAst(c, at, wildcards, kind, false); n.args.forEach((a) => walkAst(a, at, wildcards, kind, false)); return;
+        }
+        const m = c.prop;
+        const recvType = rtdbTypeOf(c.obj);
+        const isSnapM = RTDB_SNAPSHOT_METHODS.indexOf(m) >= 0;
+        const isStrM = RTDB_STRING_METHODS.indexOf(m) >= 0;
+        if (m === 'length') lint.lengthCall.push(at + ' :: .length()');
+        else if (!isSnapM && !isStrM) lint.badMethod.push(at + ' :: .' + m + '()');
+        else if (RTDB_ARITY[m] && RTDB_ARITY[m].indexOf(n.args.length) < 0) lint.badArity.push(at + ' :: .' + m + '() args=' + n.args.length + ' expected=' + RTDB_ARITY[m].join('|'));
+        if (isSnapM && recvType !== 'snapshot') lint.snapshotMethodOnNonSnapshot.push(at + ' :: .' + m + '() on ' + recvType);
+        if (isStrM && recvType !== 'string' && recvType !== 'any') {
+          if (recvType === 'snapshot') lint.stringMethodOnSnapshot.push(at + ' :: RuleDataSnapshot.' + m + '()');
+          else lint.stringMethodOnSnapshot.push(at + ' :: .' + m + '() on ' + recvType);
+        }
+        if (m === 'replace') n.args.forEach((a) => { if (a.t === 'lit' && a.type === 'regex') lint.replaceRegexArg.push(at + ' :: replace(/' + a.v + '/' + (a.flags || '') + ', ...)'); });
+        if (m === 'matches' && !(n.args.length === 1 && n.args[0].t === 'lit' && n.args[0].type === 'regex')) lint.matchesNonRegex.push(at + ' :: matches() arg is not a single regex literal');
+        walkAst(c.obj, at, wildcards, kind, false);
+        n.args.forEach((a, i) => walkAst(a, at, wildcards, kind, m === 'matches' && i === 0));
+        return;
+      }
     }
+  };
+  (function walkRuleTree(node, p) {
+    if (!node || typeof node !== 'object' || Array.isArray(node)) return;
+    Object.keys(node).forEach((k) => {
+      const v = node[k];
+      const at = p + '/' + k;
+      if (k === '.read' || k === '.write' || k === '.validate') {
+        if (typeof v === 'string') {
+          exprCount++;
+          stats.expressions++;
+          const wildcards = p.split('/').filter((s) => s.charAt(0) === '$');
+          let ast;
+          try { ast = RE.parseRuleExpr(String(v)); }
+          catch (e) { lint.parseErrors.push(at + ' @ ' + (p || '/') + ' :: ' + e.message); return; }
+          walkAst(ast, at + ' @ ' + (p || '/'), wildcards, k, false);
+        }
+        return;
+      }
+      if (k === '.indexOn') return;
+      walkRuleTree(v, at);
+    });
   })(RULES.rules, '');
-  check('regex flags only "i" (RTDB restriction) — ' + exprCount + ' expressions scanned', regexFlagBad.length === 0, JSON.stringify(regexFlagBad.slice(0, 5)));
-  check('only valid Firebase RTDB rule methods used', badMethods.length === 0, JSON.stringify(badMethods.slice(0, 5)));
 
-  // 3) roles 는 Console 전용
+  check('RTDB lint: every rule expression parses (' + stats.expressions + ' expressions)', lint.parseErrors.length === 0, lint.parseErrors.slice(0, 5).join(' | '));
+  check('RTDB lint: zero numChildren() calls (no such RTDB Rules method)', RULES_RAW.indexOf('numChildren') < 0);
+  check('RTDB lint: regex flags only i (no /g or other flags)', lint.badRegexFlags.length === 0, lint.badRegexFlags.slice(0, 5).join(' | '));
+  check('RTDB lint: regex literals only as matches() argument', lint.regexOutsideMatches.length === 0, lint.regexOutsideMatches.slice(0, 5).join(' | '));
+  check('RTDB lint: regex literals are syntactically valid & RE2-safe', lint.badRegexSyntax.length === 0, lint.badRegexSyntax.slice(0, 5).join(' | '));
+  check('RTDB lint: every matches() takes exactly one regex literal', lint.matchesNonRegex.length === 0, lint.matchesNonRegex.slice(0, 5).join(' | '));
+  check('RTDB lint: no .replace() with a regex literal argument', lint.replaceRegexArg.length === 0, lint.replaceRegexArg.slice(0, 5).join(' | '));
+  check('RTDB lint: all method calls are in the official RTDB Rules allowlist', lint.badMethod.length === 0, lint.badMethod.slice(0, 5).join(' | '));
+  check('RTDB lint: method arity matches official RTDB signatures', lint.badArity.length === 0, lint.badArity.slice(0, 5).join(' | '));
+  check('RTDB lint: String methods (.matches/.length/…) never called on a RuleDataSnapshot', lint.stringMethodOnSnapshot.length === 0, lint.stringMethodOnSnapshot.slice(0, 5).join(' | '));
+  check('RTDB lint: RuleDataSnapshot methods only called on a snapshot receiver', lint.snapshotMethodOnNonSnapshot.length === 0, lint.snapshotMethodOnNonSnapshot.slice(0, 5).join(' | '));
+  check('RTDB lint: no bare function calls', lint.bareCall.length === 0, lint.bareCall.slice(0, 5).join(' | '));
+  check('RTDB lint: identifiers limited to auth/root/data/newData/now(/query)/$wildcard', lint.badIdent.length === 0, lint.badIdent.slice(0, 5).join(' | '));
+  check('RTDB lint: $wildcard refs are declared on the rule path', lint.unknownWildcard.length === 0, lint.unknownWildcard.slice(0, 5).join(' | '));
+  check('RTDB lint: bare property reads only .length / auth fields', lint.badProp.length === 0, lint.badProp.slice(0, 5).join(' | '));
+  check('RTDB lint: auth usage valid (auth.uid / auth.token.* official fields only)', lint.badAuthProp.length === 0 && lint.badTokenProp.length === 0, lint.badAuthProp.concat(lint.badTokenProp).slice(0, 5).join(' | '));
+  check('RTDB lint: .length used as property, never called', lint.lengthCall.length === 0, lint.lengthCall.slice(0, 5).join(' | '));
+  check('RTDB lint: newData never referenced from .read rules', lint.newDataInRead.length === 0, lint.newDataInRead.slice(0, 5).join(' | '));
+  check('RTDB lint: ! operand is statically Boolean (no !x.val())', lint.notNonBoolean.length === 0, lint.notNonBoolean.slice(0, 5).join(' | '));
+  check('RTDB lint: scanned all expressions (' + stats.expressions + ' exprs · ' + stats.regexLits + ' regex · ' + stats.calls + ' calls)', stats.expressions > 0 && stats.regexLits > 0 && stats.calls > 0, JSON.stringify(stats));
+
+  // 4) rule engine mirrors the official RTDB Rules semantics (negative tests)
+  const evalRuleExpr = (expr, args) => { const fn = RE.compileExpression(expr, []); if (fn.__compileError) return '__compileError'; try { return fn.apply(null, [null, null, null, null, 0].concat(args || [])) === true; } catch (e) { return false; } };
+  check('engine: .matches() on a RuleDataSnapshot receiver fails to compile ("No such method/property")', (() => { const fn = RE.compileExpression('newData.matches(/^a$/)', []); return !!fn.__compileError; })());
+  check('engine: numChildren() fails to compile ("No such method/property")', (() => { const fn = RE.compileExpression('newData.numChildren() <= 5', []); return !!fn.__compileError; })());
+  check('engine: regex /g flag fails to compile', (() => { const fn = RE.compileExpression("'a'.matches(/a/g)", []); return !!fn.__compileError; })());
+  check('engine: newData.val().matches() compiles & evaluates (string receiver)', (() => { const fn = RE.compileExpression('newData.val().matches(/^foo/)', []); return !!fn && !fn.__compileError; })());
+  check('engine: String method on a non-string throws → rule false', evalRuleExpr("null.matches(/^a$/)") === false && evalRuleExpr('1 .matches(/^1$/)') === false);
+  check('engine: ! on a non-boolean throws → rule false', evalRuleExpr('!1') === false);
+  check('engine: duplicate $wildcard siblings rejected by createEngine', (() => { try { RE.createEngine({ rules: { a: { $x: { '.validate': 'true' }, $y: { '.validate': 'true' } } } }); return false; } catch (e) { return /multiple default rules/i.test(e.message); } })());
+
+  // 5) roles 는 Console 전용
   check('roles/$uid .write === false (Console only)', RULES.rules.roles && RULES.rules.roles.$uid && RULES.rules.roles.$uid['.write'] === false);
   check('root .read is ADMIN-only (no public read)', /roles/.test(RULES.rules['.read']) && /'admin'/.test(RULES.rules['.read']));
 
-  // 4) 해시 파일 일치
+  // 6) 해시 파일 일치
   try {
     const hashSrc = fs.readFileSync(HASH_FILE, 'utf8');
     const m = hashSrc.match(/CLICKER_RULES_SHA256\s*=\s*'([0-9a-f]{64})'/);
@@ -318,7 +494,7 @@ function staticLint() {
     check('js/rules-hash.js size matches bytes (' + bytes + ')', !!sm && Number(sm[1]) === bytes);
   } catch (e) { check('js/rules-hash.js readable', false, e.message); }
 
-  // 5) 관리자 전용 경로 목록이 모두 존재하고 ADMIN 조건을 포함
+  // 7) 관리자 전용 경로 목록이 모두 존재하고 ADMIN 조건을 포함
   ['customItems', 'settings', 'economy', 'macros', 'scheduledJobs', 'adminLogs', 'accessLogs', 'userModeration',
     'ipBans', 'permissions', 'adminMemo', 'saveSnapshots', 'userItems', 'userCustomItems', 'customTasks', 'userDirectives', 'customItemIndex', 'leaderboard', 'saves', 'users', 'roles', 'emailIndex']
     .forEach((k) => check('top-level path exists: ' + k, !!RULES.rules[k]));
@@ -328,6 +504,170 @@ function staticLint() {
       const s = JSON.stringify(RULES.rules[k]);
       check('ADMIN bypass string present under ' + k, /root\.child\('roles'\)\.child\(auth\.uid\)\.val\(\) === 'admin'/.test(s));
     });
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   ADMIN ACCESS SWEEP — every path in database.rules.json
+   Hostile root: permissions all-false/absent, users/{adminUid} missing, maintenance on,
+   freeze on, admin banned + timed out. For EVERY concrete rule-node path (wildcards
+   expanded), assert:
+     · ADMIN can READ the path
+     · ADMIN can WRITE the path (valid value written back / fresh append for logs)
+   Only documented intentional exceptions stay locked: roles (Console-only .write:false),
+   append-only adminLogs/accessLogs overwrite, $other schema guards, anti-lockout.
+   ══════════════════════════════════════════════════════════════════════════ */
+function adminAccessSweep() {
+  setGroup('adminsweep');
+  const A = 'uid-fresh-admin';
+  EMAILS[A] = 'freshadmin@clicker.test';
+
+  // wildcard sample keys that satisfy every key regex / parent-child binding in the rules
+  const SAMPLES = {
+    '$uid': 'uid-user', '$itemId': 'stone', '$customId': 'c-sale', '$epicId': 'first-spark', '$genId': 'dust-collector',
+    '$themeId': 'nebula', '$taskId': 'task-admin-1', '$achId': 'first-click', '$splitKey': '1K', '$runId': 'r1',
+    '$giftId': 'g1', '$priceId': 'c-sale', '$eraId': 'stone', '$macroId': 'm-1', '$jobId': 'job-1',
+    '$logId': 'sweeplogtemplate', '$ipKey': '203-0-113-7', '$snapId': 's1', '$emailKey': 'user@clicker,test',
+  };
+
+  // expand every rule-tree node to a concrete path
+  const concrete = [];
+  (function expand(node, segs) {
+    if (!node || typeof node !== 'object' || Array.isArray(node)) return;
+    concrete.push(segs.slice());
+    Object.keys(node).forEach((k) => {
+      if (k.charAt(0) === '.') return;
+      if (k === '$other') return; // schema guard (unknown-field deny) — not a data path
+      const s = k.charAt(0) === '$' ? (SAMPLES[k] || 'sample') : k;
+      expand(node[k], segs.concat(s));
+    });
+  })(RULES.rules, []);
+
+  const isRolePath = (p) => p === 'roles' || p.indexOf('roles/') === 0;
+  function getAt(obj, segs) { let cur = obj; for (const s of segs) { if (cur == null || typeof cur !== 'object') return undefined; cur = cur[s]; } return cur; }
+  // does this concrete path have a `.write` rule on itself or an ancestor rule node?
+  // (pure collection containers like /users, /macros, /adminLogs carry no write rule —
+  //  their child nodes do, and RTDB never writes the container itself.)
+  function ruleNodesAlong(segs) {
+    const out = [];
+    let cur = RULES.rules;
+    out.push(cur);
+    for (const seg of segs) {
+      if (!cur || typeof cur !== 'object') break;
+      let child = cur[seg];
+      if (!child || typeof child !== 'object') {
+        const wild = Object.keys(cur).find((k) => k.charAt(0) === '$' && cur[k] && typeof cur[k] === 'object');
+        child = wild ? cur[wild] : null;
+      }
+      if (!child || typeof child !== 'object') break;
+      cur = child; out.push(cur);
+    }
+    return out;
+  }
+
+  const GEN = {
+    approvedAt: T0, approvedBy: 'uid-admin', lastLoginAt: T0, approved: true, selfApproved: false, deleted: false,
+    bannedAt: T0, bannedBy: 'uid-admin', banReason: 'x', banUntil: 0, timeoutUntil: 0, timeoutAt: T0, timeoutBy: 'uid-admin', timeoutReason: 'x',
+    shadowBan: false, giftLocked: false, socialLocked: false, trusted: false, slowModeCps: 0, flags: '',
+    disableAutoSave: false, lockShop: false, lockThemes: false, lockExport: false, spectator: false,
+    verifiedUid: 'uid-user', verifiedScore: 0, verifiedAt: T0, reason: 'x', target: 'x', targetUid: 'uid-user', note: 'x', detail: 'x', ip: '203.0.113.7', device: 'web',
+    before: '{}', after: '{}', payload: '{}', description: 'x', icon: '🏁', data: '{}', message: 'x', consumed: false, issuedBy: 'uid-admin',
+    deletedAt: T0, deletedBy: 'uid-admin', emoji: '🎁', from: 'admin', opened: false, value: 5, at: T0, cps: 1, mode: 'normal',
+    count: 1, claimed: 0, lastClaimedAt: 0, cap: 10, hidden: false, disabled: false,
+  };
+
+  // Hostile variants: every admin power must work while the admin's own profile,
+  // permissions matrix, maintenance switches and moderation record are all hostile.
+  const VARIANTS = [
+    { label: 'permissions all-false · profile missing', permissionsPresent: true, apply: (r) => { r.permissions = defaultPerms(false); delete r.users[A]; } },
+    { label: 'permissions node missing · profile pending', permissionsPresent: false, apply: (r) => { delete r.permissions; r.users[A] = mkUser(A, { status: 'pending', updatedAt: T0 }); } },
+    { label: 'permissions all-false · profile rejected', permissionsPresent: true, apply: (r) => { r.permissions = defaultPerms(false); r.users[A] = mkUser(A, { status: 'rejected', updatedAt: T0 }); } },
+  ];
+
+  let totalReadPass = 0, totalRead = 0, totalWritePass = 0, totalWrite = 0, totalSkip = 0, totalContainers = 0, totalExc = 0;
+  let logSeq = 0;
+
+  VARIANTS.forEach((variant) => {
+    const root = clone(SEED);
+    root.roles = { 'uid-fresh-admin': 'admin', 'uid-admin': 'admin', 'uid-sub': 'subadmin', 'uid-user': 'user', 'uid-other': 'user' };
+    root.users['uid-user'] = Object.assign(mkUser('uid-user'), { lang: 'en' });
+    root.users['uid-other'] = Object.assign(mkUser('uid-other'), { lang: 'ko' });
+    // hostile switches + hostile moderation record for the sweeping admin
+    root.settings = mkSettings({ maintenanceMode: true, freezeClicking: true, freezeLeaderboards: true, autoApproveSignup: false });
+    root.userModeration[A] = mkMod({ banned: true, bannedAt: T0, bannedBy: 'uid-someone', banReason: 'hostile', timeoutUntil: FUT, timeoutBy: 'uid-someone' });
+    // make the fixture cover every wildcard-expanded path in the rule tree
+    root.saves['uid-user'].settings.i18n = 'en';
+    if (!root.userCustomItems['uid-user']['c-sale']) root.userCustomItems['uid-user']['c-sale'] = { itemId: 'c-sale', count: 1, grantedBy: 'uid-admin', grantedAt: T0, source: 'assign', deleted: false };
+    if (!root.userItems['uid-user']['stone']) root.userItems['uid-user']['stone'] = { itemId: 'stone', kind: 'regular', count: 5, updatedAt: T0, updatedBy: 'uid-admin', deleted: false };
+    if (!root.saves['uid-user'].tasks['task-admin-1']) root.saves['uid-user'].tasks['task-admin-1'] = { count: 0, lastClaimedAt: 0, claimed: 0 };
+    if (!root.economy.themeBonus.nebula) root.economy.themeBonus.nebula = 0.2;
+    variant.apply(root);
+
+    // READ sweep: every concrete rule-node path readable by ADMIN in this hostile root
+    let readPass = 0; const readFail = [];
+    concrete.forEach((segs) => {
+      const p = segs.join('/');
+      if (canRead(A, p, root)) readPass++; else readFail.push(p);
+    });
+    check('ADMIN read sweep [' + variant.label + ']: every rule-node path readable (' + readPass + '/' + concrete.length + ')', readFail.length === 0, readFail.slice(0, 8).join(', '));
+
+    // WRITE sweep: every path that has a `.write` rule on itself/ancestor
+    //   · roles/* → must stay DENIED (Console-only) — documented exception
+    //   · adminLogs/*, accessLogs/* → append with a FRESH unique id (append-only overwrite stays denied)
+    //   · everything else → write the path's valid fixture value (or a generated leaf value)
+    let writePass = 0, containers = 0, exceptionCount = 0, skip = 0;
+    const writeFail = [];
+    concrete.forEach((segs) => {
+      const p = segs.join('/');
+      if (p === '') return; // root itself has no write rule (children carry it)
+      const chain = ruleNodesAlong(segs);
+      if (!chain.some((n) => n && n['.write'] !== undefined)) { containers++; return; }
+      if (isRolePath(p)) {
+        const denied = !ENGINE.checkWrite(p, 'user', { auth: authOf(A), root: root, now: NOW }).allowed;
+        check('ADMIN write sweep EXCEPTION roles stays locked [' + variant.label + ']: ' + p, denied);
+        exceptionCount++;
+        return;
+      }
+      if (segs[0] === 'adminLogs' || segs[0] === 'accessLogs') {
+        const isAdminLogs = segs[0] === 'adminLogs';
+        logSeq++;
+        const id = 'sweeplog' + logSeq;
+        const rec = isAdminLogs
+          ? mkLog(id, { id: id, actorUid: A, actorEmail: EMAILS[A], actorRole: 'admin', at: NOW })
+          : mkAcc(id, { id: id, type: 'admin.sweep', actorUid: A, actorEmail: EMAILS[A], actorRole: 'admin', at: NOW });
+        const res = ENGINE.checkWrite(segs[0] + '/' + id, clone(rec), { auth: authOf(A), root: root, now: NOW });
+        if (res.allowed) writePass++; else writeFail.push(segs[0] + '/' + id + ' [' + res.code + ' @ ' + (res.path || '') + ']');
+        return;
+      }
+      let v = getAt(root, segs);
+      if (v === undefined && p === 'permissions') v = defaultPerms(true); // recreate the missing matrix
+      if (v === undefined && segs[0] === 'permissions' && !variant.permissionsPresent) { skip++; return; } // matrix leaves covered by the whole-node recreate above
+      if (v === undefined) {
+        // optional field absent from the fixture: generate a valid leaf value from its .validate rule / field name
+        const leaf = segs[segs.length - 1];
+        const ruleNode = ruleNodesAlong(segs).pop();
+        if (ruleNode && typeof ruleNode === 'object' && ruleNode['.validate'] !== undefined) {
+          const ruleStr = String(ruleNode['.validate']);
+          const em = ruleStr.match(/matches\(\/\^\(([^)]+)\)\$\/\)/);
+          if (em) v = em[1].split('|')[0];
+          else if (/isBoolean\(\)/.test(ruleStr)) v = false;
+          else if (/isNumber\(\)/.test(ruleStr)) v = /<= 100\b/.test(ruleStr) ? 1 : 0;
+          else if (/isString\(\)/.test(ruleStr)) v = '';
+        }
+        if (v === undefined && GEN[leaf] !== undefined) v = GEN[leaf];
+      }
+      if (v === undefined) { skip++; return; }
+      const res = ENGINE.checkWrite(p, clone(v), { auth: authOf(A), root: root, now: NOW });
+      if (res.allowed) writePass++; else writeFail.push(p + ' [' + res.code + ' @ ' + (res.path || '') + ']');
+    });
+    const tested = writePass + writeFail.length;
+    check('ADMIN write sweep [' + variant.label + ']: every write-rule path allowed (' + writePass + '/' + tested + ' tested · ' + containers + ' containers · ' + exceptionCount + ' roles exception)', writeFail.length === 0, writeFail.slice(0, 10).join(' | '));
+    totalReadPass += readPass; totalRead += concrete.length;
+    totalWritePass += writePass; totalWrite += tested;
+    totalSkip += skip; totalContainers += containers; totalExc += exceptionCount;
+  });
+
+  check('ADMIN sweep covered the whole rule tree (' + concrete.length + ' concrete nodes × ' + VARIANTS.length + ' hostile roots = ' + totalRead + ' reads · ' + totalWrite + ' writes)', concrete.length > 390 && totalReadPass === totalRead && totalWritePass === totalWrite, totalReadPass + '/' + totalRead + ' reads · ' + totalWritePass + '/' + totalWrite + ' writes');
+  console.log('  ADMIN access sweep: ' + VARIANTS.length + ' hostile roots · reads ' + totalReadPass + '/' + totalRead + ' · writes ' + totalWritePass + '/' + totalWrite + ' · containers skipped ' + totalContainers + ' · permissions leaves skipped (matrix missing variant) ' + totalSkip + ' · roles exceptions ' + totalExc);
 }
 
 // ── unauth ──────────────────────────────────────────────────────────────────
@@ -876,6 +1216,51 @@ function testIntervalAndBounds() {
   check('timed-out user can save again after timeout expiry', ok.allowed);
 }
 
+// ── language (ko/en) — signup, own switch, admin change ─────────────────────
+function testLanguage() {
+  setGroup('language');
+  const U = 'uid-user', A = 'uid-admin', N = 'uid-new';
+  // users/{uid}/lang — enum en|ko on own profile (signup + self update)
+  allowWrite(U, 'users/uid-user', mkUser(U, { lang: 'ko', updatedAt: NOW }), 'self profile update with lang=ko');
+  allowWrite(U, 'users/uid-user', mkUser(U, { lang: 'en', updatedAt: NOW }), 'self profile update with lang=en');
+  allowWrite(U, 'users/uid-user/lang', 'ko', 'self leaf users/uid-user/lang = ko');
+  allowWrite(U, 'users/uid-user/lang', 'en', 'self leaf users/uid-user/lang = en');
+  denyWrite(U, 'users/uid-user', mkUser(U, { lang: 'fr', updatedAt: NOW }), 'self profile lang=fr');
+  denyWrite(U, 'users/uid-user', mkUser(U, { lang: 'KO', updatedAt: NOW }), 'self profile lang=KO (case-sensitive enum)');
+  denyWrite(U, 'users/uid-user', mkUser(U, { lang: 1, updatedAt: NOW }), 'self profile lang=1 (number)');
+  denyWrite(U, 'users/uid-user', mkUser(U, { lang: true, updatedAt: NOW }), 'self profile lang=true (boolean)');
+  denyWrite(U, 'users/uid-user/lang', 'fr', 'self leaf lang=fr');
+  denyWrite(U, 'users/uid-user/lang', '', 'self leaf lang empty string');
+  // signup with language selection (pending create)
+  allowWrite(N, 'users/uid-new', { email: EMAILS[N], displayName: 'newbie', status: 'pending', createdAt: NOW, updatedAt: NOW, lang: 'ko' }, 'signup create with lang=ko');
+  allowWrite(N, 'users/uid-new', { email: EMAILS[N], displayName: 'newbie', status: 'pending', createdAt: NOW, updatedAt: NOW, lang: 'en' }, 'signup create with lang=en');
+  denyWrite(N, 'users/uid-new', { email: EMAILS[N], displayName: 'newbie', status: 'pending', createdAt: NOW, updatedAt: NOW, lang: 'jp' }, 'signup create lang=jp');
+  // non-admin cannot change another user's language
+  denyWrite(U, 'users/uid-other', mkUser('uid-other', { lang: 'ko', updatedAt: NOW }), 'user changes another user lang (profile)');
+  denyWrite(U, 'users/uid-other/lang', 'ko', 'user changes another user lang (leaf)');
+  denyWrite('uid-sub', 'users/uid-user/lang', 'ko', 'subadmin cannot change another user lang');
+  denyWrite('uid-pend', 'users/uid-user/lang', 'ko', 'pending user cannot change another user lang');
+  // admin can change any user's language
+  allowWrite(A, 'users/uid-user/lang', 'ko', 'admin leaf users/uid-user/lang=ko');
+  allowWrite(A, 'users/uid-user/lang', 'en', 'admin leaf users/uid-user/lang=en');
+  allowWrite(A, 'users/uid-user', mkUser('uid-user', { lang: 'ko', updatedAt: NOW }), 'admin full profile with lang=ko');
+  allowWrite(A, 'users/uid-pend/lang', 'ko', 'admin changes pending user lang');
+  denyWrite(A, 'users/uid-user/lang', 'fr', 'admin invalid lang=fr');
+  // saves/{uid}/settings/i18n — enum en|ko
+  allowWrite(U, 'saves/uid-user', mkSave(U, { settings: { ...mkSave(U).settings, i18n: 'ko' } }), 'own save settings.i18n=ko');
+  allowWrite(U, 'saves/uid-user', mkSave(U, { settings: { ...mkSave(U).settings, i18n: 'en' } }), 'own save settings.i18n=en');
+  allowWrite(U, 'saves/uid-user/settings/i18n', 'ko', 'own save leaf settings/i18n=ko');
+  denyWrite(U, 'saves/uid-user', mkSave(U, { settings: { ...mkSave(U).settings, i18n: 'fr' } }), 'own save settings.i18n=fr');
+  denyWrite(U, 'saves/uid-user/settings/i18n', 'ja', 'own save leaf i18n=ja');
+  denyWrite(U, 'saves/uid-other', mkSave('uid-other', { settings: { ...mkSave('uid-other').settings, i18n: 'ko' } }), 'user cannot change another user save i18n');
+  allowWrite(A, 'saves/uid-user/settings/i18n', 'ko', 'admin changes user save i18n leaf (ko)');
+  allowWrite(A, 'saves/uid-user/settings/i18n', 'en', 'admin changes user save i18n leaf (en)');
+  // reads
+  allowRead(U, 'users/uid-user/lang', 'own profile lang readable');
+  denyRead(U, 'users/uid-other', 'other profile (incl. lang) not readable');
+  allowRead(A, 'users/uid-user/lang', 'admin reads any user lang');
+}
+
 // ── 하드 삭제 없음 / 시드 검증 헬퍼 ──────────────────────────────────────────
 function testSeedSanity() {
   setGroup('static');
@@ -898,8 +1283,10 @@ testCustomItems();
 testMultipath();
 testSoftDelete();
 testIntervalAndBounds();
+testLanguage();
+adminAccessSweep();
 
-const order = ['static', 'unauth', 'user', 'subadmin', 'admin', 'adminbypass', 'customitems', 'multipath', 'softdelete', 'interval'];
+const order = ['static', 'unauth', 'user', 'subadmin', 'admin', 'adminbypass', 'customitems', 'multipath', 'softdelete', 'interval', 'language', 'adminsweep'];
 console.log('\n──────────────────────────────────────────────────────────────');
 for (const g of order) {
   const r = results.groups[g] || { pass: 0, fail: 0 };

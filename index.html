@@ -35,19 +35,30 @@
         <h1>⌨️ <span data-i18n="title">SPACEBAR CLICKER</span></h1>
         <p class="tagline" data-i18n="tagline">Hit your Spacebar to score! Try to score 100M in one hour!</p>
         <p class="muted" data-i18n="noticeLogin">Sign in to sync your score, leaderboard and special items.</p>
-        <form id="authForm" autocomplete="on">
-          <input id="authEmail" type="email" placeholder="Email" required autocomplete="email">
-          <input id="authPassword" type="password" placeholder="Password (6+ chars)" required minlength="6" autocomplete="current-password">
-          <input id="authName" type="text" placeholder="Display name" maxlength="20" class="hidden">
+        <form id="authForm" autocomplete="on" novalidate>
+          <input id="authEmail" type="email" placeholder="Email" data-i18n-placeholder="email" required autocomplete="email">
+          <input id="authPassword" type="password" placeholder="Password" data-i18n-placeholder="password" required minlength="8" maxlength="4096" autocomplete="current-password">
+          <div id="pwChecklist" class="pwChecklist hidden">
+            <div class="pwRule" data-pw-rule="len"><span class="pwMark">○</span> <span data-i18n="pwRuleLen">8–4096 characters</span></div>
+            <div class="pwRule" data-pw-rule="lower"><span class="pwMark">○</span> <span data-i18n="pwRuleLower">Lowercase letter (a–z)</span></div>
+            <div class="pwRule" data-pw-rule="num"><span class="pwMark">○</span> <span data-i18n="pwRuleNum">Number (0–9)</span></div>
+            <div class="pwRule" data-pw-rule="special"><span class="pwMark">○</span> <span data-i18n="pwRuleSpecial">Special character (! @ # $ % …)</span></div>
+            <div class="pwHint muted" data-i18n="pwPolicyHint">Password: 8–4096 characters with a lowercase letter, a number, and a special character.</div>
+          </div>
+          <input id="authName" type="text" placeholder="Display name" data-i18n-placeholder="displayName" maxlength="20" class="hidden">
+          <select id="authLang" class="authLang hidden" aria-label="Language / 언어">
+            <option value="en">English</option>
+            <option value="ko">한국어</option>
+          </select>
           <button type="submit" id="authSubmit" class="btn btn-primary"><span data-i18n="signIn">Sign in</span></button>
         </form>
         <div class="authSwitch">
-          <span id="authSwitchText">New here?</span>
-          <button type="button" id="btnToggleSignup" class="btn-link">Create an account</button>
+          <span id="authSwitchText" data-i18n="authSwitchSignIn">New here?</span>
+          <button type="button" id="btnToggleSignup" class="btn-link" data-i18n="btnToggleSignUp">Create an account</button>
         </div>
         <div id="authMsg" class="msg hidden"></div>
         <div id="authLocalOnly" class="hidden">
-          <button type="button" id="btnPlayLocal" class="btn btn-primary">▶ Play offline (not synced)</button>
+          <button type="button" id="btnPlayLocal" class="btn btn-primary" data-i18n="playOffline">▶ Play offline (not synced)</button>
         </div>
       </div>
     </section>
@@ -59,8 +70,8 @@
         <h3 id="statusTitle">Waiting for approval</h3>
         <p id="statusMsg" class="muted"></p>
         <div id="statusActions">
-          <button id="btnStatusCheck" class="btn btn-primary">Check again</button>
-          <button id="btnStatusSignOut" class="btn-ghost">Sign out</button>
+          <button id="btnStatusCheck" class="btn btn-primary" data-i18n="checkAgain">Check again</button>
+          <button id="btnStatusSignOut" class="btn-ghost" data-i18n="signOut">Sign out</button>
         </div>
       </div>
     </section>
@@ -70,13 +81,13 @@
 
       <div id="statsRow" class="statsRow">
         <div class="statCard statScore">
-          <div class="statLabel">SCORE</div>
+          <div class="statLabel" data-i18n="score">SCORE</div>
           <div id="bigScore" class="bigScore">0</div>
           <div class="statSub"><span data-i18n="lifetime">Lifetime</span>: <b id="lifeScore">0</b></div>
         </div>
         <div class="statCard"><div class="statLabel"><span data-i18n="cpsAuto">CPS Auto</span></div><div id="statAuto" class="statVal">0</div></div>
         <div class="statCard"><div class="statLabel"><span data-i18n="cpsManual">CPS Manual</span></div><div id="statManual" class="statVal">0</div></div>
-        <div class="statCard statStardust"><div class="statLabel">✨ STARDUST</div><div id="statStardust" class="statVal">0</div><div class="statSub"><span id="statStardustRate">+0/s</span></div></div>
+        <div class="statCard statStardust"><div class="statLabel">✨ <span data-i18n="stardustLabel">STARDUST</span></div><div id="statStardust" class="statVal">0</div><div class="statSub"><span id="statStardustRate">+0/s</span></div></div>
         <div class="statCard"><div class="statLabel"><span data-i18n="playtime">Playtime</span></div><div id="statPlaytime" class="statVal">0s</div><div class="statSub"><span data-i18n="streak">Streak</span> <b id="statStreak">0</b></div></div>
       </div>
 
@@ -87,9 +98,9 @@
 
       <div id="hero">
         <div id="cpsPills">
-          <span class="cpsPill" id="cpsAutoPill">🚀 CPS Auto <b id="cpsAutoVal">0.000</b></span>
-          <span class="cpsPill" id="cpsManualPill">🚀 CPS Manual <b id="cpsManualVal">1.000</b></span>
-          <span class="cpsPill cpsFever hidden" id="feverPill">🔥 FEVER ×<b id="feverMultVal">2</b> <span id="feverClock"></span></span>
+          <span class="cpsPill" id="cpsAutoPill">🚀 <span data-i18n="cpsAuto">CPS Auto</span> <b id="cpsAutoVal">0.000</b></span>
+          <span class="cpsPill" id="cpsManualPill">🚀 <span data-i18n="cpsManual">CPS Manual</span> <b id="cpsManualVal">1.000</b></span>
+          <span class="cpsPill cpsFever hidden" id="feverPill">🔥 <span data-i18n="fever">FEVER</span> ×<b id="feverMultVal">2</b> <span id="feverClock"></span></span>
         </div>
         <div id="comboWrap" title="Click combo heat — builds with rapid taps, decays over time">
           <div id="comboBar"><div id="comboFill"></div></div>
@@ -105,7 +116,7 @@
           <div class="bossTrack"><div id="bossFill"></div></div>
           <span id="bossLabel">BOSS 100%</span>
         </div>
-        <div id="feverBar" class="feverBar hidden">🔥 FEVER TIME <span id="feverTimeClock"></span></div>
+        <div id="feverBar" class="feverBar hidden">🔥 <span data-i18n="feverTime">FEVER TIME</span> <span id="feverTimeClock"></span></div>
       </div>
 
       <div id="toolRow" class="toolRow">
@@ -134,39 +145,39 @@
             <div id="buyAmounts" class="amountGroup">
               <button data-amt="1" class="active">x1</button><button data-amt="10">x10</button><button data-amt="100">x100</button><button data-amt="max">MAX</button>
             </div>
-            <label class="chk"><input type="checkbox" id="chkAffordable"> Affordable only</label>
-            <label class="chk"><input type="checkbox" id="chkHideMax"> Hide maxed</label>
+            <label class="chk"><input type="checkbox" id="chkAffordable"> <span data-i18n="affordableOnly">Affordable only</span></label>
+            <label class="chk"><input type="checkbox" id="chkHideMax"> <span data-i18n="hideMax">Hide maxed</span></label>
           </div>
         </div>
         <nav id="eraTabs" class="eraTabs"></nav>
         <div id="shopList" class="shopList"></div>
-        <div id="shopEmpty" class="hidden muted pad">Nothing here. Try a different filter.</div>
+        <div id="shopEmpty" class="hidden muted pad" data-i18n="shopEmpty">Nothing here. Try a different filter.</div>
       </section>
 
       <!-- ── Admin Special / Custom Items — SEPARATE dedicated space ─────── -->
       <section id="customSection" class="shopSection specialSpace">
         <div class="sectionHead">
           <h2>✨ <span data-i18n="special">Special · Custom Items</span></h2>
-          <span class="pill pill-gold">ADMIN-MADE</span>
+          <span class="pill pill-gold" data-i18n="adminMade">ADMIN-MADE</span>
         </div>
-        <p class="specialNote">A separate space for items created by the Head-Admin in the admin panel. <b>판매 중</b> items can be bought here; <b>할당됨</b> items are already in your collection. Draft items never appear here.</p>
+        <p class="specialNote" data-i18n="specialNote">A separate space for items created by the Head-Admin in the admin panel. FOR SALE items can be bought here; ASSIGNED items are already in your collection. Draft items never appear here.</p>
         <div id="customList" class="shopList"></div>
-        <div id="customEmpty" class="muted pad">No special items yet. The Head-Admin can create them in 🛡️ Admin Panel → 특별 아이템.</div>
+        <div id="customEmpty" class="muted pad" data-i18n="customEmpty">No special items yet. The Head-Admin can create them in 🛡️ Admin Panel → 특별 아이템.</div>
       </section>
 
       <!-- ── Stardust Universe shop ──────────────────────────────────────── -->
       <section id="stardustSection" class="shopSection stardustSpace hidden">
         <div class="sectionHead">
-          <h2>🌌 Stardust Universe — <span data-i18n="stardustTab">Stardust</span> Shop</h2>
+          <h2>🌌 <span data-i18n="stardustUniverse">Stardust Universe</span> — <span data-i18n="stardustTab">Stardust</span> <span data-i18n="shop">Shop</span></h2>
           <span class="pill">✨ <b id="stardustBank">0</b></span>
         </div>
-        <p class="specialNote">Stardust is a second currency. Generators collect it in both universes. <b>Resonance</b> boosts Home CPS (max 20, ×3). <b>Hyperdrive</b> boosts generators (max 10, ×2).</p>
+        <p class="specialNote" data-i18n="stardustNote">Stardust is a second currency. Generators collect it in both universes. Resonance boosts Home CPS (max 20, ×3). Hyperdrive boosts generators (max 10, ×2).</p>
         <div id="stardustUpgrades" class="shopList"></div>
-        <h3 class="subHead">Generators</h3>
+        <h3 class="subHead" data-i18n="generators">Generators</h3>
         <div id="stardustGens" class="shopList"></div>
         <div class="ascendBox">
-          <div><b>♾️ Prestige Reset</b> — reset Home progress for a permanent <b>+25%</b> bonus per prestige level. Keeps Epics, Themes, Achievements, Stardust upgrades and Admin-assigned custom items.</div>
-          <button id="btnPrestige" class="btn btn-gold">⊕ Prestige Preview</button>
+          <div data-i18n="prestigeResetNote"><b>♾️ Prestige Reset</b> — reset Home progress for a permanent <b>+25%</b> bonus per prestige level. Keeps Epics, Themes, Achievements, Stardust upgrades and Admin-assigned custom items.</div>
+          <button id="btnPrestige" class="btn btn-gold">⊕ <span data-i18n="prestigePreview">Prestige Preview</span></button>
         </div>
       </section>
     </section>
@@ -174,8 +185,7 @@
 
   <footer>
     <div class="footLinks">
-      <a href="https://www.arealme.com/spacebar-clicker/en/" target="_blank" rel="noopener">Inspired by A Real Me's Spacebar Clicker</a>
-      <span>·</span><span id="footVersion">Clicker_Game v1.0.0</span>
+      <span id="footVersion">Clicker_Game v1.0.0</span>
     </div>
     <div class="copyright">© 2026 Jeong Jae Yun. All rights reserved.</div>
   </footer>

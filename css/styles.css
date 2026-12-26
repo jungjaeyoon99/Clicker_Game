@@ -77,6 +77,14 @@ main { max-width: 1180px; margin: 0 auto; padding: 12px 14px 40px; }
 .authSwitch { margin-top: 14px; font-size: 13px; }
 .msg { margin-top: 12px; padding: 9px 12px; border-radius: 10px; font-size: 13px; background: #fee2e2; color: #991b1b; }
 .msg.ok { background: #dcfce7; color: #166534; }
+/* ── Sign-up language selector + live password policy checklist ───────────── */
+.authCard select.authLang { padding: 11px 13px; border-radius: 11px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font-size: 14px; width: 100%; }
+.pwChecklist { text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: 11px; padding: 9px 12px; font-size: 12px; display: flex; flex-direction: column; gap: 4px; }
+.pwRule { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.pwRule .pwMark { width: 14px; text-align: center; font-weight: 800; }
+.pwRule.ok { color: #166534; font-weight: 700; }
+.pwRule.bad { color: #b91c1c; }
+.pwHint { font-size: 11.5px; line-height: 1.35; margin-top: 2px; }
 
 /* ── Stats row ───────────────────────────────────────────────────────────── */
 .statsRow { display: grid; grid-template-columns: 1.6fr repeat(4, 1fr); gap: 10px; margin-top: 8px; }

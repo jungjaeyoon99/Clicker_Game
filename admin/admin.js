@@ -159,6 +159,15 @@
   function roleOf(uid) { return (A.data.roles || {})[uid] || 'user'; }
   function unameOf(uid) { var u = (A.data.users || {})[uid]; return (u && (u.displayName || u.email)) || uid; }
   function saveOf(uid) { return (A.data.saves || {})[uid] || null; }
+  /* current language of a user: users/{uid}/lang first, then save settings.i18n, else 'en' */
+  function userLangOf(uid) {
+    var u = (A.data.users || {})[uid] || {};
+    if (u.lang === 'ko' || u.lang === 'en') return u.lang;
+    var s = saveOf(uid);
+    if (s && s.settings && (s.settings.i18n === 'ko' || s.settings.i18n === 'en')) return s.settings.i18n;
+    return 'en';
+  }
+  function langLabel(l) { return l === 'ko' ? 'ko · 한국어' : 'en · English'; }
 
   /* ══════════════════════════════════════════════════════════════════════
      RENDER SHELL
@@ -703,11 +712,11 @@
     var users = usersArr(); var saves = A.data.saves || {};
     var rows = users.map(function (u) {
       var s = saves[u.uid] || {};
-      return { uid: u.uid, email: u.email || '', name: u.displayName || '', role: roleOf(u.uid), status: u.status || '', score: s.score || 0, lifetime: s.lifetimeScore || 0,
+      return { uid: u.uid, email: u.email || '', name: u.displayName || '', role: roleOf(u.uid), status: u.status || '', lang: userLangOf(u.uid), score: s.score || 0, lifetime: s.lifetimeScore || 0,
         auto: s.autoCPSBase || 0, manual: s.manualCPSBase || 0, stardust: s.stardust || 0, prestiges: s.prestiges || 0, playtime: s.playtimeSeconds || 0,
         active: s.lastActiveAt || 0, flags: (s.meta && s.meta.flags) || '', mod: (A.data.userModeration || {})[u.uid] || null, created: u.createdAt || 0 };
     });
-    if (A.search) { var q = A.search.toLowerCase(); rows = rows.filter(function (r) { return (r.email + ' ' + r.name + ' ' + r.uid + ' ' + r.role + ' ' + r.status).toLowerCase().indexOf(q) >= 0; }); }
+    if (A.search) { var q = A.search.toLowerCase(); rows = rows.filter(function (r) { return (r.email + ' ' + r.name + ' ' + r.uid + ' ' + r.role + ' ' + r.status + ' ' + r.lang).toLowerCase().indexOf(q) >= 0; }); }
     rows.sort(function (a, b) { var k = A.sortKey; var va = a[k], vb = b[k]; if (typeof va === 'string') return va.localeCompare(vb) * A.sortDir; return ((va || 0) - (vb || 0)) * A.sortDir; });
     return rows;
   }
@@ -718,14 +727,15 @@
       var st = r.mod ? (r.mod.banned ? '<span class="pill danger">banned</span>' : (r.mod.timeoutUntil > now() ? '<span class="pill warn">timeout</span>' : (r.mod.shadowBan ? '<span class="pill warn">shadow</span>' : ''))) : '';
       return '<tr data-uid="' + esc(r.uid) + '" class="' + (A.selectedUid === r.uid ? 'selected' : '') + '"><td>' + esc(r.email) + '<div class="muted" style="font-size:11px">' + esc(r.uid) + '</div></td><td>' + esc(r.name) + '</td><td><span class="pill ' + (r.role === 'admin' ? 'info' : '') + '">' + esc(r.role) + '</span></td>' +
         '<td><span class="pill ' + (r.status === 'approved' ? 'ok' : (r.status === 'pending' ? 'warn' : 'danger')) + '">' + esc(r.status) + '</span> ' + st + '</td>' +
+        '<td><span class="pill ' + (r.lang === 'ko' ? 'info' : '') + '" data-user-lang-pill="' + esc(r.uid) + '">' + esc(r.lang) + '</span> <select data-user-lang="' + esc(r.uid) + '" title="Change user language (Before → After diff + adminLogs)" style="width:74px;padding:3px 4px;font-size:11px"><option value="en"' + (r.lang === 'en' ? ' selected' : '') + '>en</option><option value="ko"' + (r.lang === 'ko' ? ' selected' : '') + '>ko</option></select></td>' +
         '<td class="num">' + f(r.score) + '</td><td class="num">' + f(r.lifetime) + '</td><td class="num">' + f(r.auto) + '</td><td class="num">' + f(r.manual) + '</td><td class="num">' + f(r.stardust) + '</td><td class="num">' + r.prestiges + '</td><td>' + ago(r.active) + '</td><td>' + esc(r.flags) + '</td></tr>';
     }).join('');
     return '<h2 class="secTitle">📋 All Accounts <span class="muted" style="font-size:13px;font-weight:400">— ' + rows.length + ' accounts · click a row to select (Raw Value Editor / Explorer / Directives)</span></h2>' +
-      '<div class="card"><div class="inline"><div class="field" style="min-width:240px"><label>Search</label><input type="text" id="accountsSearch" value="' + esc(A.search) + '" placeholder="email / name / uid / role / status"></div>' +
+      '<div class="card"><div class="inline"><div class="field" style="min-width:240px"><label>Search</label><input type="text" id="accountsSearch" value="' + esc(A.search) + '" placeholder="email / name / uid / role / status / lang"></div>' +
       '<button class="btn" id="btnAccountsCsv">⬇ Export CSV (UTF-8 BOM, formula-safe)</button>' +
       '<button class="btn" id="btnOpenRawFor">✏️ Open Raw Value Editor' + (A.selectedUid ? ' for ' + esc(unameOf(A.selectedUid)) : '') + '</button>' +
       '<span class="muted">Selected: <b>' + esc(A.selectedUid || '—') + '</b></span></div></div>' +
-      '<div class="tableWrap" style="margin-top:10px"><table class="tbl" id="accountsTable"><thead><tr>' + th('email', 'Email / UID') + th('name', 'Name') + th('role', 'Role') + th('status', 'Status') + th('score', 'Score') + th('lifetime', 'Lifetime') + th('auto', 'Auto CPS') + th('manual', 'Manual CPS') + th('stardust', 'Stardust') + th('prestiges', 'Prestige') + th('active', 'Last active') + '<th>Flags</th></tr></thead><tbody>' + body + '</tbody></table></div>';
+      '<div class="tableWrap" style="margin-top:10px"><table class="tbl" id="accountsTable"><thead><tr>' + th('email', 'Email / UID') + th('name', 'Name') + th('role', 'Role') + th('status', 'Status') + th('lang', '🌐 Lang') + th('score', 'Score') + th('lifetime', 'Lifetime') + th('auto', 'Auto CPS') + th('manual', 'Manual CPS') + th('stardust', 'Stardust') + th('prestiges', 'Prestige') + th('active', 'Last active') + '<th>Flags</th></tr></thead><tbody>' + body + '</tbody></table></div>';
   }
   function csvCell(v) { var s = String(v === undefined || v === null ? '' : v); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; }
   function downloadCsv(name, header, rows) {
@@ -735,10 +745,54 @@
   }
   function exportAccountsCsv() {
     var rows = accountsRows();
-    var header = ['uid', 'email', 'name', 'role', 'status', 'score', 'lifetime', 'autoCPS', 'manualCPS', 'stardust', 'prestiges', 'playtimeSec', 'lastActive', 'flags'];
-    var csv = downloadCsv('clicker-accounts.csv', header, rows.map(function (r) { return [r.uid, r.email, r.name, r.role, r.status, r.score, r.lifetime, r.auto, r.manual, r.stardust, r.prestiges, r.playtime, r.active ? new Date(r.active).toISOString() : '', r.flags]; }));
+    var header = ['uid', 'email', 'name', 'role', 'status', 'lang', 'score', 'lifetime', 'autoCPS', 'manualCPS', 'stardust', 'prestiges', 'playtimeSec', 'lastActive', 'flags'];
+    var csv = downloadCsv('clicker-accounts.csv', header, rows.map(function (r) { return [r.uid, r.email, r.name, r.role, r.status, r.lang, r.score, r.lifetime, r.auto, r.manual, r.stardust, r.prestiges, r.playtime, r.active ? new Date(r.active).toISOString() : '', r.flags]; }));
     logAdmin('users.csv', 'users', null, { count: rows.length });
     return csv;
+  }
+
+  /* ── User language (ko / en) — Before → After diff + append-only adminLogs ── */
+  function langBeforeAfterHtml(uid, nextLang) {
+    var u = (A.data.users || {})[uid] || {}; var sv = saveOf(uid);
+    var curUser = (u.lang === 'ko' || u.lang === 'en') ? u.lang : null;
+    var curSave = (sv && sv.settings && sv.settings.i18n) || null;
+    return '<div class="diffBox"><div class="diffBefore"><b>BEFORE</b>' +
+      '<div><span class="jsonKey">users/' + esc(uid) + '/lang</span>: ' + esc(JSON.stringify(curUser)) + '</div>' +
+      (sv ? '<div><span class="jsonKey">saves/' + esc(uid) + '/settings/i18n</span>: ' + esc(JSON.stringify(curSave)) + '</div>' : '') +
+      '</div><div class="diffAfter"><b>AFTER</b>' +
+      '<div class="diffChanged"><span class="jsonKey">users/' + esc(uid) + '/lang</span>: ' + esc(JSON.stringify(nextLang)) + '</div>' +
+      (sv ? '<div class="diffChanged"><span class="jsonKey">saves/' + esc(uid) + '/settings/i18n</span>: ' + esc(JSON.stringify(nextLang)) + '</div>' : '') +
+      '</div></div>';
+  }
+  function openLangModal(uid, nextLang) {
+    nextLang = nextLang === 'ko' ? 'ko' : 'en';
+    var cur = userLangOf(uid);
+    var html = langBeforeAfterHtml(uid, nextLang) +
+      '<p class="muted" style="font-size:12px">User: <b>' + esc(unameOf(uid)) + '</b> · current language: <b>' + esc(langLabel(cur)) + '</b> → <b>' + esc(langLabel(nextLang)) + '</b><br>' +
+      'Writes <code>users/{uid}/lang</code>' + (saveOf(uid) ? ' and <code>saves/{uid}/settings/i18n</code>' : '') + ' atomically and logs <code>user.lang.set</code> to append-only <code>adminLogs</code>. The live game switches immediately (users/{uid}/lang listener).</p>' +
+      '<div class="rowBtns"><button class="btn btn-primary" id="langApplyBtn">🌐 Save language → ' + esc(nextLang) + '</button> <button class="btn" id="langCancelBtn">Cancel</button></div>';
+    openAdminModal('🌐 Change user language — ' + unameOf(uid), html);
+    $('langApplyBtn').onclick = async function () { var ok = await changeUserLang(uid, nextLang); if (ok) { closeAdminModal(); queueRender(); } };
+    $('langCancelBtn').onclick = function () { closeAdminModal(); queueRender(); };
+  }
+  async function changeUserLang(uid, nextLang) {
+    nextLang = nextLang === 'ko' ? 'ko' : 'en';
+    var u = (A.data.users || {})[uid] || null;
+    var sv = saveOf(uid);
+    var beforeUser = (u && (u.lang === 'ko' || u.lang === 'en')) ? u.lang : null;
+    var beforeSave = (sv && sv.settings && sv.settings.i18n) || null;
+    var ups = {};
+    if (u) ups['users/' + uid + '/lang'] = nextLang;
+    if (sv) ups['saves/' + uid + '/settings/i18n'] = nextLang;
+    if (!Object.keys(ups).length) { toast('User has no profile or save yet', 'err'); return false; }
+    var l = logRec('user.lang.set', u ? ('users/' + uid + '/lang') : ('saves/' + uid + '/settings/i18n'), { userLang: beforeUser, saveI18n: beforeSave }, { userLang: nextLang, saveI18n: nextLang }, '', uid);
+    ups['adminLogs/' + l.key] = l.rec;
+    try {
+      await S.update(ups);
+      try { await S.logAccess(A.user.uid, A.user.email, 'admin', 'admin.user.lang', uid + ' → ' + nextLang, '', uid); } catch (e0) {}
+      toast('🌐 Language for ' + unameOf(uid) + ' set to ' + nextLang, 'ok');
+      return true;
+    } catch (e) { toast('Failed: ' + (e.code || e.message) + (e.path ? ' @ ' + e.path : ''), 'err', 4200); return false; }
   }
 
   function renderApprovals() {
@@ -787,6 +841,13 @@
     if (!sv) return '<h2 class="secTitle">✏️ Per-User Raw Value Editor — ' + esc(unameOf(uid)) + ' (' + esc(uid) + ')</h2><div class="card"><p class="muted">This user has no save yet. Use 🧹 Bulk Actions → “Soft-reset / init save” to create one.</p><button class="btn" id="btnRawBack">← choose another user</button></div>';
     var html = '<h2 class="secTitle">✏️ Per-User Raw Value Editor — ' + esc(unameOf(uid)) + ' <span class="muted" style="font-size:12px">(' + esc(uid) + ' · ' + esc(u.email || '') + ' · ' + roleOf(uid) + ')</span></h2>';
     html += '<div class="card"><div class="inline"><label class="chk"><input type="checkbox" id="rawSnapshot" checked> snapshot backup before save (saveSnapshots)</label><span class="muted" style="font-size:12px">Fill a field to change it · choose an operation (Set / Add / Sub / Mult) · preview the Before → After diff, then Save (re-auth required for critical writes).</span></div></div>';
+    // language (ko / en) — Before → After diff + append-only adminLogs
+    var curLang = userLangOf(uid);
+    html += '<div class="card" style="margin-top:10px"><h3 class="subTitle" style="margin-top:0">🌐 Language — <code>users/' + esc(uid) + '/lang</code> · <code>saves/' + esc(uid) + '/settings/i18n</code></h3>' +
+      '<div class="inline"><div class="field"><label>Current language</label><span class="pill" id="rawLangCurrent">' + esc(langLabel(curLang)) + '</span></div>' +
+      '<div class="field"><label>Change to</label><select id="rawLangSelect"><option value="en"' + (curLang === 'en' ? ' selected' : '') + '>en — English</option><option value="ko"' + (curLang === 'ko' ? ' selected' : '') + '>ko — 한국어</option></select></div>' +
+      '<button class="btn small btn-primary" id="btnRawLangPreview">🔍 Preview diff</button> <button class="btn small btn-gold" id="btnRawLangSave">💾 Save language</button></div>' +
+      '<div id="rawLangDiff" class="muted" style="font-size:12px;margin-top:6px">Change the language and press “Preview diff” to see the Before → After values. Saving writes both paths atomically and appends a <code>user.lang.set</code> adminLog. The live game switches immediately.</div></div>';
     RAW_GROUPS.forEach(function (g) {
       html += '<div class="card" style="margin-top:10px"><h3 class="subTitle" style="margin-top:0">' + g.label + '</h3><div class="tableWrap" style="max-height:none"><table class="tbl"><thead><tr><th>Field</th><th class="num">Current</th><th>Op</th><th class="num">New value</th><th class="num">Preview</th></tr></thead><tbody>';
       g.fields.forEach(function (fld) {
@@ -893,6 +954,18 @@
       '<div class="diffAfter"><b>AFTER</b>' + r.edits.map(function (e) { return '<div class="diffChanged"><span class="jsonKey">' + esc(e.path) + '</span>: ' + esc(JSON.stringify(e.after)) + '</div>'; }).join('') + '</div></div>' +
       '<p class="muted" style="font-size:12px">' + r.edits.length + ' field(s) will change. ' + (r.edits.length > 3 ? 'Critical write — password re-auth required.' : 'Password re-auth required.') + '</p>';
     return r;
+  }
+  function renderRawLangDiff() {
+    var uid = A.selectedUid; var box = $('rawLangDiff'); if (!uid || !box) return;
+    var next = $('rawLangSelect') && $('rawLangSelect').value === 'ko' ? 'ko' : 'en';
+    box.innerHTML = langBeforeAfterHtml(uid, next) + '<div style="margin-top:4px">' + esc(unameOf(uid)) + ': <b>' + esc(langLabel(userLangOf(uid))) + '</b> → <b>' + esc(langLabel(next)) + '</b></div>';
+  }
+  async function saveRawLangFromEditor() {
+    var uid = A.selectedUid; if (!uid) return;
+    var next = $('rawLangSelect') && $('rawLangSelect').value === 'ko' ? 'ko' : 'en';
+    renderRawLangDiff();
+    var ok = await changeUserLang(uid, next);
+    if (ok) queueRender();
   }
   async function saveRawEdits() {
     var uid = A.selectedUid; var sv = saveOf(uid); if (!sv) return;
@@ -1414,7 +1487,11 @@
     if (t.id === 'explorerKind') { A.explorerKind = t.value; queueRender(); }
     if (t.id === 'impersonateUid') { /* preview uses button */ }
     if (t.matches && t.matches('[data-raw-select]')) { /* handled on preview */ }
-    if (t.matches && (t.matches('[data-raw-field]') || t.matches('[data-raw-op]'))) { renderRawDiff(); }
+    if (t.matches && t.matches('[data-user-lang]')) {
+      var lu = t.getAttribute('data-user-lang'); var ln = t.value === 'ko' ? 'ko' : 'en';
+      openLangModal(lu, ln); queueRender(); return;
+    }
+    if (t.matches && t.matches('[data-raw-field]') || t.matches && t.matches('[data-raw-op]')) { renderRawDiff(); }
   }
   function onContentClick(ev) {
     var t = ev.target; if (!t.closest) return; var el;
@@ -1446,6 +1523,8 @@
       case 'btnRawUserGo': A.selectedUid = $('rawUserSelect').value || A.selectedUid; return queueRender();
       case 'btnRawBack': A.selectedUid = null; return queueRender();
       case 'btnPreviewRaw': return renderRawDiff();
+      case 'btnRawLangPreview': return renderRawLangDiff();
+      case 'btnRawLangSave': return saveRawLangFromEditor();
       case 'btnSaveRaw': return saveRawEdits();
       case 'btnSoftResetUser': return A.selectedUid ? softResetUser(A.selectedUid) : null;
       case 'btnCloneState': return cloneState();
