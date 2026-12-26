@@ -57,7 +57,12 @@ scripts/              rule engine, mock Firebase, rules builder, rules tests, ba
 * **Periodic RTDB activity sync** — every `settings/saveIntervalSec` seconds (default **60**, clamped 10–3600, admin-set,
   **live-updated in every client through a realtime listener**). Writes `saves/{uid}` (score, lifetimeScore, manualCPSBase,
   autoCPSBase, peaks, clicks, stardust, owned, epics, themes, tasks, universe, splits, device, ip, lastActiveAt,
-  lastSavedAt …) and mirrors `leaderboard/{uid}` unless frozen / hidden / DQ.
+  lastSavedAt …) and mirrors `leaderboard/{uid}` unless frozen / hidden / DQ. An admin edit (`updatedAt` bumped) is adopted by
+  live game tabs before the next write, so auto-save never clobbers it.
+* **Offline earnings** — on sign-in after being away (≥ 30 s) the player gets
+  `Auto CPS × time away × 50% × offlineMult`, capped at `offlineMaxSec`, shown in the “Welcome back” modal with the live
+  rate and cap. Both values are Admin-controlled (`economy/offlineMult` 0–100, default 1 → 50% rate; `economy/offlineMaxSec`
+  0–2592000 s, default 28800 = 8 h; 0 on either disables offline earnings completely).
 
 ## 🛡️ Supreme Head-Admin (`/admin/`)
 
@@ -65,13 +70,17 @@ Two-level nested tabs — 6 groups with rolled-up badges:
 
 1. **현황 Overview** — KPI cards, 7-day SVG activity chart, Global Kill Switches (Maintenance / Freeze clicking /
    Freeze leaderboards / Notice banner — re-auth gated), **RTDB Save Interval** (`settings/saveIntervalSec`).
-2. **경제 · 게임** — Global multipliers (+ expiry), one-click Global Fever Time, preset macros (Tournament / Weekend ×2 /
-   Normal), regular shop balance editor (cost / scale / CPS / hidden / disabled), era tier locks, seasonal event flags &
-   UTC window, Global Gift Drop, theme CPS bonus editor, dry-run impact simulator, saved macros + scheduled automation queue.
+2. **경제 · 게임** — Global multipliers (+ expiry; empty expiry = permanent until changed), one-click Global Fever Time,
+   preset macros (Tournament / Weekend ×2 / Normal), **🌙 Offline Earnings** card (`economy/offlineMult` ×0–100 and
+   `economy/offlineMaxSec` 0–720 h, live preview, re-auth save, reset-to-defaults ×1 · 8 h, `economy.offline` audit log),
+   regular shop balance editor (cost / scale / CPS / hidden / disabled), era tier locks, seasonal event flags &
+   UTC window, Global Gift Drop, theme CPS bonus editor, dry-run impact simulator, saved macros + scheduled automation queue
+   (due jobs run automatically while any admin console is open, every 5 s).
 3. **특별 아이템 (dedicated admin space)** — create custom items with name, emoji, description, rarity, manual/auto flat + %
    CPS, cost/scale/maxOwned; three modes **Draft only / For Sale / Assign to users** (UID or email, atomic multi-path);
-   edit, switch mode, soft-delete; **All Items Explorer** (regular + custom in one filterable table, +1 / remove any item
-   for any user).
+   edit, switch mode (sale → draft soft-deletes the public index entry), soft-delete; **All Items Explorer** (regular +
+   custom in one filterable table, +1 / remove any item for any user — a user with no save yet gets a valid default save
+   created atomically on their first add).
 4. **사용자** — Excel-style accounts table (sort, search, UTF-8 BOM CSV with formula-injection guard), signup approval queue,
    `autoApproveSignup`, admin self-approve (`selfApproved: true`), **Per-User Raw Value Editor** (Set/Add/Sub/Mult with
    live Before → After diff preview, re-auth, snapshot backup, inline JSON tree leaf editing): score / currency / clicks /
@@ -110,16 +119,35 @@ Two-level nested tabs — 6 groups with rolled-up badges:
 ```bash
 export PATH=/workspace/.local/nodejs/node-v20.18.1-linux-x64/bin:$PATH
 python3 scripts/build_rules.py           # regenerate database.rules.json + js/rules-hash.js
-node scripts/check_rules.js              # 513/513 rules checks (static, unauth, user, subadmin, admin,
-                                         # adminbypass, customitems, multipath, softdelete, interval)
+node scripts/check_rules.js              # 622/622 rules checks (static, unauth, user, subadmin, admin,
+                                         # adminbypass, customitems, multipath, softdelete, interval, offline + ADMIN sweep)
 node scripts/verify_balance.js           # 24h+ balance simulation (--json for machine output)
-python3 scripts/ui_smoke.py              # Playwright UI smoke: 197 checks across unauth / gate / user /
-                                         # mobile 390×844 / admin / live-bridge tabs, rules-enforcing mock
+python3 scripts/ui_smoke.py              # Playwright UI smoke: 409 checks across unauth / signup / gate / user-game /
+                                         # mobile / admin (+extra, lang, offline, economy, automation, custom2, raw2,
+                                         # mod2, flags2, bulk2) / game-rules / autosave / bridge / two-tab, rules-enforcing mock
 ```
 
 `scripts/ui_smoke.py` serves the repo on `127.0.0.1:<random>`, intercepts the Firebase CDN with
 `scripts/mock_firebase.js` (which evaluates the real `database.rules.json` through `scripts/rule_engine.js`), and asserts
 **0 console/page errors, 0 unexpected `PERMISSION_DENIED`, 0 hard deletes**. Screenshots land in `downloads/clicker-*.png`.
+
+### Admin console — render & state rules (2026-12-26 audit)
+
+* **Background DB listeners never wipe what you are typing.** `renderPanel` skips a re-render while a field inside
+  `#tabContent` is focused (deferring it, dirty-restoring typed values/op-selects/drafts afterwards), never swaps the DOM
+  while a pointer button is held down (so a click is never swallowed by a re-render between mousedown and mouseup), and
+  skips the DOM write when the markup is unchanged.
+* **Modals are never touched by background renders** — the language selector, re-auth prompt and every edit dialog stay
+  mounted until Save / Cancel / backdrop / Escape.
+* **Raw Value Editor** writes dotted paths as real nested paths (`owned.stone` → `saves/uid/owned/stone`), floors/clamps
+  numeric fields (currency/items ≥ 0, integers where the rules demand), supports Set / Add / Sub / Mult on score,
+  lifetimeScore, stardust, eventCurrency, playtime, clicks and per-user owned item counts, plus custom-item grant counts
+  (`userCustomItems/<uid>/<id>`), a “New in” save initializer for users who never synced, and TTL snapshots.
+* **Two-tab safety** — every admin save write bumps `saves/<uid>/updatedAt`; the game client adopts newer server state
+  (`adoptServerSave`) before writing, and `doSync` re-reads the server right before saving, so the player's auto-save
+  never overwrites an admin edit.
+* **Auto-save verified without clicking Sync now** — localStorage every 3 s (restored after a page reload when newer than the
+  last server sync) and periodic RTDB sync on `settings/saveIntervalSec` (`Saved HH:MM:SS · auto`).
 
 ### Balance — 24 h+ target (`scripts/verify_balance.js`, 2.5 clicks/s active play)
 

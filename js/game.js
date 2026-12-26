@@ -118,7 +118,7 @@
     try { localStorage.setItem(localKey(), JSON.stringify({ state: G.state, backup: G.backupSlot, at: Date.now() })); } catch (e) {}
   }
   function loadLocal() {
-    try { var raw = localStorage.getItem(localKey()); if (!raw) return null; var o = JSON.parse(raw); if (o && o.state) { G.backupSlot = o.backup || null; return o.state; } } catch (e) {}
+    try { var raw = localStorage.getItem(localKey()); if (!raw) return null; var o = JSON.parse(raw); if (o && o.state) { G.backupSlot = o.backup || null; G.localAt = o.at || 0; return o.state; } } catch (e) {}
     return null;
   }
   var LOCAL_GUEST_KEY = 'clicker_save_v1_guest';
@@ -364,11 +364,16 @@
     try { var r = await fetch('https://api.ipify.org?format=json'); var j = await r.json(); G.ip = String(j.ip || '').slice(0, 64); } catch (e) { G.ip = ''; }
     // load server save + local save
     var server = await S.get('saves/' + uid).catch(function () { return null; });
-    var local = loadLocal();
+    var local = loadLocal(); var localAt = G.localAt || 0;
     var serverN = server ? M.normalizeState(server) : null;
     var localN = local ? M.normalizeState(local) : null;
     var chosen;
-    if (serverN && localN) chosen = (serverN.updatedAt >= localN.updatedAt) ? serverN : localN;
+    if (serverN && localN) {
+      // newer server state (e.g. an Admin edit bumps updatedAt) wins; otherwise the local copy wins when it was saved after the last server sync (keeps progress that has not synced yet)
+      if (serverN.updatedAt > localN.updatedAt) chosen = serverN;
+      else if (localN.updatedAt > serverN.updatedAt) chosen = localN;
+      else chosen = (localAt >= (serverN.lastSavedAt || 0)) ? localN : serverN;
+    }
     else chosen = serverN || localN || M.defaultState();
     G.state = chosen;
     G.state.device = deviceObj(); G.state.ip = G.ip || '';
@@ -386,11 +391,12 @@
     }
     applyLowPower(G.settings && G.settings.lowPowerDefault === true && !G.state.settings.lowPower ? true : G.state.settings.lowPower, true);
     recompute();
-    // offline earnings
+    // offline earnings — reads the live admin config economy/offlineMult + economy/offlineMaxSec
     var offlineGain = 0;
+    var offlineCfg = M.offlineConfig(G.econ);
     if (G.state.lastSavedAt > 0 && G.derived.autoCPS > 0) {
-      var elapsed = clamp((nowMs() - G.state.lastSavedAt) / 1000, 0, 8 * 3600);
-      if (elapsed > 30) offlineGain = G.derived.autoCPS * elapsed * 0.5;
+      var idleSec = Math.max(0, (nowMs() - G.state.lastSavedAt) / 1000);
+      offlineGain = M.computeOfflineGain(G.derived.autoCPS, idleSec, G.econ);
     }
     if (offlineGain > 0) {
       G.state.pendingOfflineScore = (G.state.pendingOfflineScore || 0) + offlineGain;
@@ -402,13 +408,17 @@
     await S.logAccess(uid, user.email || '', G.role, 'login', 'signed in', G.ip, deviceStr());
     scheduleSync(G.settings.saveIntervalSec);
     updateSyncHint();
-    // offline welcome modal
+    // offline welcome modal — shows the live rate (50% × offlineMult) and cap (offlineMaxSec)
     if (G.state.pendingOfflineScore > 0) {
       var amt = G.state.pendingOfflineScore;
       G.state.score += amt; G.state.lifetimeScore += amt; G.state.pendingOfflineScore = 0;
       G.session.sessionScore += amt;
+      G.state.updatedAt = nowMs(); // local change: the welcome-back credit must win over the pre-login server snapshot the saves listener delivers
+      var ratePct = Math.round(offlineCfg.rate * 1000) / 10;
+      var capTxt = fmtOfflineCap(offlineCfg.maxSec);
       openModal('welcome', tr('👋 Welcome back!', '👋 다시 오신 것을 환영합니다!'), '<div class="kv"><p>' + tr('Your helpers kept working while you were away.', '자리를 비운 동안 도우미들이 계속 일하고 있었습니다.') + '</p>' +
-        '<p>' + tr('Offline earnings: ', '오프라인 수익: ') + '<b>' + fmt(amt, notation()) + '</b> ' + tr('points (50% rate, capped at 8 h).', '점 (50% 속도, 최대 8시간).') + '</p>' +
+        '<p>' + tr('Offline earnings: ', '오프라인 수익: ') + '<b id="offlineAmt">' + fmt(amt, notation()) + '</b> ' +
+        '<span id="offlineCfg">' + tr('points (base 50% × offline ×' + offlineCfg.mult + ' = ' + ratePct + '% rate, capped at ' + capTxt + ').', '점 (기본 50% × 오프라인 ×' + offlineCfg.mult + ' = ' + ratePct + '% 속도, 최대 ' + capTxt + ').') + '</span></p>' +
         '<button class="btn btn-primary btn-block" data-close="1">' + t('claim') + '</button></div>');
       recompute();
     }
@@ -454,13 +464,8 @@
       var localJson = JSON.stringify(stripTransient(G.state));
       if (JSON.stringify(stripTransient(incoming)) === localJson) return;
       if (incoming.updatedAt > G.state.updatedAt || Math.abs(incoming.updatedAt - G.state.updatedAt) <= 5 && incoming.score !== G.state.score) {
-        var beforeLang = lang();
-        var keepIp = G.state.ip; G.state = incoming; G.state.ip = keepIp || incoming.ip; G.state.device = deviceObj();
-        // the account language (users/{uid}/lang) stays authoritative over a stale save copy
-        if (G.accountLang === 'ko' || G.accountLang === 'en') G.state.settings.i18n = G.accountLang;
-        recompute(); refreshDynamic();
-        if (lang() !== beforeLang) { applyI18n(); renderAll(); }
-        if (G.modal === 'data') renderDataModal();
+        // newer server state (e.g. an Admin edit) wins over our local copy
+        adoptServerSave(v);
       } else if (incoming.settings && (incoming.settings.i18n === 'ko' || incoming.settings.i18n === 'en') && incoming.settings.i18n !== G.state.settings.i18n) {
         // admin changed only the save's language leaf → apply it live (unless it conflicts with the account preference users/{uid}/lang)
         if (!G.accountLang || incoming.settings.i18n === G.accountLang) {
@@ -485,18 +490,39 @@
   }
 
   function stripTransient(s) { var c = JSON.parse(JSON.stringify(s)); delete c.lastActiveAt; delete c.lastSavedAt; delete c.updatedAt; return c; }
+  function fmtOfflineCap(sec) {
+    if (sec >= 3600) { var h = Math.round(sec / 360) / 10; return h + ' h'; }
+    if (sec >= 60) { var m = Math.round(sec / 6) / 10; return m + ' min'; }
+    return sec + ' s';
+  }
+  /** Adopt a newer server save (e.g. an Admin edit) — keeps the account language authoritative and the device info local. */
+  function adoptServerSave(v) {
+    var incoming = M.normalizeState(v);
+    var beforeLang = lang();
+    var keepIp = G.state.ip; G.state = incoming; G.state.ip = keepIp || incoming.ip; G.state.device = deviceObj();
+    if (G.accountLang === 'ko' || G.accountLang === 'en') G.state.settings.i18n = G.accountLang;
+    recompute(); refreshDynamic();
+    if (lang() !== beforeLang) { applyI18n(); renderAll(); }
+    if (G.modal === 'data') renderDataModal();
+    return incoming;
+  }
 
   async function loadCustomItems() {
-    // fetch defs for every key referenced by the public index or my assignments
+    // Admin edits/deletes bump customItemIndex.at → always re-fetch whatever the index or my grants reference.
+    // Draft items and assigned items not granted to me are rule-denied; for those (and index.deleted) mark hidden.
     var keys = {};
     Object.keys(G.customIndex || {}).forEach(function (k) {
-      var e = G.customIndex[k]; if (!e || e.deleted === true) return;
+      var e = G.customIndex[k]; if (!e) return;
+      if (e.deleted === true) { G.customDefs[k] = { id: k, deleted: true }; return; }
       // assigned items are only readable when granted to me (userCustomItems/{uid}) — skip others
-      if (e.mode === 'assigned' && !(G.assigned && G.assigned[k] && G.assigned[k].deleted !== true)) return;
+      if (e.mode === 'assigned' && !(G.assigned && G.assigned[k] && G.assigned[k].deleted !== true)) {
+        G.customDefs[k] = { id: k, deleted: true };
+        return;
+      }
       keys[k] = true;
     });
     Object.keys(G.assigned || {}).forEach(function (k) { var a = G.assigned[k]; if (a && a.deleted !== true) keys[k] = true; });
-    var ids = Object.keys(keys).filter(function (id) { return !G.customDefs[id] || G.customDefs[id]._stale; });
+    var ids = Object.keys(keys);
     for (var i = 0; i < ids.length; i++) {
       var id = ids[i];
       if (!/^[A-Za-z0-9_-]{2,40}$/.test(id)) continue;
@@ -506,13 +532,6 @@
       } catch (e) {
         // rule-denied means draft or ungranted assigned item → invisible, skip silently
         if (e && e.code !== 'PERMISSION_DENIED') console.warn('custom item load failed', id, e);
-      }
-    }
-    // re-fetch items I already know if the index marks them changed/deleted
-    for (var k in (G.customIndex || {})) {
-      var e2 = G.customIndex[k];
-      if (e2 && G.customDefs[k] && e2.at > (G.customDefs[k].updatedAt || 0)) {
-        try { var d2 = await S.get('customItems/' + k); if (d2) G.customDefs[k] = d2; } catch (err) {}
       }
     }
   }
@@ -625,13 +644,16 @@
     return el;
   }
   function spawnEvents(now) {
-    // golden spacebar (rare)
+    // Seasonal events respect the admin UTC window (economy/events.eventStartUtc..eventEndUtc)
+    var evWin = M.eventWindowActive(G.econ, now);
+    var flags = (G.econ && G.econ.events) || {};
+    // golden spacebar (rare) — goldenHour flag doubles the jackpot and spawns it ~2× as often
     if (!G.event.golden && now - (G.event.lastGoldenAt || 0) > G.event.nextGoldenDelay) {
       if (!G.session.goldenChecked) { G.session.goldenChecked = true; }
       spawnGolden();
     }
     // candy comet (seasonal event flag)
-    if (G.econ && G.econ.events && G.econ.events.candyComet === true && now - (G.event.lastCandyAt || 0) > 22000) {
+    if (evWin && flags.candyComet === true && now - (G.event.lastCandyAt || 0) > 22000) {
       G.event.lastCandyAt = now;
       spawnFloater('candy', '🍬', function (el) {
         G.state.eventCurrency = (G.state.eventCurrency || 0) + 1;
@@ -639,7 +661,7 @@
       }, 8000);
     }
     // boss (bossRush flag)
-    if (G.econ && G.econ.events && G.econ.events.bossRush === true && !G.event.boss && now - (G.event.lastBossAt || 0) > 180000) {
+    if (evWin && flags.bossRush === true && !G.event.boss && now - (G.event.lastBossAt || 0) > 180000) {
       spawnBoss();
     }
     // gift drop from economy
@@ -648,12 +670,13 @@
   function spawnGolden() {
     if (G.event.golden) return;
     G.event.lastGoldenAt = nowMs();
-    G.event.nextGoldenDelay = 45000 + Math.random() * 45000;
+    var goldenHour = !!(G.econ && G.econ.events && G.econ.events.goldenHour === true && M.eventWindowActive(G.econ, nowMs()));
+    G.event.nextGoldenDelay = goldenHour ? (20000 + Math.random() * 15000) : (45000 + Math.random() * 45000);
     var g = { until: nowMs() + 12000 };
     G.event.golden = g;
     var el = spawnFloater('golden', '🌟', function (e) {
       var d = G.derived;
-      var jackpot = Math.max(d.manualCPS * 30, d.autoCPS * 45, 100);
+      var jackpot = Math.max(d.manualCPS * 30, d.autoCPS * 45, 100) * (goldenHour ? 2 : 1);
       addScore(jackpot);
       G.event.golden = null; e.remove();
       burst('🌟', 16); toast('🌟 ' + tr('GOLDEN SPACEBAR! +', '황금 스페이스바! +') + fmt(jackpot, notation()), 'ok'); beep('claim');
@@ -939,6 +962,15 @@
     G.isSyncing = true; setSyncStatus(tr('Syncing…', '동기화 중…'), 'busy');
     var uid = G.user.uid;
     try {
+      // Two-tab guard: if the server copy is newer than our base state (an Admin edit landed while we
+      // were waiting for the next tick), adopt it FIRST so our periodic save never clobbers the Admin's edit.
+      try {
+        var latest = await S.get('saves/' + uid);
+        if (latest && typeof latest.updatedAt === 'number' && latest.updatedAt > G.state.updatedAt) {
+          var incoming = M.normalizeState(latest);
+          if (JSON.stringify(stripTransient(incoming)) !== JSON.stringify(stripTransient(G.state))) adoptServerSave(latest);
+        }
+      } catch (eRead) { /* a read failure must never block a save */ }
       var p = buildSavePayload();
       // keep lastActiveAt/updatedAt exactly as payload
       G.state.lastActiveAt = p.save.lastActiveAt; G.state.lastSavedAt = p.save.lastSavedAt; G.state.updatedAt = p.save.updatedAt;
@@ -987,6 +1019,7 @@
       else if (type === 'gift') { var gid = 'adm-' + (d.at || nowMs()); if (!G.state.giftTree.gifts[gid]) G.state.giftTree.gifts[gid] = { from: d.issuedBy || 'admin', at: d.at || nowMs(), opened: false, value: 5, emoji: '🎁' }; updateBadges(); if (msg) toast('🎁 ' + msg); }
       else if (type === 'refresh') { setTimeout(function () { location.reload(); }, 150); }
       else if (type === 'signout') { setTimeout(function () { S.signOut(); }, 150); }
+      else if (type === 'forcesave') { doSync('manual'); if (msg) toast('💾 ' + tr('Admin triggered a save.', '관리자가 저장을 요청했습니다.'), '', 3000); }
     } finally {
       // mark consumed (user is allowed to flip only this flag)
       var rec = { directive: d.directive, message: d.message || '', at: d.at, issuedBy: d.issuedBy, consumed: true };
@@ -1093,12 +1126,13 @@
       if (it.mult > 0) { n = 1; var cs0 = M.costOf(it, owned, G.econ); cost = toN(Big.mul(B(cs0.cost), Big.pow(B(cs0.scale), owned))); }
       else if (amt === 'max') { n = Math.max(1, M.maxBuy(it, owned, G.state.score, G.econ)); cost = M.batchCost(it, owned, n, G.econ); }
       else { n = Math.min(Number(amt) || 1, Math.max(1, it.maxOwned - owned)); cost = M.batchCost(it, owned, n, G.econ); }
-      var can = !locked && !maxed && cost <= G.state.score && !restriction('lockShop');
+      var eligible = !locked && !maxed && !restriction('lockShop');
+      var can = eligible && cost <= G.state.score;
       if (G.filterAffordable && !can) return;
       if (G.filterHideMax && maxed) return;
       var share = 0; var totalAuto = d.autoCPSBase || 0;
       if (it.cps > 0 && d.rawAuto > 0) share = Math.min(100, (it.cps * owned / ((d.rawAuto + (d.autoCPSBase - d.rawAuto)) || 1)) * 100);
-      var gainTxt = it.mult > 0 ? ('×' + it.mult + ' ' + tr('ALL clicks', '모든 클릭')) : ('+' + f(it.cps) + '/s ' + tr('each', '개당'));
+      var gainTxt = it.mult > 0 ? ('×' + it.mult + ' ' + tr('ALL clicks', '모든 클릭')) : (f(it.cps) + '/s ' + tr('each', '개당'));
       var totalGain = it.mult > 0 ? '' : (' · ' + tr('total', '합계') + ' +' + f(toN(Big.mul(B(it.cps), B(owned)))) + '/s');
       var roi = (it.cps > 0 && cost > 0) ? Big.fmtDuration((cost / Math.max(1e-12, it.cps * (d.autoCPS / Math.max(1e-12, d.autoCPSBase)))) * 1000) : '';
       html += '<div class="shopCard' + (locked ? ' locked' : '') + (maxed ? ' maxed' : '') + (owned > 0 ? ' owned' : '') + '" data-item="' + it.id + '">' +
@@ -1108,10 +1142,10 @@
         (it.mult > 0 ? ' <span class="rarity rarity-legendary">' + tr('MULTIPLIER', '배수 아이템') + '</span>' : '') +
         (locked ? ' <span class="tagLock">🔒 ' + tr('locked', '잠김') + '</span>' : '') + '</h4>' +
         '<div class="desc">' + (it.mult > 0 ? esc(tr(it.desc || it.descEn || '', it.descKo || it.desc || '')) : (esc(L({ en: it.descEn, ko: it.descKo || it.descEn })) || '')) + '</div>' +
-        '<div class="statRow"><span>+' + esc(gainTxt.replace('+', '')) + '</span><span>' + tr('total', '합계') + ' <b>' + (it.mult ? ('×' + Math.pow(it.mult, owned + (can ? 1 : 0))) : ('+' + f(toN(Big.mul(B(it.cps), B(owned))) ) + '/s')) + '</b></span>' +
+        '<div class="statRow"><span>' + (it.mult > 0 ? '' : '+') + esc(gainTxt) + '</span><span>' + tr('total', '합계') + ' <b>' + (it.mult ? ('×' + Math.pow(it.mult, owned + (eligible ? 1 : 0))) : ('+' + f(toN(Big.mul(B(it.cps), B(owned))) ) + '/s')) + '</b></span>' +
         (roi ? '<span>ROI <b>' + roi + '</b></span>' : '') + '</div>' +
         '<div class="contribBar" title="' + tr('Share of your auto CPS', '자동 CPS 기여율') + '"><div style="width:' + share.toFixed(1) + '%"></div></div>' +
-        '<button type="button" class="buyBtn" data-buy="' + it.id + '"' + (can ? '' : ' disabled') + '>' +
+        '<button type="button" class="buyBtn" data-buy="' + it.id + '" data-curr="score" data-need="' + cost + '"' + (eligible ? ' data-ok="1"' : '') + (can ? '' : ' disabled') + '>' +
         (maxed ? tr('MAXED (', '최대 (') + owned + ')' : (restriction('lockShop') ? '🔒 ' + tr('Shop locked', '상점 잠김') : (it.mult > 0 ? tr('Buy ×1 — ', '×1 구매 — ') : (tr('Buy ×', '구매 ×') + n + ' — ')) + f(cost) + (locked ? ' ' + tr('(locked)', '(잠김)') : ''))) + '</button>' +
         '</div></div>';
     });
@@ -1122,14 +1156,17 @@
   }
 
   function updateBuyButtons() {
-    // cheap pass: keep disabled state in sync with affordability between renders
-    var list = $('shopList'); if (!list) return;
-    var btns = list.querySelectorAll('.buyBtn[data-buy]');
+    // cheap pass: keep disabled state in sync with affordability as score / stardust grow between renders
+    var d = G.derived; if (!d || !G.state) return;
+    var btns = document.querySelectorAll('.buyBtn[data-need]');
     if (!btns.length) return;
-    var d = G.derived; if (!d) return;
     for (var i = 0; i < btns.length; i++) {
-      var b = btns[i]; var id = b.getAttribute('data-buy'); var it = window.CATALOG_MAP[id]; if (!it) continue;
-      if (b.disabled && b.textContent.indexOf('MAXED') >= 0) continue;
+      var b = btns[i];
+      var ok = b.getAttribute('data-ok') === '1';
+      var need = Number(b.getAttribute('data-need'));
+      var cur = b.getAttribute('data-curr') === 'stardust' ? (G.state.stardust || 0) : (G.state.score || 0);
+      var enable = ok && isFinite(need) && need <= cur;
+      if (b.disabled === enable) b.disabled = !enable;
     }
   }
 
@@ -1154,13 +1191,14 @@
       var own = G.state.customOwned[def.id] || 0;
       var max = def.maxOwned || 1;
       var price = customPrice(def, own);
-      var can = own < max && price <= G.state.score && !restriction('lockShop');
+      var eligible = own < max && !restriction('lockShop');
+      var can = eligible && price <= G.state.score;
       html += '<div class="shopCard" data-custom="' + esc(def.id) + '">' +
         '<div class="ico">' + esc(def.emoji || '✨') + '</div><div>' +
         '<h4>' + esc(def.name) + ' <span class="badgeSale">판매 중 · FOR SALE</span> <span class="rarity rarity-' + esc(def.rarity || 'common') + '">' + esc(t('rarity' + (def.rarity || 'common').charAt(0).toUpperCase() + (def.rarity || 'common').slice(1))) + '</span>' + (own > 0 ? ' <span class="ownedBadge">×' + own + '</span>' : '') + '</h4>' +
         '<div class="desc">' + esc(def.description || '') + '</div>' +
         '<div class="statRow">' + customStatsHtml(def) + '</div>' +
-        '<button type="button" class="buyBtn" data-buy-custom="' + esc(def.id) + '"' + (can ? '' : ' disabled') + '>' + (own >= max ? tr('MAXED (', '최대 (') + own + '/' + max + ')' : tr('Buy — ', '구매 — ') + f(price) + (own > 0 ? ' · ' + own + '/' + max : '')) + '</button>' +
+        '<button type="button" class="buyBtn" data-buy-custom="' + esc(def.id) + '" data-curr="score" data-need="' + price + '"' + (eligible ? ' data-ok="1"' : '') + (can ? '' : ' disabled') + '>' + (own >= max ? tr('MAXED (', '최대 (') + own + '/' + max + ')' : tr('Buy — ', '구매 — ') + f(price) + (own > 0 ? ' · ' + own + '/' + max : '')) + '</button>' +
         '</div></div>';
     });
     // assigned items
@@ -1197,7 +1235,8 @@
       var cost = C.upgradeCost(u, lvl);
       var maxed = lvl >= u.max;
       var cur = u.currency === 'score' ? G.state.score : G.state.stardust;
-      var can = !maxed && cost <= cur && !restriction('lockShop');
+      var eligible = !maxed && !restriction('lockShop');
+      var can = eligible && cost <= cur;
       var effect = '';
       if (u.id === 'resonance') effect = tr('Home CPS ×', '홈 CPS ×') + C.resonanceMult(lvl).toFixed(3) + ' → ×' + C.resonanceMult(Math.min(u.max, lvl + 1)).toFixed(3);
       else if (u.id === 'hyperdrive') effect = tr('Stardust gens ×', '스타더스트 생성기 ×') + C.hyperdriveMult(lvl).toFixed(3) + ' → ×' + C.hyperdriveMult(Math.min(u.max, lvl + 1)).toFixed(3);
@@ -1207,19 +1246,20 @@
       upHtml += '<div class="shopCard' + (lvl > 0 ? ' owned' : '') + '">' +
         '<div class="ico">' + u.icon + '</div><div><h4>' + esc(L(u)) + ' <span class="ownedBadge">Lv.' + lvl + '/' + u.max + '</span></h4>' +
         '<div class="desc">' + esc(tr(u.descEn, u.descKo || u.descEn)) + '</div><div class="statRow"><span>' + effect + '</span></div>' +
-        '<button type="button" class="buyBtn" data-buy-upgrade="' + u.id + '"' + (can ? '' : ' disabled') + '>' + (maxed ? t('max') : tr('Buy — ', '구매 — ') + f(cost) + (u.currency === 'score' ? ' ' + tr('pts', '점') : ' ✨')) + '</button></div></div>';
+        '<button type="button" class="buyBtn" data-buy-upgrade="' + u.id + '" data-curr="' + (u.currency === 'score' ? 'score' : 'stardust') + '" data-need="' + cost + '"' + (eligible ? ' data-ok="1"' : '') + (can ? '' : ' disabled') + '>' + (maxed ? t('max') : tr('Buy — ', '구매 — ') + f(cost) + (u.currency === 'score' ? ' ' + tr('pts', '점') : ' ✨')) + '</button></div></div>';
     });
     $('stardustUpgrades').innerHTML = upHtml;
     var gHtml = '';
     window.STARDUST_GENS.forEach(function (g) {
       var n = G.state.stardustOwned[g.id] || 0;
       var cost = genCost(g, n);
-      var can = cost <= G.state.stardust && !restriction('lockShop');
+      var eligible = !restriction('lockShop');
+      var can = eligible && cost <= G.state.stardust;
       gHtml += '<div class="shopCard' + (n > 0 ? ' owned' : '') + '"><div class="ico">' + g.icon + '</div><div>' +
         '<h4>' + esc(L(g)) + (n > 0 ? ' <span class="ownedBadge">×' + n + '</span>' : '') + '</h4>' +
         '<div class="desc">+' + f(g.rate) + ' ' + tr('Stardust/s each', '스타더스트/s 개당') + (n > 0 ? ' · ' + tr('total', '합계') + ' +' + f(g.rate * n) + '/s' : '') + '</div>' +
         '<div class="statRow"><span>' + tr('×2 output at ', '×2 생산: 보유 ') + (n + 10) + tr(' owned', '개') + '</span></div>' +
-        '<button type="button" class="buyBtn" data-buy-gen="' + g.id + '"' + (can ? '' : ' disabled') + '>' + tr('Buy — ', '구매 — ') + f(cost) + ' ✨</button></div></div>';
+        '<button type="button" class="buyBtn" data-buy-gen="' + g.id + '" data-curr="stardust" data-need="' + cost + '"' + (eligible ? ' data-ok="1"' : '') + (can ? '' : ' disabled') + '>' + tr('Buy — ', '구매 — ') + f(cost) + ' ✨</button></div></div>';
     });
     $('stardustGens').innerHTML = gHtml;
   }
@@ -1589,7 +1629,7 @@
     });
     html += '</tbody></table>';
     // achievements
-    html += '<h4>🎖️ ' + t('achievementsTitle') + ' (' + Object.keys(s.achievements || {}).length + '/' + window.ACHIEVEMENTS.length + ')</h4>';
+    html += '<h4>🎖️ ' + t('achievementsTitle') + ' (' + Object.keys(s.achievements || {}).filter(function (k) { return s.achievements[k]; }).length + '/' + window.ACHIEVEMENTS.length + ')</h4>';
     window.ACHIEVEMENTS.forEach(function (a) {
       var got = !!s.achievements[a.id]; var val = M.taskValue(a.type, s, d, G.session); var ratio = Math.max(0, Math.min(1, val / a.value));
       html += '<div class="achRow' + (got ? '' : ' locked') + '"><span>' + a.icon + '</span><span style="flex:1">' + esc(L(a)) + ' — ' + esc(goalLabel(a.type)) + ' ' + f(val) + '/' + f(a.value) + '</span>' + (got ? '<span class="pill">✓ ' + new Date(s.achievements[a.id]).toLocaleDateString() + '</span>' : '<div class="progBar" style="width:120px"><div style="width:' + (ratio * 100) + '%"></div></div>') + '</div>';
@@ -1817,7 +1857,7 @@
     });
     var alSel = $('authLang');
     if (alSel) alSel.addEventListener('change', function (e) { G.signupLang = e.target.value === 'ko' ? 'ko' : 'en'; setAuthLang(e.target.value); });
-    $('btnSignOut').addEventListener('click', function () { saveLocal(); if (G.user) doSync('logout'); S.signOut(); });
+    $('btnSignOut').addEventListener('click', function () { saveLocal(); if (G.user) { var u = G.user; doSync('logout').then(function () { S.signOut(); }, function () { S.signOut(); }); } else S.signOut(); });
     $('btnStatusSignOut').addEventListener('click', function () { S.signOut(); });
     $('btnStatusCheck').addEventListener('click', function () { location.reload(); });
     $('btnLang').addEventListener('click', function () {

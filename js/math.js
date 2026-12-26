@@ -146,8 +146,34 @@
     return s;
   }
 
+  /* ── Offline earnings (admin-editable: economy/offlineMult + economy/offlineMaxSec) ──
+     Defaults reproduce the original behaviour: 50% of auto CPS, capped at 8 hours, min 30 s idle.
+     offlineMult multiplies the 50% base rate (1 = 50%, 2 = 100%, 0 = disabled). */
+  var OFFLINE_BASE_RATE = 0.5, OFFLINE_MIN_IDLE_SEC = 30, OFFLINE_DEFAULT_MULT = 1, OFFLINE_DEFAULT_MAX_SEC = 28800,
+    OFFLINE_MAX_MULT = 100, OFFLINE_MAX_MAX_SEC = 2592000;
+  function offlineConfig(econ) {
+    var e = econ || {};
+    var mult = (typeof e.offlineMult === 'number' && isFinite(e.offlineMult)) ? Math.min(OFFLINE_MAX_MULT, Math.max(0, e.offlineMult)) : OFFLINE_DEFAULT_MULT;
+    var maxSec = (typeof e.offlineMaxSec === 'number' && isFinite(e.offlineMaxSec)) ? Math.min(OFFLINE_MAX_MAX_SEC, Math.max(0, Math.floor(e.offlineMaxSec))) : OFFLINE_DEFAULT_MAX_SEC;
+    return { mult: mult, maxSec: maxSec, rate: OFFLINE_BASE_RATE * mult, baseRate: OFFLINE_BASE_RATE, enabled: mult > 0 && maxSec > 0 };
+  }
+  function computeOfflineGain(autoCPS, elapsedSec, econ) {
+    var c = offlineConfig(econ);
+    if (!c.enabled || !(autoCPS > 0) || !(elapsedSec > OFFLINE_MIN_IDLE_SEC)) return 0;
+    var sec = Math.min(elapsedSec, c.maxSec);
+    return autoCPS * sec * c.rate;
+  }
+  /** Seasonal event window — economy/events.eventStartUtc..eventEndUtc (ISO strings); open when absent/invalid. */
+  function eventWindowActive(econ, now) {
+    var ev = (econ && econ.events) || {};
+    var t = now || Date.now();
+    if (ev.eventStartUtc) { var s = Date.parse(ev.eventStartUtc); if (isFinite(s) && t < s) return false; }
+    if (ev.eventEndUtc) { var en = Date.parse(ev.eventEndUtc); if (isFinite(en) && t > en) return false; }
+    return true;
+  }
+
   /* ── Derived economy ────────────────────────────────────────────────────── */
-  var DEF_ECON = { globalManualMult: 1, globalAutoMult: 1, globalStardustMult: 1, globalEventMult: 1, multiplierExpiresAt: 0, feverUntil: 0, feverMult: 2, events: {}, themeBonus: {}, catalogOverrides: {}, tierLocks: {} };
+  var DEF_ECON = { globalManualMult: 1, globalAutoMult: 1, globalStardustMult: 1, globalEventMult: 1, offlineMult: OFFLINE_DEFAULT_MULT, offlineMaxSec: OFFLINE_DEFAULT_MAX_SEC, multiplierExpiresAt: 0, feverUntil: 0, feverMult: 2, events: {}, themeBonus: {}, catalogOverrides: {}, tierLocks: {} };
 
   /**
    * computeDerived(state, ctx)
@@ -157,7 +183,8 @@
     ctx = ctx || {};
     var econ = Object.assign({}, DEF_ECON, ctx.economy || {});
     var now = ctx.now || Date.now();
-    var multActive = econ.multiplierExpiresAt && econ.multiplierExpiresAt > now;
+    // Expiry 0 / absent = permanent until changed (admin UI: "empty = permanent until changed")
+    var multActive = !econ.multiplierExpiresAt || econ.multiplierExpiresAt > now;
     var gMan = multActive ? econ.globalManualMult : 1;
     var gAuto = multActive ? econ.globalAutoMult : 1;
     var gStar = multActive ? econ.globalStardustMult : 1;
@@ -354,6 +381,9 @@
 
   global.ClickerMath = {
     BIG_LIMIT: BIG_LIMIT, clampNum: clampNum, clampi: clampi, defaultState: defaultState, defaultSettings: defaultSettings,
+    OFFLINE_BASE_RATE: OFFLINE_BASE_RATE, OFFLINE_MIN_IDLE_SEC: OFFLINE_MIN_IDLE_SEC, OFFLINE_DEFAULT_MULT: OFFLINE_DEFAULT_MULT,
+    OFFLINE_DEFAULT_MAX_SEC: OFFLINE_DEFAULT_MAX_SEC, OFFLINE_MAX_MULT: OFFLINE_MAX_MULT, OFFLINE_MAX_MAX_SEC: OFFLINE_MAX_MAX_SEC,
+    offlineConfig: offlineConfig, computeOfflineGain: computeOfflineGain, eventWindowActive: eventWindowActive,
     normalizeState: normalizeState, computeDerived: computeDerived, costOf: costOf, batchCost: batchCost, maxBuy: maxBuy,
     customItemPrice: customItemPrice, taskValue: taskValue, taskProgress: taskProgress, checkAchievements: checkAchievements,
     fnv1a: fnv1a, exportSave: exportSave, importSave: importSave, resetCodeHash: resetCodeHash, todayStr: todayStr

@@ -125,6 +125,7 @@ function mkSettings(over) {
 function mkEconomy(over) {
   return Object.assign({
     globalManualMult: 1, globalAutoMult: 1, globalStardustMult: 1, globalEventMult: 1,
+    offlineMult: 1, offlineMaxSec: 28800,
     multiplierExpiresAt: 0, feverUntil: 0, feverMult: 2, updatedAt: T0, updatedBy: 'uid-admin',
     events: { candyComet: true, goldenHour: false, bossRush: false, giftDrop: false, eventStartUtc: '2026-12-20T00:00:00Z', eventEndUtc: '2027-01-05T00:00:00Z' },
     themeBonus: { nebula: 0.2, christmas: 0.15 },
@@ -1261,6 +1262,62 @@ function testLanguage() {
   allowRead(A, 'users/uid-user/lang', 'admin reads any user lang');
 }
 
+// ── offline earnings config (economy/offlineMult + economy/offlineMaxSec) + extras ─────────
+function testOfflineConfig() {
+  setGroup('offline');
+  const A = 'uid-admin', U = 'uid-user', S = 'uid-sub';
+  // bounds — multiplier ×
+  allowWrite(A, 'economy', mkEconomy({ offlineMult: 0, updatedAt: NOW }), 'offlineMult = 0 (disabled)');
+  allowWrite(A, 'economy', mkEconomy({ offlineMult: 0.5, updatedAt: NOW }), 'offlineMult = 0.5');
+  allowWrite(A, 'economy', mkEconomy({ offlineMult: 1, updatedAt: NOW }), 'offlineMult = 1 (default)');
+  allowWrite(A, 'economy', mkEconomy({ offlineMult: 2.5, updatedAt: NOW }), 'offlineMult = 2.5');
+  allowWrite(A, 'economy', mkEconomy({ offlineMult: 100, updatedAt: NOW }), 'offlineMult = 100 (max)');
+  denyWrite(A, 'economy', mkEconomy({ offlineMult: -0.01 }), 'offlineMult < 0');
+  denyWrite(A, 'economy', mkEconomy({ offlineMult: 100.01 }), 'offlineMult > 100');
+  denyWrite(A, 'economy', mkEconomy({ offlineMult: '2' }), 'offlineMult string');
+  denyWrite(A, 'economy', mkEconomy({ offlineMult: true }), 'offlineMult boolean');
+  allowWrite(A, 'economy/offlineMult', 2, 'leaf: offlineMult = 2');
+  allowWrite(A, 'economy/offlineMult', 0, 'leaf: offlineMult = 0');
+  denyWrite(A, 'economy/offlineMult', -1, 'leaf: offlineMult = -1');
+  denyWrite(A, 'economy/offlineMult', 101, 'leaf: offlineMult = 101');
+  // bounds — max duration (seconds, integer, <= 30 days)
+  allowWrite(A, 'economy', mkEconomy({ offlineMaxSec: 0, updatedAt: NOW }), 'offlineMaxSec = 0 (disabled)');
+  allowWrite(A, 'economy', mkEconomy({ offlineMaxSec: 30, updatedAt: NOW }), 'offlineMaxSec = 30');
+  allowWrite(A, 'economy', mkEconomy({ offlineMaxSec: 28800, updatedAt: NOW }), 'offlineMaxSec = 28800 (8h)');
+  allowWrite(A, 'economy', mkEconomy({ offlineMaxSec: 2592000, updatedAt: NOW }), 'offlineMaxSec = 2592000 (30d max)');
+  denyWrite(A, 'economy', mkEconomy({ offlineMaxSec: -1 }), 'offlineMaxSec < 0');
+  denyWrite(A, 'economy', mkEconomy({ offlineMaxSec: 2592001 }), 'offlineMaxSec > 30 days');
+  denyWrite(A, 'economy', mkEconomy({ offlineMaxSec: 1.5 }), 'offlineMaxSec non-integer');
+  denyWrite(A, 'economy', mkEconomy({ offlineMaxSec: '86400' }), 'offlineMaxSec string');
+  allowWrite(A, 'economy/offlineMaxSec', 3600, 'leaf: offlineMaxSec = 3600');
+  denyWrite(A, 'economy/offlineMaxSec', 2592001, 'leaf: offlineMaxSec = 2592001');
+  denyWrite(A, 'economy/offlineMaxSec', 0.5, 'leaf: offlineMaxSec = 0.5');
+  // non-admin lockouts (economy reads stay public to signed-in clients)
+  allowRead(U, 'economy', 'user can read economy (incl. offline config) for client math');
+  denyWrite(null, 'economy/offlineMult', 5, 'unauth offlineMult write');
+  denyWrite(null, 'economy/offlineMaxSec', 60, 'unauth offlineMaxSec write');
+  denyWrite(U, 'economy/offlineMult', 5, 'user offlineMult write');
+  denyWrite(U, 'economy/offlineMaxSec', 60, 'user offlineMaxSec write');
+  denyWrite(U, 'economy', mkEconomy({ offlineMult: 5 }), 'user whole-economy write with offline');
+  denyWrite(S, 'economy/offlineMult', 5, 'subadmin offlineMult write');
+  denyWrite(S, 'economy/offlineMaxSec', 60, 'subadmin offlineMaxSec write');
+  // unknown keys next to offline stay locked
+  denyWrite(A, 'economy', mkEconomy({ offlineMult: 1, offlineBogus: 1 }), 'unknown economy key rejected');
+  // ADMIN bypass: fresh admin (permissions all false / profile missing) can still set offline config
+  const hostile = clone(SEED);
+  hostile.roles['uid-fresh-admin'] = 'admin'; delete hostile.users['uid-fresh-admin']; hostile.permissions = defaultPerms(false);
+  hostile.userModeration['uid-fresh-admin'] = mkMod({ banned: true, timeoutUntil: FUT, timeoutBy: 'x' });
+  hostile.settings = mkSettings({ maintenanceMode: true, freezeClicking: true });
+  allowWrite('uid-fresh-admin', 'economy/offlineMult', 3, 'fresh admin bypass: offlineMult', hostile);
+  allowWrite('uid-fresh-admin', 'economy/offlineMaxSec', 7200, 'fresh admin bypass: offlineMaxSec', hostile);
+  // forcesave directive (admin Force-Save button) + bogus directive still rejected
+  allowWrite(A, 'userDirectives/uid-user', { directive: 'forcesave', message: 'Admin triggered a force-save.', at: NOW, issuedBy: A, consumed: false }, 'forcesave directive');
+  denyWrite(A, 'userDirectives/uid-user', { directive: 'bogus', message: '', at: NOW, issuedBy: A, consumed: false }, 'unknown directive');
+  // macro data 60000 (config snapshots carry settings + economy)
+  allowWrite(A, 'macros/m-long', { id: 'm-long', name: 'snap', description: '', data: 'x'.repeat(60000), createdAt: NOW, createdBy: A, updatedAt: NOW, deleted: false }, 'macro data 60000');
+  denyWrite(A, 'macros/m-toolong', { id: 'm-toolong', name: 'snap', description: '', data: 'x'.repeat(60001), createdAt: NOW, createdBy: A, updatedAt: NOW, deleted: false }, 'macro data 60001');
+}
+
 // ── 하드 삭제 없음 / 시드 검증 헬퍼 ──────────────────────────────────────────
 function testSeedSanity() {
   setGroup('static');
@@ -1284,9 +1341,10 @@ testMultipath();
 testSoftDelete();
 testIntervalAndBounds();
 testLanguage();
+testOfflineConfig();
 adminAccessSweep();
 
-const order = ['static', 'unauth', 'user', 'subadmin', 'admin', 'adminbypass', 'customitems', 'multipath', 'softdelete', 'interval', 'language', 'adminsweep'];
+const order = ['static', 'unauth', 'user', 'subadmin', 'admin', 'adminbypass', 'customitems', 'multipath', 'softdelete', 'interval', 'language', 'offline', 'adminsweep'];
 console.log('\n──────────────────────────────────────────────────────────────');
 for (const g of order) {
   const r = results.groups[g] || { pass: 0, fail: 0 };

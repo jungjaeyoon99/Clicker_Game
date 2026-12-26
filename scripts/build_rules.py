@@ -533,6 +533,8 @@ def make_settings_economy():
             "globalAutoMult": num(0.01, 1e6),
             "globalStardustMult": num(0.01, 1e6),
             "globalEventMult": num(0.01, 1e6),
+            "offlineMult": num(0, 100),                      # 오프라인 수익 배율 (0 = 비활성, 1 = 기본 50% 속도, 2 = 2배)
+            "offlineMaxSec": num(0, 2592000, integer=True),  # 오프라인 수익 최대 적립 시간(초) — 최대 30일
             "multiplierExpiresAt": num(0, 1e15),
             "feverUntil": num(0, 1e15),
             "feverMult": num(1, 100),
@@ -592,7 +594,7 @@ def make_admin_ops():
                 ".write": admin_write(),
                 ".validate": A(IS_OBJ, "newData.hasChildren(['id','name','description','data','createdAt','createdBy','updatedAt','deleted'])",
                                f"$macroId.matches(/^[A-Za-z0-9_-]{{1,40}}$/)", "newData.child('id').val() === $macroId"),
-                "id": text(40), "name": text(40, 1), "description": text(200), "data": text(4000),
+                "id": text(40), "name": text(40, 1), "description": text(200), "data": text(60000),
                 "createdAt": num(0, 1e15), "createdBy": text(64), "updatedAt": num(0, 1e15),
                 "deleted": {".validate": "newData.isBoolean()"}, "$other": {".validate": False},
             }
@@ -640,7 +642,7 @@ def make_admin_ops():
                 ),
                 ".validate": A(IS_OBJ, "newData.hasChildren(['directive','message','at','issuedBy','consumed'])",
                                "$uid.matches(/^[A-Za-z0-9_-]{1,64}$/)"),
-                "directive": enum("golden", "boss", "meteor", "fever", "toast", "modal", "refresh", "signout", "gift"),
+                "directive": enum("golden", "boss", "meteor", "fever", "toast", "modal", "refresh", "signout", "gift", "forcesave"),
                 "message": text(200), "at": num(0, 1e15), "issuedBy": text(64),
                 "consumed": {".validate": "newData.isBoolean()"},
                 "deleted": {".validate": "newData.isBoolean()"}, "$other": {".validate": False},

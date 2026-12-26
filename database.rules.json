@@ -264,6 +264,12 @@
       "globalEventMult": {
         ".validate": "((newData.isNumber()) && (newData.val() >= 0.01) && (newData.val() <= 1000000))"
       },
+      "offlineMult": {
+        ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 100))"
+      },
+      "offlineMaxSec": {
+        ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 2592000) && (newData.val() % 1 === 0))"
+      },
       "multiplierExpiresAt": {
         ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
       },
@@ -397,7 +403,7 @@
           ".validate": "((newData.isString()) && (newData.val().length <= 200))"
         },
         "data": {
-          ".validate": "((newData.isString()) && (newData.val().length <= 4000))"
+          ".validate": "((newData.isString()) && (newData.val().length <= 60000))"
         },
         "createdAt": {
           ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
@@ -515,7 +521,7 @@
         ".write": "(((((auth != null && root.child('roles').child(auth.uid).val() === 'admin')) && (newData.exists()))) || ((((auth != null && auth.uid === $uid)) && (newData.exists()) && (data.exists()) && (newData.child('consumed').val() === true) && (newData.child('at').val() === data.child('at').val()) && (newData.child('directive').val() === data.child('directive').val()) && (newData.child('issuedBy').val() === data.child('issuedBy').val()) && (newData.child('message').val() === data.child('message').val()))))",
         ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.hasChildren(['directive','message','at','issuedBy','consumed'])) && ($uid.matches(/^[A-Za-z0-9_-]{1,64}$/)))",
         "directive": {
-          ".validate": "newData.isString() && newData.val().matches(/^(golden|boss|meteor|fever|toast|modal|refresh|signout|gift)$/)"
+          ".validate": "newData.isString() && newData.val().matches(/^(golden|boss|meteor|fever|toast|modal|refresh|signout|gift|forcesave)$/)"
         },
         "message": {
           ".validate": "((newData.isString()) && (newData.val().length <= 200))"

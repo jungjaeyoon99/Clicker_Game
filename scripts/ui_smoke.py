@@ -1197,8 +1197,9 @@ def scenario_admin(browser, base, shots):
     ctx.close()
 
 
-def scenario_bridge(browser, base):
-    """Two tabs in one context: admin changes reach the live game tab (storage bridge)."""
+def scenario_bridge(browser, base, shots):
+    """Two tabs in one context: admin changes reach the live game tab (storage bridge) AND the game tab's
+    auto-save never clobbers an admin edit made while the game tab is open."""
     C.set_group("live-bridge")
     ctx, _ = make_context(browser, build_seed(), base, bridge=True)
     e1, e2 = [], []
@@ -1297,9 +1298,633 @@ def scenario_bridge(browser, base):
     C.check("new admin sale item appears live in the game's Special space", ok5)
     C.check("game special space shows the new item with For Sale badge", game.locator('#customList .badgeSale').count() >= 2)
 
-    no_denied(admin, "admin bridge tab")
+    # ── two-tab persistence: Admin edit made while the game tab keeps auto-syncing ─────────────────
+    C.set_group("two-tab")
+    admin.click('#groupTabs [data-group="overview"]'); admin.wait_for_timeout(250)
+    admin.fill("#inpSaveInterval", "10")
+    admin.click("#btnSaveInterval")
+    reauth_fill(admin, "adminpw123")
+    admin.wait_for_timeout(500)
+    ok = wait_until(lambda: game.evaluate("Clicker.G.saveInterval") == 10, 6)
+    C.check("game tab switched to the 10 s auto-save interval", ok, game.evaluate("Clicker.G.saveInterval"))
+    admin.click('#groupTabs [data-group="users"]'); admin.wait_for_timeout(250)
+    admin.click('#subTabs [data-sub="accounts"]'); admin.wait_for_timeout(250)
+    admin.click('#accountsTable tr[data-uid="uid-user"]'); admin.wait_for_timeout(250)
+    admin.click('#subTabs [data-sub="rawEditor"]'); admin.wait_for_timeout(350)
+    # wait for a fresh auto-sync of the game tab so we know its cadence is alive
+    t_sync0 = (mock_get(admin, "saves/uid-user") or {}).get("lastSavedAt") or 0
+    ok_sync = wait_until(lambda: ((mock_get(admin, "saves/uid-user") or {}).get("lastSavedAt") or 0) > t_sync0, 14, 0.4)
+    C.check("game tab auto-syncs to RTDB on its own (lastSavedAt advances)", ok_sync)
+    C.check("game status line reads 'Saved … · auto' after the automatic sync", "Saved" in game.inner_text("#syncStatus") and "auto" in game.inner_text("#syncStatus"), game.inner_text("#syncStatus"))
+    score_before_add = (mock_get(admin, "saves/uid-user") or {}).get("score") or 0
+    admin.fill('[data-raw-field="score"]', "1000")
+    admin.select_option('[data-raw-op="score"]', "add")
+    admin.wait_for_timeout(200)
+    # keep the form open while the game tab's next auto-sync tick lands
+    t_sync1 = (mock_get(admin, "saves/uid-user") or {}).get("lastSavedAt") or 0
+    wait_until(lambda: ((mock_get(admin, "saves/uid-user") or {}).get("lastSavedAt") or 0) > t_sync1, 14, 0.4)
+    admin.wait_for_timeout(300)
+    C.check("op select + value + diff preview survive the game tab's auto-sync tick while editing", admin.input_value('[data-raw-op="score"]') == "add" and admin.input_value('[data-raw-field="score"]') == "1000" and "BEFORE" in admin.inner_text("#rawDiffPreview"))
+    sv_now = (mock_get(admin, "saves/uid-user") or {}).get("score") or 0
+    admin.click("#btnSaveRaw"); reauth_fill(admin, "adminpw123"); admin.wait_for_timeout(700)
+    saved_score = (mock_get(admin, "saves/uid-user") or {}).get("score") or 0
+    C.check("raw op 'add' saved while game tab was live: score ≈ live value + 1000", saved_score >= sv_now + 1000 - 1 and saved_score <= sv_now + 1000 + 800, (sv_now, saved_score))
+    # next auto-sync of the game tab must NOT clobber the admin edit
+    t_sync2 = (mock_get(admin, "saves/uid-user") or {}).get("lastSavedAt") or 0
+    ok_s2 = wait_until(lambda: ((mock_get(admin, "saves/uid-user") or {}).get("lastSavedAt") or 0) > t_sync2, 14, 0.4)
+    after_sync = (mock_get(admin, "saves/uid-user") or {}).get("score") or 0
+    C.check("admin score edit sticks after the game tab's next auto-sync (not clobbered)", ok_s2 and after_sync >= saved_score - 1, (saved_score, after_sync))
+    C.check("game tab adopted the admin edit (state.score ≥ admin value)", game.evaluate("Clicker.state.score") >= saved_score - 5, game.evaluate("Clicker.state.score"))
+    # per-user item add from the Explorer → live adoption → sticks after auto-sync
+    admin.click('#groupTabs [data-group="custom"]'); admin.wait_for_timeout(250)
+    admin.click('#subTabs [data-sub="explorer"]'); admin.wait_for_timeout(300)
+    admin.select_option("#explorerUser", "uid-user"); admin.wait_for_timeout(300)
+    stone_before = game.evaluate("Clicker.state.owned.stone")
+    admin.click('[data-x-add="stone"][data-x-kind="regular"]'); admin.wait_for_timeout(600)
+    C.check("grabbing the +1 button in the Explorer works on first click (no focusout/pointerdown race)", (mock_get(admin, "saves/uid-user/owned/stone") or 0) == stone_before + 1, mock_get(admin, "saves/uid-user/owned/stone"))
+    ok_adopt = wait_until(lambda: game.evaluate("Clicker.state.owned.stone") == stone_before + 1, 6)
+    C.check("game tab adopts the Explorer item add live", ok_adopt, game.evaluate("Clicker.state.owned.stone"))
+    t_sync3 = (mock_get(admin, "saves/uid-user") or {}).get("lastSavedAt") or 0
+    wait_until(lambda: ((mock_get(admin, "saves/uid-user") or {}).get("lastSavedAt") or 0) > t_sync3, 14, 0.4)
+    C.check("Explorer item add sticks after the game tab's auto-sync", (mock_get(admin, "saves/uid-user/owned/stone") or 0) == stone_before + 1, mock_get(admin, "saves/uid-user/owned/stone"))
+    # admin Offline Earnings config reaches the live game tab's economy cache
+    admin.click('#groupTabs [data-group="economy"]'); admin.wait_for_timeout(250)
+    admin.click('#subTabs [data-sub="offline"]'); admin.wait_for_timeout(250)
+    admin.fill("#inpOfflineMult", "2"); admin.fill("#inpOfflineHours", "2")
+    admin.click("#btnSaveOffline"); reauth_fill(admin, "adminpw123"); admin.wait_for_timeout(600)
+    ok_off = wait_until(lambda: game.evaluate("Clicker.G.econ && Clicker.G.econ.offlineMult === 2 && Clicker.G.econ.offlineMaxSec === 7200"), 6)
+    C.check("admin offline earnings config reaches the live game tab economy", ok_off, (game.evaluate("Clicker.G.econ.offlineMult"), game.evaluate("Clicker.G.econ.offlineMaxSec")))
+    # Force-Save directive → game tab performs an immediate save
+    admin.click('#groupTabs [data-group="users"]'); admin.wait_for_timeout(250)
+    admin.click('#subTabs [data-sub="bulk"]'); admin.wait_for_timeout(250)
+    admin.select_option("#dirUID", "uid-user")
+    t_fs = (mock_get(admin, "saves/uid-user") or {}).get("lastSavedAt") or 0
+    admin.click("#btnForceSaveMsg"); admin.wait_for_timeout(300)
+    ok_fs = wait_until(lambda: ((mock_get(admin, "saves/uid-user") or {}).get("lastSavedAt") or 0) > t_fs, 5)
+    C.check("Force-Save button makes the live game tab save immediately", ok_fs)
+    C.check("forcesave directive marked consumed", (mock_get(admin, "userDirectives/uid-user") or {}).get("consumed") is True)
+    C.check("bridge raised 0 PERMISSION_DENIED (admin tab)", len(no_denied(admin, "admin bridge tab")) == 0)
     no_errors(e1, "game bridge tab")
     no_errors(e2, "admin bridge tab")
+    ctx.close()
+
+
+def scenario_autosave(browser, base):
+    """Autosave without ever pressing 'Sync now': (1) localStorage autosave every 3 s survives a reload,
+    (2) periodic RTDB sync fires automatically on settings/saveIntervalSec and writes the latest activity,
+    (3) the status line reads 'Saved HH:MM:SS · auto'."""
+    C.set_group("autosave")
+    seed = build_seed()
+    seed["settings"]["saveIntervalSec"] = 10
+    ctx, _ = make_context(browser, seed, base)
+    errs = []
+    page = new_page(ctx, "uid-user", errs, base + "/index.html")
+    page.wait_for_selector("#gameView:not(.hidden)", timeout=8000)
+    page.wait_for_timeout(600)
+    if page.is_visible("#modalOverlay"):
+        page.click("#modalOverlay [data-close]")
+    ls0 = page.evaluate("JSON.parse(localStorage.getItem('clicker_save_v1_uid-user')||'null')")
+    t0 = mock_get(page, "saves/uid-user").get("lastSavedAt") or 0
+    clicks0 = page.evaluate("Clicker.state.totalManualClicks")
+    # click 4 times — NO Sync now button anywhere in this scenario
+    for _ in range(4):
+        page.click("#spacebar")
+    C.check("clicks registered before autosave (baseline)", page.evaluate("Clicker.state.totalManualClicks") == clicks0 + 4)
+    # localStorage autosave loop runs every 3 s in tick()
+    page.wait_for_timeout(3600)
+    ls1 = page.evaluate("JSON.parse(localStorage.getItem('clicker_save_v1_uid-user')||'null')") or {}
+    C.check("localStorage autosave fires automatically (envelope 'at' advanced)", (ls1.get("at") or 0) > ((ls0 or {}).get("at") or 0), ((ls0 or {}).get("at"), ls1.get("at")))
+    C.check("localStorage autosave holds the latest clicks without any sync", (ls1.get("state") or {}).get("totalManualClicks") == clicks0 + 4, (ls1.get("state") or {}).get("totalManualClicks"))
+    # still before the 10 s server sync → reload: local copy (newer than the last server sync) must survive
+    page.reload()
+    page.wait_for_selector("#gameView:not(.hidden)", timeout=8000)
+    page.wait_for_timeout(700)
+    C.check("localStorage autosave survives page reload (clicks restored)", page.evaluate("Clicker.state.totalManualClicks") == clicks0 + 4, page.evaluate("Clicker.state.totalManualClicks"))
+    t_reload = mock_get(page, "saves/uid-user").get("lastSavedAt") or 0
+    # periodic RTDB sync fires automatically (10 s interval, scheduled at session start)
+    ok = wait_until(lambda: (mock_get(page, "saves/uid-user").get("lastSavedAt") or 0) > t_reload, 15, 0.4)
+    sv = mock_get(page, "saves/uid-user") or {}
+    C.check("periodic RTDB sync fires automatically on settings/saveIntervalSec=10 (lastSavedAt advanced)", ok, (t_reload, sv.get("lastSavedAt")))
+    C.check("auto-synced save carries the latest activity (totalManualClicks + lastActiveAt)", sv.get("totalManualClicks") == clicks0 + 4 and (sv.get("lastActiveAt") or 0) > t_reload, sv.get("totalManualClicks"))
+    C.check("auto-synced save carries latest score and CPS bases", (sv.get("score") or 0) > 1234 and sv.get("autoCPSBase", 0) > 0)
+    st = page.inner_text("#syncStatus")
+    C.check("status line shows 'Saved HH:MM:SS · auto' without clicking Sync now", "Saved" in st and "auto" in st, st)
+    C.check("sync hint shows the 10 s interval", "10" in page.inner_text("#syncHint"), page.inner_text("#syncHint"))
+    no_denied(page, "autosave")
+    no_errors(errs, "autosave")
+    ctx.close()
+
+
+def _read_offline_modal(page):
+    if not page.is_visible("#modalOverlay"):
+        return None
+    if page.locator("#offlineAmt").count() == 0:
+        return None
+    return {"amt": page.inner_text("#offlineAmt"), "cfg": page.inner_text("#offlineCfg")}
+
+
+def scenario_game_rules(browser, base):
+    """Game-side behaviour: offline earnings (default / admin ×2.5 & 30 min / disabled), permanent global multipliers,
+    buy buttons enabling as score grows, seasonal event UTC window."""
+    C.set_group("game-rules")
+    now = int(time.time() * 1000)
+    # (1) default offline config (economy has no offline fields) → 50% rate, 8 h cap
+    seed = build_seed()
+    seed["saves"]["uid-user"]["lastSavedAt"] = now - 20 * 3600 * 1000
+    seed["saves"]["uid-user"]["updatedAt"] = now - 20 * 3600 * 1000
+    ctx, _ = make_context(browser, seed, base)
+    errs = []
+    page = new_page(ctx, "uid-user", errs, base + "/index.html")
+    page.wait_for_selector("#gameView:not(.hidden)", timeout=8000)
+    page.wait_for_timeout(600)
+    autoCPS = page.evaluate("Clicker.derived.autoCPS")
+    md = _read_offline_modal(page)
+    C.check("offline earnings default: welcome modal appears after long absence", md is not None)
+    C.check("offline earnings default: modal shows 50% rate and 8 h cap", md and "50%" in md["cfg"] and "8 h" in md["cfg"], md)
+    C.check("offline earnings default gain = autoCPS × 8 h × 50%", md and abs((page.evaluate("Clicker.state.score") - 1234) - autoCPS * 28800 * 0.5) < autoCPS * 3600 * 0.05, page.evaluate("Clicker.state.score"))
+    page.click("#modalOverlay [data-close]")
+    # (2) admin config ×2.5 with 30 min cap
+    ctx.close()
+    seed = build_seed()
+    seed["economy"]["offlineMult"] = 2.5
+    seed["economy"]["offlineMaxSec"] = 1800
+    seed["saves"]["uid-user"]["lastSavedAt"] = now - 20 * 3600 * 1000
+    seed["saves"]["uid-user"]["updatedAt"] = now - 20 * 3600 * 1000
+    ctx, _ = make_context(browser, seed, base)
+    errs = []
+    page = new_page(ctx, "uid-user", errs, base + "/index.html")
+    page.wait_for_selector("#gameView:not(.hidden)", timeout=8000)
+    page.wait_for_timeout(600)
+    autoCPS = page.evaluate("Clicker.derived.autoCPS")
+    md = _read_offline_modal(page)
+    C.check("offline earnings ×2.5 / 30 min: modal shows live rate 125% and cap 30 min", md and "×2.5" in md["cfg"] and "125%" in md["cfg"] and "30 min" in md["cfg"], md)
+    C.check("offline earnings ×2.5 / 30 min: gain = autoCPS × 1800 s × 50% × 2.5 (capped)", md and abs((page.evaluate("Clicker.state.score") - 1234) - autoCPS * 1800 * 0.5 * 2.5) < autoCPS * 200, page.evaluate("Clicker.state.score"))
+    # (3) buy button enables automatically as score grows (no re-render / no purchase needed)
+    page.click("#modalOverlay [data-close]")
+    page.evaluate("Clicker.state.score = 0; Clicker.refresh(); 0")
+    page.wait_for_timeout(300)
+    dis0 = page.evaluate("(() => { const b = document.querySelector('#shopList [data-item=\"stone\"] .buyBtn'); return b ? b.disabled : null; })()")
+    page.evaluate("Clicker.state.score = 500; 0")  # score grows without any re-render (like auto income)
+    page.wait_for_timeout(450)
+    dis1 = page.evaluate("(() => { const b = document.querySelector('#shopList [data-item=\"stone\"] .buyBtn'); return b ? b.disabled : null; })()")
+    C.check("buy button disabled at score 0, then auto-enables when score grows (no render needed)", dis0 is True and dis1 is False, (dis0, dis1))
+    page.click('#shopList [data-buy="stone"]')
+    page.wait_for_timeout(250)
+    C.check("clicking the auto-enabled buy button purchases the item", page.evaluate("Clicker.state.owned.stone") == 6, page.evaluate("Clicker.state.owned.stone"))
+    # (4) seasonal event UTC window (economy/events.eventStartUtc..eventEndUtc) is enforced
+    page.evaluate("window.__mockUpdate('economy/events', {candyComet: true, goldenHour: false, bossRush: false, giftDrop: false, eventStartUtc: '2099-01-01T00:00:00Z', eventEndUtc: '2099-01-02T00:00:00Z'}); 0")
+    page.wait_for_timeout(1200)
+    C.check("event flag candyComet outside its UTC window spawns no candy", page.locator("#eventLayer .floater.candy").count() == 0)
+    past = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3600))
+    fut = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 3600))
+    page.evaluate("([s, e]) => window.__mockUpdate('economy/events', {candyComet: true, goldenHour: false, bossRush: false, giftDrop: false, eventStartUtc: s, eventEndUtc: e})", [past, fut])
+    okc = wait_until(lambda: page.locator("#eventLayer .floater.candy").count() >= 1, 4)
+    C.check("event flag candyComet inside its UTC window spawns the candy", okc)
+    no_denied(page, "game rules 1")
+    no_errors(errs, "game rules 1")
+    ctx.close()
+    # (5) offlineMult 0 disables offline earnings (no modal, no gain)
+    seed = build_seed()
+    seed["economy"]["offlineMult"] = 0
+    seed["economy"]["offlineMaxSec"] = 28800
+    seed["saves"]["uid-user"]["lastSavedAt"] = now - 20 * 3600 * 1000
+    seed["saves"]["uid-user"]["updatedAt"] = now - 20 * 3600 * 1000
+    ctx, _ = make_context(browser, seed, base)
+    errs = []
+    page = new_page(ctx, "uid-user", errs, base + "/index.html")
+    page.wait_for_selector("#gameView:not(.hidden)", timeout=8000)
+    page.wait_for_timeout(700)
+    C.check("offlineMult 0 disables offline earnings (no welcome modal)", not page.is_visible("#modalOverlay") and page.evaluate("Clicker.state.pendingOfflineScore") == 0)
+    C.check("offlineMult 0: no offline gain added to score", page.evaluate("Clicker.state.score") < 1300, page.evaluate("Clicker.state.score"))
+    no_errors(errs, "game rules 2")
+    ctx.close()
+    # (6) global multipliers with NO expiry (multiplierExpiresAt 0) are active (label: empty = permanent until changed)
+    seed = build_seed()
+    seed["economy"]["globalAutoMult"] = 3
+    seed["economy"]["globalManualMult"] = 2
+    seed["economy"]["multiplierExpiresAt"] = 0
+    ctx, _ = make_context(browser, seed, base)
+    errs = []
+    page = new_page(ctx, "uid-user", errs, base + "/index.html")
+    page.wait_for_selector("#gameView:not(.hidden)", timeout=8000)
+    page.wait_for_timeout(600)
+    C.check("permanent global multipliers (no expiry) are applied: gAuto=3, gMan=2", page.evaluate("Clicker.derived.gAuto") == 3 and page.evaluate("Clicker.derived.gMan") == 2, page.evaluate("Clicker.derived.gAuto"))
+    ctx.close()
+    seed = build_seed()
+    seed["economy"]["globalAutoMult"] = 3
+    seed["economy"]["multiplierExpiresAt"] = NOW - 1000  # expired
+    ctx, _ = make_context(browser, seed, base)
+    errs = []
+    page = new_page(ctx, "uid-user", errs, base + "/index.html")
+    page.wait_for_selector("#gameView:not(.hidden)", timeout=8000)
+    page.wait_for_timeout(600)
+    C.check("expired global multipliers fall back to ×1", page.evaluate("Clicker.derived.gAuto") == 1)
+    ctx.close()
+
+
+ADMIN_JS_SRC = open(os.path.join(REPO, "admin", "admin.js"), encoding="utf-8").read()
+
+
+def _admin_ids_wired():
+    import re
+    ids = set(re.findall(r"\$\('([A-Za-z0-9_]+)'\)", ADMIN_JS_SRC)) | set(re.findall(r"getElementById\('([A-Za-z0-9_]+)'\)", ADMIN_JS_SRC)) | set(re.findall(r"case '([A-Za-z0-9_]+)'", ADMIN_JS_SRC)) | set(re.findall(r"id === '([A-Za-z0-9_]+)'", ADMIN_JS_SRC))
+    dattrs = set(re.findall(r"data-[a-z-]+", ADMIN_JS_SRC))
+    return ids, dattrs
+
+
+def scenario_admin_extra(browser, base, shots):
+    """Second admin pass: every sub-tab's controls are wired (0 dead controls), language modal + mouse click,
+    offline earnings card, multipliers/fever/macros, shop balance, events, automation (macro CRUD, due job runs),
+    custom draft switch, explorer for a save-less user, raw editor items/grants/init-save, moderation target switch,
+    bulk actions, flag actions, auto-quarantine."""
+    C.set_group("admin-extra")
+    seed = build_seed()
+    ctx, _ = make_context(browser, seed, base)
+    errs = []
+    page = new_page(ctx, "uid-admin", errs, base + "/admin/index.html")
+    page.wait_for_selector("#adminApp:not(.hidden)", timeout=8000)
+    page.wait_for_timeout(600)
+    ids_wired, datts_wired = _admin_ids_wired()
+    # select a user so per-user controls render, then scan every sub-tab for buttons/fields with no JS wiring
+    page.click('#groupTabs [data-group="users"]'); page.wait_for_timeout(200)
+    page.click('#accountsTable tr[data-uid="uid-user"]'); page.wait_for_timeout(200)
+    dead = []
+    sub_count = 0
+    groups = page.eval_on_selector_all("#groupTabs [data-group]", "els => els.map(e => e.getAttribute('data-group'))")
+    for g in groups:
+        page.click('#groupTabs [data-group="%s"]' % g); page.wait_for_timeout(120)
+        subs = page.eval_on_selector_all("#subTabs [data-sub]", "els => els.map(e => e.getAttribute('data-sub'))")
+        for s in subs:
+            sub_count += 1
+            page.click('#subTabs [data-sub="%s"]' % s); page.wait_for_timeout(150)
+            ctrl = page.evaluate("""() => Array.from(document.querySelectorAll('#tabContent button, #tabContent input, #tabContent select, #tabContent textarea')).map(e => ({id: e.id||'', tag: e.tagName, type: e.type||'', text: (e.textContent||'').trim().slice(0,30), attrs: Array.from(e.attributes).map(a=>a.name).filter(n=>n.startsWith('data-')), name: e.getAttribute('name')||''}))""")
+            for c in ctrl:
+                if c["tag"] == "BUTTON" or True:
+                    ok = bool(c["id"] and c["id"] in ids_wired) or any(a in datts_wired for a in c["attrs"]) or (c["name"] == "ciMode")
+                    if not ok:
+                        dead.append(s + ":" + c["tag"] + "#" + c["id"] + "(" + c["text"] + ")")
+    C.check("admin sub-tabs scanned for wiring (>= 23 sub-tabs)", sub_count >= 23, sub_count)
+    C.check("0 dead / unwired controls across every /admin/ sub-tab", len(dead) == 0, dead[:8])
+
+    # ── language select: real mouse click must not destroy the dropdown; modal survives background ticks ──
+    C.set_group("admin-lang")
+    page.click('#groupTabs [data-group="users"]'); page.wait_for_timeout(200)
+    page.click('#subTabs [data-sub="accounts"]'); page.wait_for_timeout(250)
+    sel = page.locator('#accountsTable [data-user-lang="uid-user"]')
+    handle = sel.element_handle()
+    box = sel.bounding_box()
+    page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.wait_for_timeout(250)
+    C.check("mouse click on the language <select> keeps it mounted (row-click re-render no longer destroys it)", handle.evaluate("el => el.isConnected"))
+    page.select_option('#accountsTable [data-user-lang="uid-user"]', "ko")
+    page.wait_for_timeout(150)
+    C.check("choosing a language opens the Before → After modal", page.is_visible("#adminModal") and "BEFORE" in page.inner_text("#adminModalBody"))
+    # background DB ticks while the modal is open (simulated periodic sync from other players)
+    for _ in range(5):
+        page.evaluate("window.__mockUpdate('saves/uid-other/lastActiveAt', Date.now()); window.__mockUpdate('saves/uid-other/score', 4000 + Math.floor(Math.random()*100)); 0")
+        page.wait_for_timeout(400)
+    C.check("language modal stays open through 2 s of background DB ticks", page.is_visible("#adminModal") and "langApplyBtn" in page.evaluate("document.getElementById('adminModalBody').innerHTML"))
+    page.screenshot(path=os.path.join(DOWNLOADS, "clicker-admin-language-modal.png"))
+    shots.append(os.path.join(DOWNLOADS, "clicker-admin-language-modal.png"))
+    page.click("#langCancelBtn")
+    page.wait_for_timeout(300)
+    C.check("cancel closes the modal, writes nothing, and resets the table select", not page.is_visible("#adminModal") and page.input_value('#accountsTable [data-user-lang="uid-user"]') == "en" and (mock_get(page, "users/uid-user") or {}).get("lang") in (None, "en"))
+    page.select_option('#accountsTable [data-user-lang="uid-user"]', "ko")
+    page.wait_for_timeout(150)
+    page.click("#langApplyBtn")
+    page.wait_for_timeout(500)
+    C.check("language modal Apply still saves after the background ticks (users/uid-user/lang = ko)", (mock_get(page, "users/uid-user") or {}).get("lang") == "ko")
+    page.select_option('#accountsTable [data-user-lang="uid-user"]', "en")
+    page.wait_for_timeout(150)
+    page.click("#langApplyBtn")
+    page.wait_for_timeout(400)
+    C.check("language set back to en", (mock_get(page, "users/uid-user") or {}).get("lang") == "en")
+
+    # ── Economy: Offline Earnings card ────────────────────────────────────────
+    C.set_group("admin-offline")
+    page.click('#groupTabs [data-group="economy"]'); page.wait_for_timeout(200)
+    C.check("economy group has the Offline Earnings sub-tab", page.locator('#subTabs [data-sub="offline"]').count() == 1)
+    page.click('#subTabs [data-sub="offline"]'); page.wait_for_timeout(250)
+    C.check("offline card defaults: multiplier ×1 and 8 h", page.input_value("#inpOfflineMult") == "1" and page.input_value("#inpOfflineHours") == "8")
+    C.check("offline card states defaults when economy has no offline fields", "defaults" in page.inner_text("#offlineCurrent"), page.inner_text("#offlineCurrent"))
+    pv0 = page.inner_text("#offlinePreview")
+    C.check("offline live preview: 100/s · 1 h away → +180K at ×1 (50%)", "180" in pv0 and "×1" in pv0 and "50%" in pv0, pv0)
+    page.fill("#inpOfflineMult", "2")
+    page.fill("#inpOfflineHours", "1")
+    page.wait_for_timeout(200)
+    pv1 = page.inner_text("#offlinePreview")
+    C.check("offline live preview updates as inputs change (+360K at ×2 100%)", "360" in pv1 and "×2" in pv1 and "100%" in pv1, pv1)
+    page.screenshot(path=os.path.join(DOWNLOADS, "clicker-admin-offline-earnings.png"))
+    shots.append(os.path.join(DOWNLOADS, "clicker-admin-offline-earnings.png"))
+    page.fill("#inpOfflineMult", "150")
+    page.click("#btnSaveOffline")
+    page.wait_for_timeout(400)
+    C.check("offline save rejects multiplier > 100 (no write, no reauth modal)", not page.is_visible("#adminModal") and mock_get(page, "economy/offlineMult") is None)
+    page.fill("#inpOfflineMult", "2.5")
+    page.fill("#inpOfflineHours", "0.5")
+    page.click("#btnSaveOffline")
+    reauth_fill(page, "adminpw123")
+    page.wait_for_timeout(600)
+    C.check("offline save writes economy/offlineMult = 2.5", mock_get(page, "economy/offlineMult") == 2.5, mock_get(page, "economy/offlineMult"))
+    C.check("offline save writes economy/offlineMaxSec = 1800", mock_get(page, "economy/offlineMaxSec") == 1800, mock_get(page, "economy/offlineMaxSec"))
+    C.check("offline save logged to adminLogs (economy.offline)", any(l.get("action") == "economy.offline" for l in (mock_get(page, "adminLogs") or {}).values()))
+    C.check("offline status pill shows ON · 125% rate", "125%" in page.inner_text("#offlineStatusPill"), page.inner_text("#offlineStatusPill"))
+    page.click("#btnResetOffline")
+    reauth_fill(page, "adminpw123")
+    page.wait_for_timeout(600)
+    C.check("offline reset-to-defaults writes ×1 and 8 h", mock_get(page, "economy/offlineMult") == 1 and mock_get(page, "economy/offlineMaxSec") == 28800, (mock_get(page, "economy/offlineMult"), mock_get(page, "economy/offlineMaxSec")))
+    # typed-but-unsaved value must survive a background DB tick while the field is focused / after blur
+    page.fill("#inpOfflineMult", "3.5")
+    page.evaluate("window.__mockUpdate('saves/uid-other/score', 4321); 0")
+    page.wait_for_timeout(400)
+    C.check("typed offline multiplier survives a background DB tick", page.input_value("#inpOfflineMult") == "3.5")
+    page.locator("#inpOfflineMult").blur()
+    page.evaluate("window.__mockUpdate('saves/uid-other/score', 4322); 0")
+    page.wait_for_timeout(400)
+    C.check("typed offline multiplier survives a re-render after blur (dirty-field restore)", page.input_value("#inpOfflineMult") == "3.5")
+    page.fill("#inpOfflineMult", "1")
+    page.fill("#inpOfflineHours", "8")
+
+    # ── Economy: multipliers / fever / preset macros ─────────────────────────
+    C.set_group("admin-economy")
+    page.click('#subTabs [data-sub="multipliers"]'); page.wait_for_timeout(250)
+    page.fill("#ecMan", "2"); page.fill("#ecAuto", "3"); page.fill("#ecStar", "1.5"); page.fill("#ecEvent", "2")
+    page.click("#btnSaveMultipliers"); page.wait_for_timeout(500)
+    ec = mock_get(page, "economy") or {}
+    C.check("multipliers save: manual 2 / auto 3 / stardust 1.5 / event 2 with no expiry", ec.get("globalManualMult") == 2 and ec.get("globalAutoMult") == 3 and ec.get("globalStardustMult") == 1.5 and ec.get("globalEventMult") == 2 and ec.get("multiplierExpiresAt") == 0)
+    C.check("multipliers card explains no-expiry = permanent", "No expiry set" in page.inner_text("#tabContent"))
+    page.fill("#feverMultIn", "3"); page.fill("#feverMin", "5")
+    page.click("#btnGlobalFever"); page.wait_for_timeout(500)
+    C.check("Global Fever Time sets feverMult 3 and feverUntil in the future", (mock_get(page, "economy/feverMult") == 3) and (mock_get(page, "economy/feverUntil") or 0) > NOW)
+    page.click('[data-macro="tournament"]'); page.wait_for_timeout(500)
+    C.check("preset macro Tournament freezes leaderboards + notice", mock_get(page, "settings/freezeLeaderboards") is True and mock_get(page, "settings/noticeBannerEnabled") is True)
+    page.click('[data-macro="weekend2x"]'); page.wait_for_timeout(500)
+    C.check("preset macro Weekend ×2 sets ×2 multipliers with 48 h expiry", mock_get(page, "economy/globalAutoMult") == 2 and (mock_get(page, "economy/multiplierExpiresAt") or 0) > NOW + 47 * 3600000)
+    page.click('[data-macro="normal"]'); page.wait_for_timeout(500)
+    C.check("preset macro Normal resets multipliers, offline config and switches", mock_get(page, "economy/globalAutoMult") == 1 and mock_get(page, "settings/freezeLeaderboards") is False and mock_get(page, "economy/offlineMult") == 1)
+    page.click("#btnResetMultipliers"); page.wait_for_timeout(400)
+    C.check("Reset to ×1 writes all multipliers 1", mock_get(page, "economy/globalManualMult") == 1 and mock_get(page, "economy/globalEventMult") == 1)
+
+    # ── Shop balance editor + tier locks ──────────────────────────────────────
+    page.click('#subTabs [data-sub="shopBalance"]'); page.wait_for_timeout(300)
+    page.fill('[data-bal-cost="stone"]', "7")
+    page.fill('[data-bal-cps="stone"]', "0.5")
+    page.check('[data-bal-hidden="knife"]')
+    page.click("#btnSaveBalance"); page.wait_for_timeout(500)
+    ov = mock_get(page, "economy/catalogOverrides") or {}
+    C.check("shop balance save writes stone cost 7 / cps 0.5 and knife hidden", (ov.get("stone") or {}).get("cost") == 7 and (ov.get("stone") or {}).get("cps") == 0.5 and (ov.get("knife") or {}).get("hidden") is True, list(ov.keys()))
+    page.check('[data-tier-lock="stone"]')
+    page.click("#btnSaveTierLocks"); page.wait_for_timeout(450)
+    C.check("tier locks save writes economy/tierLocks/stone = true", mock_get(page, "economy/tierLocks/stone") is True)
+    page.click("#btnClearBalance"); page.wait_for_timeout(450)
+    C.check("clear balance overrides empties catalogOverrides", (mock_get(page, "economy/catalogOverrides") or {}) == {})
+    C.check("tier lock checkbox still checked after overrides cleared", page.is_checked('[data-tier-lock="stone"]'))
+    page.uncheck('[data-tier-lock="stone"]')
+    page.click("#btnSaveTierLocks"); page.wait_for_timeout(400)
+
+    # ── Events / gift drop / theme bonus ──────────────────────────────────────
+    page.click('#subTabs [data-sub="events"]'); page.wait_for_timeout(300)
+    page.check('[data-ev="candyComet"]'); page.check('[data-ev="bossRush"]')
+    page.fill("#evStart", "2026-12-01T00:00:00Z"); page.fill("#evEnd", "2027-01-10T00:00:00Z")
+    page.click("#btnSaveEvents"); page.wait_for_timeout(450)
+    ev = mock_get(page, "economy/events") or {}
+    C.check("event flags save: candyComet + bossRush + UTC window", ev.get("candyComet") is True and ev.get("bossRush") is True and ev.get("eventStartUtc") == "2026-12-01T00:00:00Z" and ev.get("eventEndUtc") == "2027-01-10T00:00:00Z", ev)
+    page.fill("#gdValue", "10"); page.fill("#gdEmoji", "🎁")
+    page.click("#btnGiftDrop"); page.wait_for_timeout(450)
+    C.check("gift drop writes economy/giftDrop with value 10", (mock_get(page, "economy/giftDrop") or {}).get("value") == 10 and bool((mock_get(page, "economy/giftDrop") or {}).get("id")))
+    page.fill('[data-theme-bonus="midnight"]', "0.3")
+    page.click("#btnSaveThemeBonus"); page.wait_for_timeout(450)
+    C.check("theme bonus editor saves economy/themeBonus/midnight = 0.3", mock_get(page, "economy/themeBonus/midnight") == 0.3, mock_get(page, "economy/themeBonus/midnight"))
+
+    # ── Automation: macros CRUD + scheduled job actually runs ────────────────
+    C.set_group("admin-automation")
+    page.click('#subTabs [data-sub="automation"]'); page.wait_for_timeout(300)
+    page.fill("#macroName", "Exam ×1.5"); page.fill("#macroDesc", "Exam week")
+    page.fill("#macroData", '{"economy":{"globalAutoMult":1.5,"globalManualMult":1.5}}')
+    page.click("#btnSaveMacro"); page.wait_for_timeout(450)
+    macros = mock_get(page, "macros") or {}
+    mk = [k for k, m in macros.items() if m.get("name") == "Exam ×1.5"]
+    C.check("save macro writes macros/<id> with payload", len(mk) == 1 and "globalAutoMult" in macros[mk[0]].get("data", ""))
+    mid = mk[0] if mk else ""
+    page.click('[data-apply-macro="%s"]' % mid); page.wait_for_timeout(450)
+    C.check("apply macro writes economy multipliers 1.5", mock_get(page, "economy/globalAutoMult") == 1.5 and mock_get(page, "economy/globalManualMult") == 1.5)
+    page.click('[data-del-macro="%s"]' % mid); page.wait_for_timeout(450)
+    C.check("delete macro is a soft delete (deleted:true, no PERMISSION_DENIED from stray _id)", (mock_get(page, "macros/%s" % mid) or {}).get("deleted") is True and len(no_denied(page, "macro delete")) == 0)
+    # schedule a saveInterval job due in ~1 second → the admin's job timer must run it automatically
+    jobs_before = set((mock_get(page, "scheduledJobs") or {}).keys())
+    due = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() + 2))
+    page.select_option("#jobKind", "saveInterval")
+    page.fill("#jobAt", due)
+    page.fill("#jobPayload", '{"value": 25}')
+    page.click("#btnScheduleJob"); page.wait_for_timeout(400)
+    jobs = mock_get(page, "scheduledJobs") or {}
+    new_jobs = [k for k in jobs if k not in jobs_before]
+    C.check("schedule job writes scheduledJobs/<id> (saveInterval job)", len(new_jobs) == 1 and jobs[new_jobs[0]].get("kind") == "saveInterval", (new_jobs, {k: jobs[k].get("status") for k in new_jobs}))
+    okj = wait_until(lambda: (mock_get(page, "scheduledJobs/%s" % new_jobs[0]) or {}).get("status") == "done" if new_jobs else False, 14, 0.5)
+    C.check("due scheduled job runs automatically while the admin console is open (status → done)", okj)
+    C.check("scheduled saveInterval job applied settings/saveIntervalSec = 25", mock_get(page, "settings/saveIntervalSec") == 25, mock_get(page, "settings/saveIntervalSec"))
+    # cancel a far-future job
+    jobs_before2 = set((mock_get(page, "scheduledJobs") or {}).keys())
+    page.select_option("#jobKind", "fever")
+    page.fill("#jobAt", time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() + 3600)))
+    page.fill("#jobPayload", '{"minutes": 5, "mult": 2}')
+    page.click("#btnScheduleJob"); page.wait_for_timeout(400)
+    jobs = mock_get(page, "scheduledJobs") or {}
+    new_jobs2 = [k for k in jobs if k not in jobs_before2]
+    C.check("far-future job listed as pending", len(new_jobs2) == 1 and jobs[new_jobs2[0]].get("status") == "pending")
+    page.click('[data-cancel-job="%s"]' % new_jobs2[0]); page.wait_for_timeout(450)
+    C.check("cancel job soft-deletes it (status canceled, deleted true)", (mock_get(page, "scheduledJobs/%s" % new_jobs2[0]) or {}).get("status") == "canceled" and (mock_get(page, "scheduledJobs/%s" % new_jobs2[0]) or {}).get("deleted") is True)
+    # simulator
+    page.click('#subTabs [data-sub="simulator"]'); page.wait_for_timeout(250)
+    page.click("#btnSimRun"); page.wait_for_timeout(250)
+    sim_out = page.inner_text("#simOut").lower()
+    C.check("impact simulator renders Before / After / Gain cards", "before" in sim_out and "after" in sim_out and "gain" in sim_out, sim_out[:120])
+
+    # ── Custom items: → Draft switch (was rejected), explorer for a save-less user ──
+    C.set_group("admin-custom2")
+    page.click('#groupTabs [data-group="custom"]'); page.wait_for_timeout(250)
+    page.click('#subTabs [data-sub="creator"]'); page.wait_for_timeout(250)
+    page.fill("#ciName", "Draft Flip"); page.fill("#ciEmoji", "🎯"); page.fill("#ciCost", "100")
+    page.check('input[name="ciMode"][value="sale"]')
+    page.click("#btnCreateCustomItem"); page.wait_for_timeout(500)
+    items = mock_get(page, "customItems") or {}
+    df = [c["id"] for c in items.values() if c.get("name") == "Draft Flip"]
+    did = df[0] if df else ""
+    C.check("sale custom item created + indexed", bool(did) and (mock_get(page, "customItemIndex/%s" % did) or {}).get("mode") == "sale")
+    page.click('[data-ci-mode="draft"][data-ci-id="%s"]' % did); page.wait_for_timeout(450)
+    C.check("sale → draft switch succeeds: item mode draft, index flag deleted:true", (mock_get(page, "customItems/%s" % did) or {}).get("mode") == "draft" and (mock_get(page, "customItemIndex/%s" % did) or {}).get("deleted") is True)
+    C.check("sale → draft switch raised 0 PERMISSION_DENIED", len(no_denied(page, "draft switch")) == 0)
+    # new user without any save yet
+    new_uid = "uid-nosave"
+    mock_update(page, "users/" + new_uid, {"email": "nosave@clicker.test", "displayName": "NoSave Kid", "status": "approved", "createdAt": T0, "updatedAt": T0})
+    mock_update(page, "roles/" + new_uid, "user")
+    page.click('#subTabs [data-sub="explorer"]'); page.wait_for_timeout(300)
+    wait_until(lambda: page.locator('#explorerUser option[value="%s"]' % new_uid).count() == 1, 5)
+    page.select_option("#explorerUser", new_uid); page.wait_for_timeout(350)
+    C.check("explorer: buttons rendered for a user with no save + notice shown", page.locator('[data-x-add="stone"]').count() == 1 and page.locator("#explorerNoSave").count() == 1)
+    page.click('[data-x-add="stone"][data-x-kind="regular"]')
+    okns = wait_until(lambda: (mock_get(page, "saves/%s/owned/stone" % new_uid) or 0) == 1, 6)
+    C.check("explorer +1 on a save-less user creates a default valid save with owned.stone = 1", okns and bool(mock_get(page, "saves/" + new_uid)), mock_get(page, "saves/%s/owned/stone" % new_uid))
+    C.check("created save passes rule validation (no PERMISSION_DENIED)", len(no_denied(page, "explorer new save")) == 0)
+    page.click('[data-x-add="c-sale"][data-x-kind="custom"]'); page.wait_for_timeout(450)
+    C.check("explorer custom add grants c-sale to the new user and keeps it on sale", (mock_get(page, "userCustomItems/%s/c-sale" % new_uid) or {}).get("count") == 1 and (mock_get(page, "customItems/c-sale") or {}).get("mode") == "sale" and (mock_get(page, "customItemIndex/c-sale") or {}).get("mode") == "sale")
+    page.click('[data-x-remove="c-sale"][data-x-kind="custom"]'); page.wait_for_timeout(450)
+    C.check("explorer custom remove soft-deletes the grant", (mock_get(page, "userCustomItems/%s/c-sale" % new_uid) or {}).get("deleted") is True)
+    page.click('[data-x-remove="stone"][data-x-kind="regular"]'); page.wait_for_timeout(450)
+    C.check("explorer regular remove decrements the new user's stone to 0", (mock_get(page, "saves/%s/owned/stone" % new_uid) or 0) == 0 and (mock_get(page, "userItems/%s/stone" % new_uid) or {}).get("deleted") is True)
+    C.check("explorer keeps going with 0 PERMISSION_DENIED", len(no_denied(page, "explorer flow")) == 0)
+
+    # ── Raw editor: items, custom grants, sub/mult, init save, snapshot etc. ──
+    C.set_group("admin-raw2")
+    page.click('#groupTabs [data-group="users"]'); page.wait_for_timeout(200)
+    page.click('#subTabs [data-sub="accounts"]'); page.wait_for_timeout(250)
+    page.click('#accountsTable tr[data-uid="uid-user"]'); page.wait_for_timeout(250)
+    page.click('#subTabs [data-sub="rawEditor"]'); page.wait_for_timeout(350)
+    C.check("raw editor has the per-user items card (owned regular + custom grants)", page.locator("#rawItemsTable").count() == 1 and page.locator('[data-raw-field="owned.stone"]').count() == 1 and page.locator('[data-custom-grant="c-assigned"]').count() == 1)
+    # subtract 500 from score
+    sc_before = (mock_get(page, "saves/uid-user") or {}).get("score")
+    page.fill('[data-raw-field="score"]', "500")
+    page.select_option('[data-raw-op="score"]', "sub")
+    page.wait_for_timeout(150)
+    diff_txt = page.inner_text("#rawDiffPreview")
+    C.check("raw editor diff preview shows score sub 500 (BEFORE → AFTER)", "BEFORE" in diff_txt and "AFTER" in diff_txt and str(round(sc_before - 500)) in diff_txt.replace(",", ""), diff_txt[:160])
+    page.locator("#rawItemsCard").scroll_into_view_if_needed()
+    page.screenshot(path=os.path.join(DOWNLOADS, "clicker-admin-raw-editor-edit.png"))
+    shots.append(os.path.join(DOWNLOADS, "clicker-admin-raw-editor-edit.png"))
+    page.click("#btnSaveRaw"); reauth_fill(page, "adminpw123"); page.wait_for_timeout(600)
+    sc_after = (mock_get(page, "saves/uid-user") or {}).get("score")
+    C.check("raw editor subtract applied (score − 500)", abs(sc_after - (sc_before - 500)) < 1, sc_after)
+    # add 2 stone
+    page.fill('[data-raw-field="owned.stone"]', "2")
+    page.select_option('[data-raw-op="owned.stone"]', "add")
+    page.click("#btnSaveRaw"); reauth_fill(page, "adminpw123"); page.wait_for_timeout(600)
+    C.check("raw editor item add applied (owned.stone + 2)", mock_get(page, "saves/uid-user/owned/stone") == 7, mock_get(page, "saves/uid-user/owned/stone"))
+    # multiply stardust ×2
+    st_before = (mock_get(page, "saves/uid-user") or {}).get("stardust")
+    page.fill('[data-raw-field="stardust"]', "2")
+    page.select_option('[data-raw-op="stardust"]', "mult")
+    page.click("#btnSaveRaw"); reauth_fill(page, "adminpw123"); page.wait_for_timeout(600)
+    C.check("raw editor multiply applied (stardust ×2)", abs((mock_get(page, "saves/uid-user") or {}).get("stardust") - st_before * 2) < 0.01, mock_get(page, "saves/uid-user/stardust"))
+    # custom grant count add 1 (c-assigned count 1 → 2), then subtract to 0 → soft removed
+    page.fill('[data-custom-grant="c-assigned"]', "1")
+    page.select_option('[data-custom-grant-op="c-assigned"]', "add")
+    page.wait_for_timeout(120)
+    C.check("raw editor diff lists the custom grant edit", "userCustomItems/c-assigned/count" in page.inner_text("#rawDiffPreview"))
+    page.click("#btnSaveRaw"); reauth_fill(page, "adminpw123"); page.wait_for_timeout(600)
+    C.check("raw editor custom grant add applied (count 2)", (mock_get(page, "userCustomItems/uid-user/c-assigned") or {}).get("count") == 2, mock_get(page, "userCustomItems/uid-user/c-assigned"))
+    page.fill('[data-custom-grant="c-assigned"]', "5")
+    page.select_option('[data-custom-grant-op="c-assigned"]', "sub")
+    page.click("#btnSaveRaw"); reauth_fill(page, "adminpw123"); page.wait_for_timeout(600)
+    C.check("raw editor custom grant sub to 0 soft-removes the grant (deleted:true)", (mock_get(page, "userCustomItems/uid-user/c-assigned") or {}).get("deleted") is True)
+    C.check("raw editor flow raised 0 PERMISSION_DENIED", len(no_denied(page, "raw editor items")) == 0)
+    # init save from the raw editor for the save-less user (after deleting their save in mock)
+    page.evaluate("window.__mockUpdate('saves/uid-nosave', null); 0")
+    page.wait_for_timeout(300)
+    page.click('#subTabs [data-sub="accounts"]'); page.wait_for_timeout(250)
+    page.click('#accountsTable tr[data-uid="uid-nosave"]'); page.wait_for_timeout(250)
+    page.click('#subTabs [data-sub="rawEditor"]'); page.wait_for_timeout(300)
+    C.check("raw editor shows the initialize-save button for a user without a save", page.locator("#btnInitUserSave").count() == 1)
+    page.click("#btnInitUserSave"); reauth_fill(page, "adminpw123"); page.wait_for_timeout(700)
+    sv_ns = mock_get(page, "saves/uid-nosave") or {}
+    C.check("initialize save creates a valid default save (score 0, owned {} etc.)", sv_ns.get("score") == 0 and isinstance(sv_ns.get("owned"), dict) and sv_ns.get("version") == 1 and sv_ns.get("updatedAt", 0) > 0)
+    C.check("initialize save logged (user.save.init) and no PERMISSION_DENIED", any(l.get("action") == "user.save.init" for l in (mock_get(page, "adminLogs") or {}).values()) and len(no_denied(page, "init save")) == 0)
+    wait_until(lambda: page.locator('[data-raw-field="score"]').count() == 1, 5)
+    C.check("raw editor switches to the full editor after initialize save", page.locator('[data-raw-field="score"]').count() == 1)
+
+    # ── Moderation: target select loads that user's state; anti-lockout guard; timeout ──
+    C.set_group("admin-mod2")
+    page.click('#groupTabs [data-group="mod"]'); page.wait_for_timeout(250)
+    page.click('#subTabs [data-sub="moderation"]'); page.wait_for_timeout(250)
+    page.select_option("#modUID", "uid-banned"); page.wait_for_timeout(350)
+    C.check("choosing a target in modUID loads that user's ban reason", page.input_value("#modBanReason") == "test ban", page.input_value("#modBanReason"))
+    page.select_option("#modUID", "uid-admin"); page.wait_for_timeout(350)
+    C.check("anti-lockout guard shows for an admin target and disables Ban/Timeout", "Anti-lockout guard" in page.inner_text("#tabContent") and page.is_disabled("#btnBanUID") and page.is_disabled("#btnTimeoutUID"))
+    page.select_option("#modUID", "uid-user"); page.wait_for_timeout(350)
+    page.fill("#modTimeoutMin", "30")
+    page.click("#btnTimeoutUID"); page.wait_for_timeout(450)
+    C.check("Timeout UID sets timeoutUntil in the future", (mock_get(page, "userModeration/uid-user") or {}).get("timeoutUntil", 0) > NOW)
+    page.click("#btnClearTimeout"); page.wait_for_timeout(450)
+    C.check("Clear timeout resets timeoutUntil to 0", (mock_get(page, "userModeration/uid-user") or {}).get("timeoutUntil") == 0)
+    page.check("#chkTrusted"); page.click("#btnSaveModFlags"); page.wait_for_timeout(450)
+    C.check("moderation flags save Trusted = true", (mock_get(page, "userModeration/uid-user") or {}).get("trusted") is True)
+    page.uncheck("#chkTrusted"); page.click("#btnSaveModFlags"); page.wait_for_timeout(400)
+
+    # ── Live: flag queue actions + auto-quarantine ────────────────────────────
+    C.set_group("admin-flags2")
+    page.click('#groupTabs [data-group="live"]'); page.wait_for_timeout(200)
+    page.click('#subTabs [data-sub="flags"]'); page.wait_for_timeout(300)
+    C.check("flag queue detects uid-other", "uid-other" in page.inner_text("#flagQueue"))
+    page.click('[data-flag-split="uid-other"]'); page.wait_for_timeout(450)
+    C.check("Reset PB Split zeroes existing split values (soft, keys kept)", (mock_get(page, "saves/uid-other/splits/1K") in (0, None)) and mock_get(page, "saves/uid-other/pbScore") == 0)
+    page.click('[data-flag-dq="uid-other"]'); page.wait_for_timeout(450)
+    C.check("Exclude Leaderboard sets leaderboard/uid-other/dq = true", (mock_get(page, "leaderboard/uid-other") or {}).get("dq") is True)
+    page.click('[data-flag-strip="uid-other"]'); page.wait_for_timeout(600)
+    so = mock_get(page, "saves/uid-other") or {}
+    C.check("Strip Flagged Score clears flags, zeroes peaks, archives a snapshot", (so.get("meta") or {}).get("flags") == "" and so.get("peakManualCPS") == 0 and so.get("best10sBurstCPS") == 0 and bool(mock_get(page, "saveSnapshots/uid-other")), (so.get("peakManualCPS"), (so.get("meta") or {}).get("flags")))
+    # auto-quarantine: flag a healthy-looking user by raising peaks, enable the policy, wait for the 5 s policy tick
+    mock_update(page, "saves/uid-user/peakManualCPS", 500)
+    mock_update(page, "leaderboard/uid-user", {"uid": "uid-user", "name": "Jaeyun", "score": 5000, "lifetimeScore": 5000, "manualCPS": 12.5, "autoCPS": 40, "stardust": 42, "updatedAt": T0, "hidden": False, "dq": False, "pinned": False, "flagged": False})
+    page.wait_for_timeout(300)
+    page.check("#acAutoQuarantine"); page.click("#btnSaveAnticheat"); page.wait_for_timeout(450)
+    okq = wait_until(lambda: (mock_get(page, "leaderboard/uid-user") or {}).get("dq") is True, 10, 0.5)
+    C.check("auto-quarantine policy DQs a flagged player on the leaderboard automatically", okq)
+    C.check("auto-quarantine action logged (anticheat.autoquarantine)", any(l.get("action") == "anticheat.autoquarantine" for l in (mock_get(page, "adminLogs") or {}).values()))
+    page.uncheck("#acAutoQuarantine"); page.click("#btnSaveAnticheat"); page.wait_for_timeout(400)
+    C.check("flags flow raised 0 PERMISSION_DENIED", len(no_denied(page, "flags flow")) == 0)
+
+    # ── Bulk actions (all actions) + Force-Save directive + theme/gift/task buttons ──
+    C.set_group("admin-bulk2")
+    page.click('#groupTabs [data-group="users"]'); page.wait_for_timeout(200)
+    page.click('#subTabs [data-sub="bulk"]'); page.wait_for_timeout(250)
+    page.select_option("#dirUID", "uid-user"); page.select_option("#dirType", "toast"); page.fill("#dirMsg", "hi")
+    page.click("#btnSendDirective"); page.wait_for_timeout(400)
+    mode_before = mock_get(page, "userModeration/uid-other") or {}
+    page.select_option("#bulkAction", "grantScore"); page.uncheck("#bulkAll"); page.fill("#bulkUids", "uid-user"); page.fill("#bulkValue", "1000")
+    page.click("#btnBulkApply"); reauth_fill(page, "adminpw123"); page.wait_for_timeout(600)
+    svu = mock_get(page, "saves/uid-user") or {}
+    C.check("bulk grantScore adds 1000 to score and lifetimeScore", svu.get("score", 0) > 500 and svu.get("lifetimeScore", 0) >= svu.get("score", 0))
+    C.check("bulk action wrote a per-target snapshot + adminLog", bool(mock_get(page, "saveSnapshots/uid-user")) and any(str(l.get("action", "")).startswith("bulk.grantScore.target") for l in (mock_get(page, "adminLogs") or {}).values()))
+    page.select_option("#bulkAction", "setMult"); page.fill("#bulkValue", "2")
+    page.click("#btnBulkApply"); reauth_fill(page, "adminpw123"); page.wait_for_timeout(500)
+    C.check("bulk setMult sets personalGlobalMult = 2 and bumps updatedAt", mock_get(page, "saves/uid-user/personalGlobalMult") == 2 and (mock_get(page, "saves/uid-user/updatedAt") or 0) > NOW)
+    page.select_option("#bulkAction", "initSave"); page.fill("#bulkUids", "uid-nosave")
+    page.evaluate("window.__mockUpdate('saves/uid-nosave', null); 0")
+    page.wait_for_timeout(200)
+    page.click("#btnBulkApply"); reauth_fill(page, "adminpw123"); page.wait_for_timeout(600)
+    C.check("bulk initSave creates a default save for a user without one", bool(mock_get(page, "saves/uid-nosave")))
+    page.click("#btnForceSaveMsg"); page.wait_for_timeout(400)
+    d = mock_get(page, "userDirectives/uid-user") or {}
+    C.check("Force-Save button sends a real forcesave directive", d.get("directive") == "forcesave")
+    # raw editor misc buttons: theme revoke (soft), clear gifts, ach revoke, task reset, theme bonus override
+    page.click('#subTabs [data-sub="rawEditor"]'); page.wait_for_timeout(300)
+    C.check("raw editor opens for uid-nosave (last selected)", page.locator("[data-raw-field]").count() > 5)
+    page.click('#subTabs [data-sub="accounts"]'); page.wait_for_timeout(200)
+    page.click('#accountsTable tr[data-uid="uid-user"]'); page.wait_for_timeout(200)
+    page.click('#subTabs [data-sub="rawEditor"]'); page.wait_for_timeout(350)
+    page.click("#btnRevokeThemes"); page.wait_for_timeout(450)
+    owned = mock_get(page, "saves/uid-user/themes/owned") or {}
+    C.check("Soft-revoke themes keeps keys as owned:false (default true), equipped default", owned.get("default") is True and owned.get("midnight") is False and mock_get(page, "saves/uid-user/themes/equipped") == "default", owned)
+    page.click("#btnClearGifts"); page.wait_for_timeout(450)
+    gifts = mock_get(page, "saves/uid-user/giftTree/gifts") or {}
+    C.check("Soft-clear gifts marks all gifts opened", all(g.get("opened") is True for g in gifts.values()) and len(gifts) >= 1)
+    page.click('[data-raw-task="reach-1m"][data-raw-task-op="reset"]'); page.wait_for_timeout(400)
+    C.check("task Reset sets claimed 0", ((mock_get(page, "saves/uid-user/tasks/reach-1m") or {}).get("claimed") == 0))
+    page.click('[data-raw-ach="first-click"]'); page.wait_for_timeout(400)
+    C.check("achievement button toggles (grant → timestamp, then revoke → 0)", (mock_get(page, "saves/uid-user/achievements/first-click") or 0) > 0)
+    page.click('[data-raw-ach="first-click"]'); page.wait_for_timeout(400)
+    C.check("achievement revoke writes 0 (soft)", mock_get(page, "saves/uid-user/achievements/first-click") == 0)
+    page.fill("#rawThemeBonusId", "midnight"); page.fill("#rawThemeBonusVal", "0.25")
+    page.click("#btnApplyThemeBonus"); page.wait_for_timeout(450)
+    C.check("theme bonus override applies economy/themeBonus/midnight = 0.25", mock_get(page, "economy/themeBonus/midnight") == 0.25)
+    page.click("#btnSoftResetUser"); reauth_fill(page, "adminpw123"); page.wait_for_timeout(600)
+    after_reset = mock_get(page, "saves/uid-user") or {}
+    C.check("Soft-Reset save resets score/owned and keeps epics/themes/settings", after_reset.get("score") == 0 and after_reset.get("owned") == {} and isinstance(after_reset.get("themes"), dict))
+
+    C.set_group("admin-extra")
+    C.check("admin extra flow raised 0 PERMISSION_DENIED", len(no_denied(page, "admin extra")) == 0)
+    no_hard_delete(page, "admin extra")
+    no_path_errors(page, "admin extra")
+    no_errors(errs, "admin extra")
     ctx.close()
 
 
@@ -1324,7 +1949,10 @@ def main():
                          ("user", lambda: scenario_user(browser, base, shots)),
                          ("mobile", lambda: scenario_mobile(browser, base, shots)),
                          ("admin", lambda: scenario_admin(browser, base, shots)),
-                         ("bridge", lambda: scenario_bridge(browser, base))]:
+                         ("admin-extra", lambda: scenario_admin_extra(browser, base, shots)),
+                         ("game-rules", lambda: scenario_game_rules(browser, base)),
+                         ("autosave", lambda: scenario_autosave(browser, base)),
+                         ("bridge", lambda: scenario_bridge(browser, base, shots))]:
             try:
                 fn()
             except Exception as e:
