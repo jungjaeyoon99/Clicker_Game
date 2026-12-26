@@ -2,7 +2,7 @@
 /* Admin panel must be 100% English: zero Hangul in admin/*, css/admin.css. */
 const fs = require('fs'), path = require('path');
 const repo = path.join(__dirname, '..');
-const files = ['admin/admin.js', 'admin/admin-v3.js', 'admin/index.html', 'css/admin.css'];
+const files = ['admin/admin.js', 'admin/admin-v3.js', 'admin/admin-v4.js', 'admin/index.html', 'css/admin.css', 'css/wave2.css'];
 let bad = 0;
 for (const f of files) {
   const t = fs.readFileSync(path.join(repo, f), 'utf8');

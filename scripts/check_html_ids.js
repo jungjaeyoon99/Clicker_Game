@@ -13,6 +13,7 @@ function definedIds(html, js) {
   for (const src of [html, js]) {
     for (const m of src.matchAll(/\bid="([A-Za-z0-9_-]+)"/g)) d.add(m[1]);
     for (const m of src.matchAll(/id=\\?"([A-Za-z0-9_-]+)\\?"/g)) d.add(m[1]);
+    for (const m of src.matchAll(/\.id\s*=\s*['"]([A-Za-z0-9_-]+)['"]/g)) d.add(m[1]); // createElement().id = '…' (Wave 2 modules)
   }
   return d;
 }
@@ -25,7 +26,7 @@ function check(name, htmlFile, jsFiles) {
   return missing.length;
 }
 let bad = 0;
-bad += check('game', 'index.html', ['js/game.js']);
-bad += check('admin', 'admin/index.html', ['admin/admin.js', 'admin/admin-v3.js']);
+bad += check('game', 'index.html', ['js/game.js', 'js/wave2.js']);
+bad += check('admin', 'admin/index.html', ['admin/admin.js', 'admin/admin-v3.js', 'admin/admin-v4.js']);
 console.log(bad === 0 ? 'HTML ID CHECK OK' : 'HTML ID CHECK: ' + bad + ' missing');
 process.exit(bad ? 1 : 0);

@@ -265,3 +265,50 @@ bash scripts/run_all_tests.sh        # all of the above + full ui_smoke (Playwri
 
 > Verification is 100% local: `scripts/mock_firebase.js` + `scripts/rule_engine.js` evaluate the real
 > `database.rules.json` in-browser; no live `clicker-fca05` reads or writes happen in tests.
+
+---
+
+## 🌊 Wave 2 — v1.1.1 (300 new features, `js/wave2.js` + `admin/admin-v4.js` + `css/wave2.css`)
+
+Wave 2 is an additive, modular upgrade built on top of v1.1.0 (commit `55e9f82`). It keeps the core untouched,
+loads two new modules at the end of the page, and ships **300 concrete, working features** (#1–#300):
+
+* **`admin/admin-v4.js`** — a new **⚡ Wave 2** admin group with 4 sub-tabs (100% English, 0 Hangul):
+  * **⚡ Bulk Ops 2.0** — tag-chip targeting, dry-run preview before any write, bulk add/remove tag, assign/unassign
+    custom item, multiplier, inbox message, language, theme grant/revoke, streak adjust, flat/% capped compensation,
+    CSV bulk-import preview + apply, last-run summary, styled confirm dialog, `adminLogs` record for every run.
+  * **📋 Accounts 2.0** — column chooser (persisted), sticky first column, inline Copy UID, pagination + page size,
+    saved table prefs, sortable headers, quick-filter chips, live search, row selection + CSV/JSON exports, a detail
+    drawer with the strike system (1–2–3 escalation: Notice → Timeout 1h → Ban), soft-archive, badge/title editor,
+    display-name override, profanity flag, custom ban / spectator / welcome messages, per-user overrides
+    (`offlineMult`, `offlineMaxSec`, `saveIntervalSec`, `maxClicksPerSec`), restrictions, trust score + flag severity,
+    printable profile card, and a collapsible Raw Editor memory card.
+  * **🎁 Items · Logs 2.0** — Gift Tree inspector + soft-cancel recall + cap editor, Mystery Gift generator (direct or
+    global with TTL), custom item clone / assign-online / unassign-all / secret toggle / sortOrder / category+rarity
+    filters / sales analytics table + SVG bar chart, Admin Logs Studio (date range, target, prefix, regex, quick chips,
+    pagination, JSON key diff, filtered CSV, printable Audit Summary, hash-chain verification), snapshot diff + label +
+    download + create.
+  * **🧭 Governance 2.0** — permission presets (Strict Zero / Mod Read-Only / Approval Helper) with tooltips, Economy
+    Impact Simulator side-by-side + SVG growth curve, admin quick-stats (Spark listener guard, live CPS ticker, daily
+    digest, admin-grant total, guest-view link), `j`/`k` tab navigation, sound cue toggle, desktop notifications,
+    styled confirmation modals (all 8 native `confirm()` calls in admin-v3 migrated), dirty-form indicator, security
+    and release checklists, multi-tab guard pill, secret admin note banner, default-tab preference.
+* **`js/wave2.js`** — 200 player-facing features: seasonal event modes (Spring Cherry Blossom, Summer Beach Splash,
+  Chuseok Harvest Moon, Winter Snowball, New Year Countdown, April Fools) with collectible tokens, combo tier aura
+  (Warm → Mythic), Critical Chain → guaranteed Super Crit ×10, Lucky Drop crates, Reaction Flash encounters, a
+  12-skin Spacebar Skin Gallery, keycap wear tiers (Bronze → Cosmic), dynamic era sky, era unlock celebration,
+  favourites strip, compact shop toggle, theme rotation with Undo toast, accent hue slider, daily mini-challenge
+  badges, streak freeze button, era bookmark + Jump to Newest Era, `?showcase=1` classroom-TV Showcase Mode,
+  clean screenshot mode, time-of-day greeting, comeback bonus, What's New dot, rival tracker, 60 s rhythm chart,
+  auto-pin next claimable task, printable Speedrun Card, a 5-tab Wave 2 Hub, plus accessibility / performance polish
+  (mobile toast clearance at `bottom: 76px`, focus-visible rings, tabular numbers, font scaler, audio channel sliders,
+  reduced-motion sync, keybind conflict guard, error-code glossary, corrupt-save quarantine, offline / dirty / backup
+  pills, print stylesheet…).
+* **`css/wave2.css`** — every Wave 2 style (toast clearance, combo auras, 12 keycap skins, sky layer, event visuals,
+  showcase overlay, hub, admin v4 tables/drawer/confirm/diff, print rules).
+* **Docs & tests** — `FEATURES_WAVE2_300.md` maps every `#1`–`#300` to the exact file + token, and
+  `node scripts/check_wave2_features.js` verifies all 300 rows/tokens. `scripts/ui_smoke.py` gains two dedicated
+  scenarios (`wave2-game` 47 checks, `wave2-admin` 107 checks) including a rendered Hangul audit of the new admin tabs.
+* **`database.rules.json` unchanged** (144,021 B / 140.6 KiB, sha256 `5838b847…`): Wave 2 reuses only fields the
+  Wave 1 rules already validate (tags, archived, badge, strikes, overrides, restrictions, welcomeMessage, banMessage,
+  spectatorReason, giftTree, giftDrop, customItems, saveSnapshots, adminLogs, inbox…).

@@ -240,7 +240,7 @@
     if (await save(u, 'redeem.toggle', { active: c.active }, { active: !c.active }, '')) { API.forceRender(); }
   }
   async function deleteRedeem(id) {
-    var c = (A.data.redeemCodes || {})[id]; if (!c) return; if (!confirm('Soft-delete code ' + id + '?')) return;
+    var c = (A.data.redeemCodes || {})[id]; if (!c) return; if (!await API.confirm('Soft-delete code ' + id + '?')) return;
     var u = {}; u['redeemCodes/' + id + '/deleted'] = true; u['redeemCodes/' + id + '/active'] = false; u['redeemCodes/' + id + '/updatedAt'] = now();
     if (await save(u, 'redeem.delete', { code: id }, { deleted: true }, 'Redeem code soft-deleted')) { API.forceRender(); }
   }
@@ -256,7 +256,7 @@
     if (await save(u, 'poll.toggle', { active: p.active }, { active: !p.active }, '')) { API.forceRender(); }
   }
   async function deletePoll(id) {
-    if (!confirm('Soft-delete this poll?')) return;
+    if (!await API.confirm('Soft-delete this poll?')) return;
     var u = {}; u['polls/' + id + '/deleted'] = true; u['polls/' + id + '/active'] = false; u['polls/' + id + '/updatedAt'] = now();
     if (await save(u, 'poll.delete', { id: id }, { deleted: true }, '')) { API.forceRender(); }
   }
@@ -324,7 +324,7 @@
     CT_FIELDS.forEach(function (x) { var el = document.querySelector('[data-ct-color="' + x[0] + '"]'); if (el) el.value = t[x[0]] || CT_DEFAULT[x[0]]; });
     refreshCtPreview(); toast('Loaded ' + id + ' into the form', 'ok');
   }
-  async function deleteCustomTheme(id) { if (!confirm('Soft-delete theme ' + id + '?')) return; var u = {}; u['customThemes/' + id + '/deleted'] = true; u['customThemes/' + id + '/updatedAt'] = now(); if (await save(u, 'theme.delete', { id: id }, { deleted: true }, '')) API.forceRender(); }
+  async function deleteCustomTheme(id) { if (!await API.confirm('Soft-delete theme ' + id + '?')) return; var u = {}; u['customThemes/' + id + '/deleted'] = true; u['customThemes/' + id + '/updatedAt'] = now(); if (await save(u, 'theme.delete', { id: id }, { deleted: true }, '')) API.forceRender(); }
 
   /* ══ 5) CUSTOM ACHIEVEMENTS ══════════════════════════════════════════════ */
   function renderAchievements() {
@@ -348,7 +348,7 @@
     var u = {}; u['customAchievements/' + id] = rec;
     if (await save(u, 'achievement.create', null, { id: id }, '')) API.forceRender();
   }
-  async function deleteCustomAch(id) { if (!confirm('Soft-delete achievement ' + id + '?')) return; var u = {}; u['customAchievements/' + id + '/deleted'] = true; u['customAchievements/' + id + '/updatedAt'] = now(); if (await save(u, 'achievement.delete', { id: id }, { deleted: true }, '')) API.forceRender(); }
+  async function deleteCustomAch(id) { if (!await API.confirm('Soft-delete achievement ' + id + '?')) return; var u = {}; u['customAchievements/' + id + '/deleted'] = true; u['customAchievements/' + id + '/updatedAt'] = now(); if (await save(u, 'achievement.delete', { id: id }, { deleted: true }, '')) API.forceRender(); }
 
   /* ══ 6) QR CODE GENERATOR (pure SVG, no network) ════════════════════════ */
   function renderQr() {
@@ -490,7 +490,7 @@
     u['inbox/' + fbm.uid + '/' + key] = { id: key, from: 'admin', title: 'Reply to your feedback', message: text.slice(0, 600), at: now(), read: false, kind: 'reply', deleted: false };
     if (await save(u, 'feedback.reply', null, { id: id, reply: text.slice(0, 80) }, '')) API.forceRender();
   }
-  async function deleteFb(id) { if (!confirm('Soft-delete this feedback ticket?')) return; var u = {}; u['feedback/' + id + '/deleted'] = true; u['feedback/' + id + '/updatedAt'] = now(); if (await save(u, 'feedback.delete', null, { id: id, deleted: true }, '')) API.forceRender(); }
+  async function deleteFb(id) { if (!await API.confirm('Soft-delete this feedback ticket?')) return; var u = {}; u['feedback/' + id + '/deleted'] = true; u['feedback/' + id + '/updatedAt'] = now(); if (await save(u, 'feedback.delete', null, { id: id, deleted: true }, '')) API.forceRender(); }
 
   /* ══ 10) HEALTH SCANNERS ═════════════════════════════════════════════════ */
   var SAVE_FIELDS = ['version', 'score', 'lifetimeScore', 'totalManualClicks', 'manualCPSBase', 'autoCPSBase', 'personalManualMult', 'personalAutoMult', 'personalGlobalMult', 'peakManualCPS', 'peakCPS', 'best10sBurstCPS', 'critChanceOverride', 'critMultOverride', 'comboPowerOverride', 'comboDurationOverride', 'feverTimeRemaining', 'pendingOfflineScore', 'stardust', 'lifetimeStardust', 'eventCurrency', 'currentUniverse', 'playtimeSeconds', 'dailyStreak', 'lastLoginDate', 'prestiges', 'owned', 'customOwned', 'epics', 'stardustOwned', 'upgrades', 'themes', 'tasks', 'achievements', 'splits', 'runs', 'giftTree', 'customPricing', 'resetCodeHash', 'resetLockUntil', 'settings', 'device', 'meta', 'pbScore', 'lastActiveAt', 'lastSavedAt', 'updatedAt', 'lastClickDelta', 'ip', 'bestCombo', 'supernovas', 'skills', 'pet', 'challenge', 'challengesDone', 'calendarClaimDate', 'calendarDay', 'streakFreezeUsedAt', 'earned', 'cpsBests', 'coopClaim', 'weekKey', 'weekClicks0', 'weekPlay0', 'weekRank0', 'weekLife0', 'customCooldowns', 'resetCodeSalt'];
@@ -537,7 +537,7 @@
     var saves = A.data.saves || {}; var up = {}; var n = 0;
     Object.keys(saves).forEach(function (uid) { var sv = saves[uid]; if (sv && typeof sv.score === 'number' && typeof sv.lifetimeScore === 'number' && sv.lifetimeScore < sv.score) { up['saves/' + uid + '/lifetimeScore'] = sv.score; up['saves/' + uid + '/pbScore'] = Math.max(sv.pbScore || 0, sv.score); n++; } });
     if (!n) { toast('Nothing to repair', 'ok'); return; }
-    if (confirm('Raise lifetimeScore to score for ' + n + ' save(s)? (admin write; logged)')) { if (await save(up, 'scan.fix.lifetime', null, { repaired: n }, 'lifetimeScore < score repair')) { V3.scannerOut = ''; API.forceRender(); } }
+    if (await API.confirm('Raise lifetimeScore to score for ' + n + ' save(s)? (admin write; logged)')) { if (await save(up, 'scan.fix.lifetime', null, { repaired: n }, 'lifetimeScore < score repair')) { V3.scannerOut = ''; API.forceRender(); } }
   }
 
   /* ══ 11) RTDB USAGE ESTIMATOR ════════════════════════════════════════════ */
@@ -593,7 +593,7 @@
     if (await save(u, 'changelog.create', null, { id: id, version: rec.version }, '')) API.forceRender();
   }
   async function toggleChangelog(id) { var c = (A.data.changelog || {})[id]; if (!c) return; var u = {}; u['changelog/' + id + '/published'] = !c.published; u['changelog/' + id + '/updatedAt'] = now(); u['changelog/' + id + '/updatedBy'] = A.user.uid; if (await save(u, 'changelog.toggle', null, { id: id, published: !c.published }, '')) API.forceRender(); }
-  async function deleteChangelog(id) { if (!confirm('Soft-delete changelog ' + id + '?')) return; var u = {}; u['changelog/' + id + '/deleted'] = true; u['changelog/' + id + '/updatedAt'] = now(); if (await save(u, 'changelog.delete', null, { id: id, deleted: true }, '')) API.forceRender(); }
+  async function deleteChangelog(id) { if (!await API.confirm('Soft-delete changelog ' + id + '?')) return; var u = {}; u['changelog/' + id + '/deleted'] = true; u['changelog/' + id + '/updatedAt'] = now(); if (await save(u, 'changelog.delete', null, { id: id, deleted: true }, '')) API.forceRender(); }
   async function createFunFact() { var en = val('ffEn').trim(); if (!en) { toast('Write the fact (EN) first', 'err'); return; } var id = 'fact-' + now().toString(36); var u = {}; u['funFacts/' + id] = { id: id, en: en.slice(0, 200), ko: val('ffKo').slice(0, 200), createdAt: now(), updatedAt: now(), deleted: false }; if (await save(u, 'funfact.create', null, { id: id }, '')) API.forceRender(); }
   async function deleteFunFact(id) { var u = {}; u['funFacts/' + id + '/deleted'] = true; u['funFacts/' + id + '/updatedAt'] = now(); if (await save(u, 'funfact.delete', null, { id: id }, '')) API.forceRender(); }
   async function createHof() { var title = val('hofTitle').trim(); if (!title) { toast('Title required', 'err'); return; } var id = 'hof-' + now().toString(36); var u = {}; u['hallOfFame/' + id] = { id: id, title: title.slice(0, 80), winner: val('hofWinner').slice(0, 60), note: val('hofNote').slice(0, 200), at: now(), createdAt: now(), createdBy: A.user.uid, deleted: false }; if (await save(u, 'hof.create', null, { id: id }, '')) API.forceRender(); }
@@ -621,7 +621,7 @@
     if (await save(u, 'tournament.snapshot', null, { id: id, rows: rows.split('\n').length }, '')) API.forceRender();
   }
   async function tournamentCycle(id) { var t = (A.data.tournaments || {})[id]; if (!t) return; var order = ['draft', 'open', 'running', 'ended']; var next = order[(order.indexOf(t.status) + 1) % order.length]; var u = {}; u['tournaments/' + id + '/status'] = next; u['tournaments/' + id + '/updatedAt'] = now(); if (await save(u, 'tournament.status', null, { id: id, status: next }, '')) API.forceRender(); }
-  async function deleteTournament(id) { if (!confirm('Soft-delete tournament?')) return; var u = {}; u['tournaments/' + id + '/deleted'] = true; u['tournaments/' + id + '/updatedAt'] = now(); if (await save(u, 'tournament.delete', null, { id: id }, '')) API.forceRender(); }
+  async function deleteTournament(id) { if (!await API.confirm('Soft-delete tournament?')) return; var u = {}; u['tournaments/' + id + '/deleted'] = true; u['tournaments/' + id + '/updatedAt'] = now(); if (await save(u, 'tournament.delete', null, { id: id }, '')) API.forceRender(); }
 
   /* ══ 13) GOVERNANCE · SECURITY ═══════════════════════════════════════════ */
   function renderGovernance() {
