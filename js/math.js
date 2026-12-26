@@ -97,7 +97,8 @@
     }
     s.owned = cleanMap(raw.owned, 140, 32, /^[a-z0-9_-]{1,32}$/, function (v) { return clampi(v, 0, 1e9, 0); });
     s.customOwned = cleanMap(raw.customOwned, 300, 40, /^[A-Za-z0-9_-]{2,40}$/, function (v) { return clampi(v, 0, 1e6, 0); });
-    s.epics = cleanMap(raw.epics, 60, 32, /^[a-z0-9_-]{1,32}$/, function (v) { var n = clampNum(v, 0, 1e15, 0); return n > 0 ? n : undefined; });
+    // epics store the unlock timestamp — rules require an INTEGER (newData.val() % 1 === 0), so floor it here
+    s.epics = cleanMap(raw.epics, 60, 32, /^[a-z0-9_-]{1,32}$/, function (v) { var n = clampi(v, 0, 1e15, 0); return n > 0 ? n : undefined; });
     s.stardustOwned = cleanMap(raw.stardustOwned, 40, 32, /^[a-z0-9_-]{1,32}$/, function (v) { return clampi(v, 0, 1e9, 0); });
     var up = isObj(raw.upgrades) ? raw.upgrades : {};
     s.upgrades = { resonance: clampi(up.resonance, 0, 20, 0), hyperdrive: clampi(up.hyperdrive, 0, 10, 0), tap: clampi(up.tap, 0, 30, 0), lens: clampi(up.lens, 0, 20, 0), forge: clampi(up.forge, 0, 20, 0) };

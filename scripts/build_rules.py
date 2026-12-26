@@ -120,16 +120,36 @@ DIFFICULTY = ["common", "rare", "epic", "legendary", "mythic"]
 MODES = ["draft", "sale", "assigned"]
 
 # ── saves/{uid} ─────────────────────────────────────────────────────────────
+# REAL Firebase RTDB strips null / undefined / EMPTY OBJECTS `{}` from every write BEFORE
+# storing and BEFORE evaluating rules. A fresh player's save therefore arrives WITHOUT
+# `owned: {}`, `epics: {}`, `stardustOwned: {}` (also true for any map they have not filled yet),
+# so `newData.hasChildren([...])` must NEVER require a map that can legally be empty.
+# Only fields that always carry a scalar value (string / number / boolean — all of which are
+# stored even when '' / 0 / false) OR a map that is guaranteed non-empty (upgrades, themes with
+# themes.owned.default, settings, device, meta) are required here. When a map IS present its
+# per-child `.validate` rules stay harsh (key regex + integer/value bounds + $other: false).
 REQUIRED_SAVE_FIELDS = [
     "version", "score", "lifetimeScore", "totalManualClicks", "manualCPSBase", "autoCPSBase",
     "peakManualCPS", "peakCPS", "best10sBurstCPS", "stardust", "lifetimeStardust", "eventCurrency",
-    "currentUniverse", "playtimeSeconds", "dailyStreak", "prestiges", "owned", "epics", "stardustOwned",
+    "currentUniverse", "playtimeSeconds", "dailyStreak", "prestiges",
     "upgrades", "themes", "settings", "device", "meta", "pbScore", "lastActiveAt", "lastSavedAt", "updatedAt",
 ]
 
+# freezeClicking: no score/currency gains while frozen. A brand-new save has NO `data` yet, so
+# `data.child(...).val()` is null — ordering a number against null is a rules TYPE ERROR (deny).
+# Guard with `!data.exists()` plus isNumber() on both sides of every comparison.
 FROZEN_OK = O(
     "root.child('settings').child('freezeClicking').val() !== true",
+    "!data.exists()",
     A(
+        "data.child('lifetimeScore').isNumber()",
+        "data.child('score').isNumber()",
+        "data.child('stardust').isNumber()",
+        "data.child('totalManualClicks').isNumber()",
+        "newData.child('lifetimeScore').isNumber()",
+        "newData.child('score').isNumber()",
+        "newData.child('stardust').isNumber()",
+        "newData.child('totalManualClicks').isNumber()",
         "newData.child('lifetimeScore').val() <= data.child('lifetimeScore').val()",
         "newData.child('score').val() <= data.child('score').val()",
         "newData.child('stardust').val() <= data.child('stardust').val()",
@@ -137,8 +157,16 @@ FROZEN_OK = O(
     ),
 )
 
+# Head Chef theme (`admin-gold`): ADMIN만 사용/지급 가능. 일반 유저·서브관리자는 어드민이
+# 부여한 `themes/owned/admin-gold === true` 를 유지할 수만 있고, 스스로 true 로 바꿀 수는 없다.
+# (이미 부여된 상태(data === true)에서의 유지·false 로의 해제는 허용; 최초 부여는 ADMIN 쓰기만)
+HEAD_CHEF_NOT_SELF_GRANTED = O(
+    "newData.child('themes').child('owned').child('admin-gold').val() !== true",
+    "data.child('themes').child('owned').child('admin-gold').val() === true",
+)
+
 SAVE_USER_WRITE = A(
-    OWN(), "newData.exists()", APPROVED, NOT_BANNED, NOT_TIMED_OUT, MAINT_OFF, SPECTATOR_OFF, FROZEN_OK,
+    OWN(), "newData.exists()", APPROVED, NOT_BANNED, NOT_TIMED_OUT, MAINT_OFF, SPECTATOR_OFF, FROZEN_OK, HEAD_CHEF_NOT_SELF_GRANTED,
 )
 
 ITEM_KEY = r"/^[a-z0-9_-]{1,32}$/"
@@ -395,6 +423,8 @@ def make_custom_items():
                     "source": enum("assign", "admin"),
                     "deleted": {".validate": "newData.isBoolean()"},
                     "deletedAt": num(0, 1e15),
+                    "revokedAt": num(0, 1e15),
+                    "revokedBy": text(64),
                     "note": text(200),
                     "$other": {".validate": False},
                 },
@@ -440,6 +470,12 @@ def make_accounts():
     )
     self_write = A(OWN(), "newData.exists()", "newData.child('email').val() === auth.token.email",
                    O(self_create_ok, self_update_ok))
+    # ADMIN may set any NON-admin user's status freely (approved / pending / rejected).
+    # Anti-lockout: an account whose roles/$uid is 'admin' can never be moved to pending/rejected.
+    admin_write_user = A(
+        ADMIN, "newData.exists()",
+        O("newData.child('status').val() === 'approved'", "root.child('roles').child($uid).val() !== 'admin'"),
+    )
     perm_children = {k: boolean() for k in PERM_KEYS}
     perm_children["$other"] = {".validate": False}
     return {
@@ -462,7 +498,7 @@ def make_accounts():
         "users": {
             "$uid": {
                 ".read": O(ADMIN, OWN()),
-                ".write": O(A(ADMIN, "newData.exists()"), self_write),
+                ".write": O(admin_write_user, self_write),
                 ".validate": A(
                     IS_OBJ,
                     "newData.hasChildren(['email','displayName','status','createdAt','updatedAt'])",

@@ -299,7 +299,7 @@
     th('argentina', '🇦🇷', 'Argentina', '아르헨티나', 5e6, 'score', 'shop', 0.11, { bg1: '#eff6ff', bg2: '#bfdbfe', panel: '#fbfdff', accent: '#0284c7', accent2: '#facc15', text: '#0c2d48', bar: '#bcd9f7', bar2: '#075985' }, 'none', 'culture'),
     th('mexico', '🇲🇽', 'Mexico', '멕시코', 5e6, 'score', 'shop', 0.11, { bg1: '#f0fdf4', bg2: '#bbf7d0', panel: '#fbfffc', accent: '#15803d', accent2: '#dc2626', text: '#14532d', bar: '#b5e7c3', bar2: '#166534' }, 'none', 'culture'),
     th('stardust-nebula', '✨', 'Stardust Nebula', '스타더스트 성운', 0, 'stardust', 'task', 0.05, { bg1: '#0b0720', bg2: '#2a155e', panel: '#1b1140', accent: '#ffd66b', accent2: '#6ee7ff', text: '#efe9ff', bar: '#5b43b8', bar2: '#1b1140' }, 'stars', 'event'),
-    th('admin-gold', '👑', 'Head-Admin Gold', '총괄 관리자 골드', 0, 'score', 'admin', 0.25, { bg1: '#1c1405', bg2: '#4a3406', panel: '#2a1f07', accent: '#fbbf24', accent2: '#f59e0b', text: '#fff7d6', bar: '#8a6a1a', bar2: '#2e2105' }, 'stars', 'admin')
+    th('admin-gold', '👑', 'Head Chef', '헤드 셰프', 0, 'score', 'admin', 0.25, { bg1: '#1c1405', bg2: '#4a3406', panel: '#2a1f07', accent: '#fbbf24', accent2: '#f59e0b', text: '#fff7d6', bar: '#8a6a1a', bar2: '#2e2105' }, 'stars', 'admin')
   ];
   var THEMES_MAP = {};
   THEMES.forEach(function (t) { THEMES_MAP[t.id] = t; });
@@ -429,6 +429,7 @@
       shareCardTitle: 'Shareable summary card', copySummary: 'Copy summary',
       dataSyncTitle: 'Periodic RTDB activity sync', dataExportTitle: 'Export', dataImportTitle: 'Import',
       copyExport: 'Copy export', downloadJson: 'Download .json', validateImport: 'Validate & Import', rollbackBackupBtn: '↩ Rollback 1-slot backup',
+      importAdminOnly: 'Data import is Admin-only. Ask an admin to restore your backup.',
       dataResetTitle: 'Reset Code Protection', dataSettingsTitle: 'Settings',
       lowPowerSetting: 'Low-power / Chromebook', notationSetting: 'Notation', soundSetting: 'Sound',
       notationShort: 'Short (1.23M)', notationSci: 'Scientific (1.23e6)', notationFull: 'Full (1,234,567)',
@@ -495,6 +496,7 @@
       shareCardTitle: '공유용 요약 카드', copySummary: '요약 복사',
       dataSyncTitle: '주기적 RTDB 활동 동기화', dataExportTitle: '내보내기', dataImportTitle: '가져오기',
       copyExport: '내보내기 복사', downloadJson: '.json 다운로드', validateImport: '검증 후 가져오기', rollbackBackupBtn: '↩ 1슬롯 백업으로 되돌리기',
+      importAdminOnly: '데이터 가져오기는 관리자만 가능해요. 백업 복구가 필요하면 관리자에게 요청해 주세요.',
       dataResetTitle: '리셋 코드 보호', dataSettingsTitle: '설정',
       lowPowerSetting: '저전력 / 크롬북', notationSetting: '표기법', soundSetting: '사운드',
       notationShort: '축약 (1.23M)', notationSci: '과학 (1.23e6)', notationFull: '전체 (1,234,567)',

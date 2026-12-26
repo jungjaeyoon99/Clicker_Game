@@ -11,6 +11,9 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const RE = require('./rule_engine.js');
+require('../js/big.js');
+require('../js/math.js'); // sets globalThis.ClickerMath (needs globalThis.Big from big.js)
+const M = global.ClickerMath;
 
 const RULES_PATH = process.env.CLICKER_RULES_PATH || path.join(__dirname, '..', 'database.rules.json');
 const RULES_RAW = fs.readFileSync(RULES_PATH, 'utf8');
@@ -164,10 +167,12 @@ function buildSeed() {
     'c-draft': mkCustom('c-draft', 'draft', { name: 'Secret Draft' }),
     'c-sale': mkCustom('c-sale', 'sale'),
     'c-assigned': mkCustom('c-assigned', 'assigned', { name: 'VIP Gift' }),
+    'c-deleted': mkCustom('c-deleted', 'sale', { name: 'Deleted Relic', deleted: true, deletedAt: T0, deletedBy: 'uid-admin' }),
   };
   const customItemIndex = {
     'c-sale': { mode: 'sale', at: T0, deleted: false },
     'c-assigned': { mode: 'assigned', at: T0, deleted: false },
+    'c-deleted': { mode: 'sale', at: T0, deleted: true },
   };
   return {
     roles: roles,
@@ -1173,7 +1178,11 @@ function testIntervalAndBounds() {
   denyWrite(U, 'saves/uid-user', mkSave(U, { device: { ua: 'x', platform: 'web' } }), 'device missing touch');
   denyWrite(U, 'saves/uid-user', mkSave(U, { device: { ua: 'x', platform: 'web', touch: false, evil: 1 } }), 'device unknown key');
   denyWrite(U, 'saves/uid-user', mkSave(U, { evilField: 1 }), 'unknown top-level save field');
-  denyWrite(U, 'saves/uid-user', (() => { const s = mkSave(U); delete s.owned; return s; })(), 'missing required field owned');
+  allowWrite(U, 'saves/uid-user', (() => { const s = mkSave(U); delete s.owned; return s; })(), 'RTDB strips empty map: save without owned is now ALLOWED (was denied before the strip fix)');
+  allowWrite(U, 'saves/uid-user', (() => { const s = mkSave(U); delete s.owned; delete s.epics; delete s.stardustOwned; delete s.customOwned; return s; })(), 'save without owned/epics/stardustOwned/customOwned allowed (empty maps stripped by RTDB)');
+  denyWrite(U, 'saves/uid-user', (() => { const s = mkSave(U); delete s.settings; return s; })(), 'missing required field settings');
+  denyWrite(U, 'saves/uid-user', (() => { const s = mkSave(U); delete s.device; return s; })(), 'missing required field device');
+  denyWrite(U, 'saves/uid-user', (() => { const s = mkSave(U); delete s.meta; return s; })(), 'missing required field meta');
   denyWrite(U, 'saves/uid-user', (() => { const s = mkSave(U); delete s.lifetimeScore; return s; })(), 'missing required lifetimeScore');
   denyWrite(U, 'saves/uid-user', mkSave(U, { giftTree: { cap: 10, gifts: { g1: { from: 'x', at: T0, opened: false, value: 5, emoji: '🎁', evil: 1 } } } }), 'gift unknown key');
   denyWrite(U, 'saves/uid-user', mkSave(U, { runs: { r1: { at: T0, score: 1, cps: 1, mode: 'normal', x: 1 } } }), 'run unknown key');
@@ -1318,6 +1327,186 @@ function testOfflineConfig() {
   denyWrite(A, 'macros/m-toolong', { id: 'm-toolong', name: 'snap', description: '', data: 'x'.repeat(60001), createdAt: NOW, createdBy: A, updatedAt: NOW, deleted: false }, 'macro data 60001');
 }
 
+// ── RTDB empty-object stripping (real Firebase semantics) ────────────────────
+function freshStrippedSave(over) {
+  // EXACTLY what a brand-new player's buildSavePayload() looks like after real RTDB strips `{}`:
+  // owned / customOwned / epics / stardustOwned / tasks / achievements / splits / runs / giftTree.gifts / customPricing are GONE.
+  const s = mkSave('uid-sub');
+  ['owned', 'customOwned', 'epics', 'stardustOwned', 'tasks', 'achievements', 'splits', 'runs', 'customPricing'].forEach((k) => delete s[k]);
+  s.giftTree = { cap: 10 };
+  s.score = 0; s.lifetimeScore = 0; s.totalManualClicks = 0; s.manualCPSBase = 1; s.autoCPSBase = 0;
+  s.personalManualMult = 1; s.personalAutoMult = 1; s.personalGlobalMult = 1;
+  s.peakManualCPS = 0; s.peakCPS = 0; s.best10sBurstCPS = 0;
+  s.critChanceOverride = 0; s.critMultOverride = 0; s.comboPowerOverride = 0; s.comboDurationOverride = 0;
+  s.feverTimeRemaining = 0; s.pendingOfflineScore = 0;
+  s.stardust = 0; s.lifetimeStardust = 0; s.eventCurrency = 0; s.currentUniverse = 'home';
+  s.playtimeSeconds = 0; s.dailyStreak = 1; s.prestiges = 0; s.pbScore = 0;
+  s.upgrades = { resonance: 0, hyperdrive: 0, tap: 0, lens: 0, forge: 0 };
+  s.themes = { equipped: 'default', owned: { default: true } };
+  s.settings = { notation: 'short', lowPower: false, sound: 'thock', i18n: 'en', keybind: 'Space', particles: true, haptics: true };
+  s.device = { ua: '', platform: 'web', touch: false };
+  s.meta = { flags: '', clientBuild: '1.0.0' };
+  s.lastLoginDate = '2026-12-26'; s.lastClickDelta = 0; s.ip = '';
+  return Object.assign(s, over || {});
+}
+
+function testRtdbStrip() {
+  setGroup('rtdbstrip');
+  const U = 'uid-sub';   // approved, NO save in SEED → truly fresh player
+  const A = 'uid-admin';
+
+  // 0) the strip helper mirrors real RTDB: null / undefined / empty objects are dropped recursively
+  check('RTDB strip: {a:1,b:{},c:{d:{}}} → {a:1}', JSON.stringify(RE.stripEmptyObjects({ a: 1, b: {}, c: { d: {} } })) === '{"a":1}');
+  check('RTDB strip: all-empty object → null (delete at path)', RE.stripEmptyObjects({ b: {} }) === null && RE.stripEmptyObjects({}) === null && RE.stripEmptyObjects(null) === null);
+  check("RTDB strip: scalars '' / 0 / false are preserved", JSON.stringify(RE.stripEmptyObjects({ s: '', n: 0, b: false })) === '{"s":"","n":0,"b":false}');
+  const postFresh = RE.setAtPath(SEED, 'saves/' + U, mkSave(U, { owned: {}, epics: {}, stardustOwned: {}, customOwned: {}, tasks: {}, giftTree: { cap: 10, gifts: {} } }));
+  check('RTDB strip: setAtPath drops empty maps from the stored post tree', postFresh.saves[U].owned === undefined && postFresh.saves[U].epics === undefined && postFresh.saves[U].stardustOwned === undefined && postFresh.saves[U].giftTree.gifts === undefined);
+
+  // 1) THE BUG — fresh player's Sync now (owned/epics/stardustOwned were {} → stripped by RTDB)
+  const fresh = freshStrippedSave();
+  allowWrite(U, 'saves/' + U, fresh, 'FRESH player stripped save (no owned/epics/stardustOwned) → ALLOWED');
+  allowWrite(U, 'saves/' + U, mkSave(U), 'fresh payload WITH empty maps → engine strips them before validating → ALLOWED');
+  allowWrite(U, 'saves/' + U, freshStrippedSave({ owned: { stone: 3 } }), 'only owned present; epics/stardustOwned absent → ALLOWED');
+  allowWrite(U, 'saves/' + U, freshStrippedSave({ epics: { 'first-spark': T0 }, stardustOwned: { 'dust-collector': 2 } }), 'epics + stardustOwned present, owned absent → ALLOWED');
+  allowWrite(A, 'saves/' + U, fresh, 'ADMIN creates default save for a user without one (stripped) → ALLOWED');
+  denyWrite(U, 'saves/' + U, freshStrippedSave({ owned: { 'Bad Key!': 1 } }), 'owned map with bad key still DENIED when present');
+  denyWrite(U, 'saves/' + U, freshStrippedSave({ owned: { stone: 1.5 } }), 'owned non-integer still DENIED');
+  denyWrite(U, 'saves/' + U, freshStrippedSave({ epics: { 'first-spark': 1.5 } }), 'epic float timestamp still DENIED (integer required)');
+  allowWrite(U, 'saves/' + U, freshStrippedSave({ epics: { 'first-spark': Math.floor(T0) } }), 'epic integer timestamp ALLOWED');
+
+  // 2) math.normalizeState floors epics to an integer (float timestamp can never fail .validate)
+  const nrm = M.normalizeState({ epics: { 'first-spark': 1700000000123.7 } });
+  check('normalizeState floors epics timestamp to integer', nrm.epics['first-spark'] === Math.floor(1700000000123.7) && nrm.epics['first-spark'] % 1 === 0, JSON.stringify(nrm.epics));
+  allowWrite(U, 'saves/' + U, freshStrippedSave({ epics: nrm.epics }), 'normalizeState-floored epics passes rules');
+  const nrmFresh = M.normalizeState(M.defaultState());
+  allowWrite(U, 'saves/' + U, nrmFresh, 'normalizeState(defaultState()) (fresh player payload) → ALLOWED');
+
+  // 3) freezeClicking with NO prior save (data.child(...).val() === null must not type-error)
+  const frozen = clone(SEED); frozen.settings.freezeClicking = true;
+  allowWrite(U, 'saves/' + U, fresh, 'freezeClicking ON + no prior save (fresh player) → ALLOWED (guarded !data.exists())', frozen);
+  check('freezeClicking ON + existing save: higher score DENIED', !canWrite('uid-user', 'saves/uid-user', mkSave('uid-user', { score: 2000, lifetimeScore: 6000 }), frozen).allowed);
+  check('freezeClicking ON + existing save: equal score ALLOWED', canWrite('uid-user', 'saves/uid-user', mkSave('uid-user', { lastSavedAt: NOW }), frozen).allowed);
+  const lbVal = { uid: U, name: 'sub', score: 10, lifetimeScore: 10, manualCPS: 1, autoCPS: 0, stardust: 0, updatedAt: NOW, hidden: false, dq: false, pinned: false, flagged: false };
+  const lbNoSave = ENGINE.checkWrite('leaderboard/' + U, lbVal, { auth: authOf(U), root: SEED, now: NOW });
+  check('leaderboard write with no save → DENIED (type-safe, no crash)', lbNoSave.allowed === false);
+  const afterFresh = clone(SEED); afterFresh.saves[U] = fresh;
+  const lbVal2 = { uid: U, name: 'sub', score: 0, lifetimeScore: 0, manualCPS: 1, autoCPS: 0, stardust: 0, updatedAt: NOW, hidden: false, dq: false, pinned: false, flagged: false };
+  check('leaderboard right after fresh save exists → ALLOWED', ENGINE.checkWrite('leaderboard/' + U, lbVal2, { auth: authOf(U), root: afterFresh, now: NOW }).allowed === true);
+  check('leaderboard within own lifetimeScore → ALLOWED', ENGINE.checkWrite('leaderboard/uid-user', mkBoard('uid-user', { score: 5000, lifetimeScore: 5000, updatedAt: NOW }), { auth: authOf('uid-user'), root: SEED, now: NOW }).allowed === true);
+
+  // 4) full late-game save: every owned collection survives normalization + rules
+  const full = freshStrippedSave({
+    score: 12345, lifetimeScore: 99999,
+    owned: { stone: 12, knife: 2 }, customOwned: { 'c-sale': 3 }, epics: { 'first-spark': T0 },
+    stardustOwned: { 'dust-collector': 4 }, tasks: { 'first-100-clicks': { count: 5, lastClaimedAt: T0, claimed: 1 } },
+    achievements: { 'first-click': T0 }, splits: { '1K': 1234 }, runs: { r1: { at: T0, score: 10, cps: 1, mode: 'normal' } },
+    themes: { equipped: 'midnight', owned: { default: true, midnight: true } },
+    upgrades: { resonance: 2, hyperdrive: 1, tap: 3, lens: 0, forge: 0 },
+    giftTree: { cap: 10, gifts: { g1: { from: 'admin', at: T0, opened: false, value: 5, emoji: '🎁' } } },
+    customPricing: { 'c-sale': 1 }
+  });
+  allowWrite(U, 'saves/' + U, full, 'full save with owned regular + customOwned + epics + stardustOwned + themes + upgrades → ALLOWED');
+  const rt = M.normalizeState(Object.assign({}, full, { themes: { equipped: 'midnight', owned: { default: true, midnight: true } } }));
+  check('normalizeState keeps every owned collection (owned/customOwned/epics/stardustOwned/themes/upgrades/achievements)',
+    rt.owned.stone === 12 && rt.owned.knife === 2 && rt.customOwned['c-sale'] === 3 && rt.epics['first-spark'] === T0 &&
+    rt.stardustOwned['dust-collector'] === 4 && rt.themes.owned.midnight === true && rt.upgrades.tap === 3 && rt.achievements['first-click'] === T0);
+  allowWrite(U, 'saves/' + U, rt, 'normalizeState(full) round-trips through the rules');
+
+  // 5) writing {} at a map path is a RTDB delete
+  const withOwned = clone(SEED); withOwned.saves[U] = full;
+  const delEmpty = ENGINE.checkWrite('saves/' + U + '/owned', {}, { auth: authOf(U), root: withOwned, now: NOW });
+  check('write {} to saves/{uid}/owned = RTDB delete (removed node is not validated)', delEmpty.allowed === true || delEmpty.code === 'WRITE');
+}
+
+// ── Admin features v2: restore soft-deleted custom item / unassign / score edit / remote import / Head Chef grant ──
+function testAdminV2() {
+  setGroup('adminv2');
+  const A = 'uid-admin', U = 'uid-user', S = 'uid-sub';
+
+  // restore soft-deleted custom item (deleted:true → false) + index back to sale/assigned
+  const cdel = clone(SEED).customItems['c-deleted'];
+  allowWrite(A, 'customItems/c-deleted', Object.assign({}, cdel, { deleted: false, updatedAt: NOW }), 'ADMIN restores soft-deleted custom item (deleted:false)');
+  allowWrite(A, 'customItemIndex/c-deleted', { mode: 'sale', at: NOW, deleted: false }, 'ADMIN restores customItemIndex entry (sale, deleted:false)');
+  denyWrite(U, 'customItems/c-deleted', Object.assign({}, cdel, { deleted: false, updatedAt: NOW }), 'user cannot restore custom item');
+  denyWrite(S, 'customItems/c-deleted', Object.assign({}, cdel, { deleted: false, updatedAt: NOW }), 'subadmin cannot restore custom item');
+  denyWrite(U, 'customItemIndex/c-deleted', { mode: 'sale', at: NOW, deleted: false }, 'user cannot restore custom item index');
+  denyWrite(S, 'customItemIndex/c-deleted', { mode: 'sale', at: NOW, deleted: false }, 'subadmin cannot restore custom item index');
+  denyWrite(A, 'customItems/c-deleted', Object.assign({}, cdel, { deleted: false, updatedAt: NOW, evil: 1 }), 'restore with unknown field still rejected');
+
+  // unassign (soft-revoke userCustomItems: deleted:true + revokedAt + revokedBy)
+  const grant = clone(SEED).userCustomItems['uid-user']['c-assigned'];
+  const revoked = Object.assign({}, grant, { deleted: true, revokedAt: NOW, revokedBy: A });
+  allowWrite(A, 'userCustomItems/uid-user/c-assigned', revoked, 'ADMIN unassigns (deleted:true, revokedAt, revokedBy)');
+  allowWrite(A, 'userCustomItems/uid-user/c-assigned', Object.assign({}, grant, { count: 4 }), 'ADMIN edits assigned count');
+  allowWrite(A, 'userCustomItems/uid-user/c-assigned', grant, 'ADMIN re-assigns (deleted:false, no revoke fields)');
+  denyWrite(U, 'userCustomItems/uid-user/c-assigned', revoked, 'user cannot unassign / rewrite own grant');
+  denyWrite(S, 'userCustomItems/uid-user/c-assigned', revoked, 'subadmin cannot unassign');
+  denyWrite(null, 'userCustomItems/uid-user/c-assigned', revoked, 'unauth cannot unassign');
+  denyWrite(A, 'userCustomItems/uid-user/c-assigned', Object.assign({}, revoked, { revokedAt: 'now' }), 'revokedAt must be a number');
+  denyWrite(A, 'userCustomItems/uid-user/c-assigned', Object.assign({}, revoked, { revokedBy: 'x'.repeat(65) }), 'revokedBy > 64 chars rejected');
+  denyWrite(A, 'userCustomItems/uid-user/c-assigned', Object.assign({}, revoked, { evil: 1 }), 'unknown field on unassign rejected');
+  denyWrite(A, 'userCustomItems/uid-user/c-assigned', (() => { const g = clone(revoked); delete g.itemId; return g; })(), 'unassign missing itemId rejected');
+
+  // score edit — ADMIN only (leaf or whole save, incl. frozen / maintenance)
+  allowWrite(A, 'saves/uid-user/score', 12345, 'ADMIN edits user score leaf');
+  allowWrite(A, 'saves/uid-user/lifetimeScore', 50000, 'ADMIN edits user lifetimeScore leaf');
+  allowWrite(A, 'saves/uid-user', mkSave('uid-user', { score: 12345, lifetimeScore: 50000 }), 'ADMIN writes full imported/edited save');
+  denyWrite(U, 'saves/uid-other/score', 999999, 'user cannot edit another user score leaf');
+  denyWrite(U, 'saves/uid-other/lifetimeScore', 999999, 'user cannot edit another user lifetimeScore leaf');
+  denyWrite(U, 'saves/uid-other', mkSave('uid-other', { score: 999999 }), 'user cannot overwrite another user save (import blocked)');
+  denyWrite(S, 'saves/uid-other', mkSave('uid-other', { score: 999999 }), 'subadmin cannot overwrite another user save (import blocked)');
+  denyWrite(S, 'saves/uid-other/score', 999999, 'subadmin cannot edit another user score leaf');
+  denyWrite(null, 'saves/uid-other', mkSave('uid-other', { score: 999999 }), 'unauth cannot overwrite another user save');
+  denyWrite(null, 'saves/uid-other/score', 999999, 'unauth cannot edit score leaf');
+  const frozen2 = clone(SEED); frozen2.settings.freezeClicking = true; frozen2.settings.maintenanceMode = true;
+  allowWrite(A, 'saves/uid-user/score', 777, 'ADMIN score edit while frozen + maintenance', frozen2);
+
+  // admin remote import bundle: imported save + snapshot archive + adminLog (atomic)
+  const imp = freshStrippedSave();
+  const snap = mkSnapshot('snap-imp', { reason: 'remote-import-before', createdAt: NOW });
+  const impLog = mkLog('log-imp', { id: 'log-imp', at: NOW, action: 'user.import', actorUid: A, actorEmail: EMAILS[A], actorRole: 'admin', target: 'saves/' + U, before: '{}', after: '{}', deleted: false });
+  const bundle = multiWrite(A, [
+    ['saves/' + U, Object.assign({}, imp, { score: 4242, lifetimeScore: 4242 })],
+    ['saveSnapshots/' + U + '/snap-imp', snap],
+    ['adminLogs/log-imp', impLog],
+  ]);
+  check('ADMIN remote import bundle (save + snapshot + user.import log) atomic ALLOWED', bundle.allowed, JSON.stringify(bundle.errs));
+  const bundleNoSave = multiWrite(A, [
+    ['saves/' + 'uid-timed', Object.assign({}, imp, { score: 4242, lifetimeScore: 4242 })],
+    ['adminLogs/log-imp2', mkLog('log-imp2', { id: 'log-imp2', at: NOW, action: 'user.import', actorUid: A, actorEmail: EMAILS[A], actorRole: 'admin', target: 'saves/uid-timed', before: '{}', after: '{}', deleted: false })],
+  ]);
+  check('ADMIN remote import into a user with NO save (creates save) ALLOWED', bundleNoSave.allowed, JSON.stringify(bundleNoSave.errs));
+  // user cannot append admin logs for their own import either
+  denyWrite(U, 'adminLogs/log-imp3', mkLog('log-imp3', { id: 'log-imp3', action: 'user.import' }), 'user cannot write a user.import adminLog');
+
+  // signup approval STATUS control: ADMIN moves any non-admin user approved / pending / rejected freely
+  allowWrite(A, 'users/uid-user', mkUser('uid-user', { status: 'pending', updatedAt: NOW }), 'ADMIN sets approved → pending (non-admin user)');
+  allowWrite(A, 'users/uid-user', mkUser('uid-user', { status: 'rejected', updatedAt: NOW }), 'ADMIN sets pending → rejected (non-admin user)');
+  const rejSeed = clone(SEED); rejSeed.users['uid-rej'] = mkUser('uid-rej', { status: 'rejected' });
+  allowWrite(A, 'users/uid-rej', mkUser('uid-rej', { status: 'approved', updatedAt: NOW, approvedAt: NOW, approvedBy: A, selfApproved: false }), 'ADMIN sets rejected → approved', rejSeed);
+  denyWrite(U, 'users/uid-user', mkUser('uid-user', { status: 'rejected', updatedAt: NOW }), 'user cannot change own status by profile write');
+  denyWrite(S, 'users/uid-user', mkUser('uid-user', { status: 'pending' }), 'subadmin cannot change another user status');
+  denyWrite(null, 'users/uid-user', mkUser('uid-user', { status: 'pending' }), 'unauth cannot change user status');
+  // anti-lockout: even an ADMIN cannot move an admin account to pending / rejected
+  denyWrite(A, 'users/uid-fresh-admin', mkUser('uid-fresh-admin', { status: 'pending', updatedAt: NOW }), 'anti-lockout: admin cannot set another admin to pending');
+  denyWrite(A, 'users/uid-fresh-admin', mkUser('uid-fresh-admin', { status: 'rejected', updatedAt: NOW }), 'anti-lockout: admin cannot set another admin to rejected');
+  denyWrite(A, 'users/uid-admin', mkUser('uid-admin', { status: 'pending', updatedAt: NOW }), 'anti-lockout: admin cannot set OWN admin account to pending');
+  denyWrite(A, 'users/uid-admin', mkUser('uid-admin', { status: 'rejected', updatedAt: NOW }), 'anti-lockout: admin cannot set OWN admin account to rejected');
+  allowWrite(A, 'users/uid-admin', mkUser('uid-admin', { status: 'approved', updatedAt: NOW }), 'admin account may still be written while staying approved');
+  allowWrite(A, 'users/uid-fresh-admin', mkUser('uid-fresh-admin', { status: 'approved', updatedAt: NOW }), 'admin writing another admin profile (status approved) allowed');
+
+  // Head Chef theme (admin-gold): only ADMIN can grant; users keep a granted value, cannot self-grant
+  const grantedSeed = clone(SEED); grantedSeed.saves[U].themes.owned['admin-gold'] = true;
+  allowWrite(A, 'saves/uid-user/themes/owned/admin-gold', true, 'ADMIN grants Head Chef theme to a user');
+  allowWrite(A, 'saves/uid-user/themes/owned/admin-gold', false, 'ADMIN revokes Head Chef theme');
+  allowWrite(U, 'saves/uid-user', mkSave(U, { themes: { equipped: 'admin-gold', owned: { default: true, 'admin-gold': true } } }), 'user keeps + equips an ADMIN-granted Head Chef theme', grantedSeed);
+  denyWrite(U, 'saves/uid-user', mkSave(U, { themes: { equipped: 'admin-gold', owned: { default: true, 'admin-gold': true } } }), 'user CANNOT self-grant Head Chef theme in own save');
+  denyWrite(U, 'saves/uid-user/themes/owned/admin-gold', true, 'user CANNOT self-grant Head Chef theme leaf');
+  denyWrite(S, 'saves/uid-sub', freshStrippedSave({ themes: { equipped: 'admin-gold', owned: { default: true, 'admin-gold': true } } }), 'subadmin CANNOT self-grant Head Chef theme');
+  allowWrite(U, 'saves/uid-user', mkSave(U, { themes: { equipped: 'default', owned: { default: true } } }), 'user save without Head Chef works normally');
+  allowWrite(U, 'saves/uid-user/themes/owned/admin-gold', false, 'user may drop a previously granted Head Chef theme (false)', grantedSeed);
+}
+
 // ── 하드 삭제 없음 / 시드 검증 헬퍼 ──────────────────────────────────────────
 function testSeedSanity() {
   setGroup('static');
@@ -1342,9 +1531,11 @@ testSoftDelete();
 testIntervalAndBounds();
 testLanguage();
 testOfflineConfig();
+testRtdbStrip();
+testAdminV2();
 adminAccessSweep();
 
-const order = ['static', 'unauth', 'user', 'subadmin', 'admin', 'adminbypass', 'customitems', 'multipath', 'softdelete', 'interval', 'language', 'offline', 'adminsweep'];
+const order = ['static', 'unauth', 'user', 'subadmin', 'admin', 'adminbypass', 'customitems', 'multipath', 'softdelete', 'interval', 'language', 'offline', 'rtdbstrip', 'adminv2', 'adminsweep'];
 console.log('\n──────────────────────────────────────────────────────────────');
 for (const g of order) {
   const r = results.groups[g] || { pass: 0, fail: 0 };

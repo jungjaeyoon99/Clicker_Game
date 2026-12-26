@@ -605,25 +605,20 @@ def scenario_user(browser, base, shots):
     C.check("stats modal has share card", page.locator("#shareCard").count() == 1)
     page.click("#modalClose")
 
-    # ── Data page: export / import / reset code / settings ──────────────────
+    # ── Data page: export (everyone) / import (ADMIN-only) / reset code / settings ──
     page.click("#btnData")
     page.wait_for_selector("#modalOverlay:not(.hidden)")
     C.check("data modal shows save interval", "12 s" in page.inner_text("#modalBody"))
     export_txt = page.input_value("#dataExportText")
     C.check("export is CLICKER1 format with checksum", "CLICKER1" in export_txt and "checksum" in export_txt)
-    page.fill("#dataImportText", "{not valid")
-    page.click("#btnDataImport")
-    page.wait_for_timeout(150)
-    C.check("invalid import rejected with message", "✗" in page.inner_text("#dataImportMsg"))
-    # import a modified valid export
-    mod_txt = page.evaluate("(() => { var s = Clicker.state; var c = JSON.parse(JSON.stringify(s)); c.score = 777777; return JSON.stringify(c); })()")
-    page.fill("#dataImportText", mod_txt)
-    page.click("#btnDataImport")
-    page.wait_for_timeout(200)
-    C.check("raw JSON import applied", page.evaluate("Clicker.state.score") >= 777777 and page.evaluate("Clicker.state.score") < 777777 + 50000)
-    page.click("#btnDataRollback")
-    page.wait_for_timeout(200)
-    C.check("1-slot rollback restores previous state", page.evaluate("Clicker.state.score") < 777777)
+    C.check("regular user can still export (copy + download buttons present)", page.locator("#btnDataCopyExport").count() == 1 and page.locator("#btnDataDownload").count() == 1)
+    # Data import is ADMIN-only: non-admin (user/subadmin/guest) gets no import textarea / button / rollback button + clear notice
+    C.check("regular user sees NO import textarea / import button / rollback button", page.locator("#dataImportText").count() == 0 and page.locator("#btnDataImport").count() == 0 and page.locator("#btnDataRollback").count() == 0)
+    C.check("regular user sees the Admin-only import notice (EN)", page.locator("#dataImportAdminOnly").count() == 1 and "Admin-only" in page.inner_text("#dataImportAdminOnly") and "Ask an admin" in page.inner_text("#dataImportAdminOnly"), page.inner_text("#dataImportAdminOnly") if page.locator("#dataImportAdminOnly").count() else "")
+    before_imp = page.evaluate("Clicker.state.score")
+    guard = page.evaluate("(() => { var s = Clicker.state; var c = JSON.parse(JSON.stringify(s)); c.score = 777777; c.lifetimeScore = 777777; return Clicker.importSave(JSON.stringify(c)); })()")
+    C.check("Clicker.importSave() guarded for non-admin (ok:false, state unchanged)", isinstance(guard, dict) and guard.get("ok") is False and abs(page.evaluate("Clicker.state.score") - before_imp) < 1e-6, guard)
+    C.check("Clicker.rollbackBackup() guarded for non-admin", page.evaluate("Clicker.rollbackBackup()") is False)
     # reset code
     page.fill("#resetCodeInput", "1234")
     page.click("#btnSetResetCode")
@@ -655,6 +650,7 @@ def scenario_user(browser, base, shots):
     C.check("KO mode: stat labels translated (점수 / 누적)", "점수" in page.inner_text("#statsRow") and "누적" in page.inner_text("#statsRow"))
     C.check("KO mode: HTML lang attribute = ko", page.evaluate("document.documentElement.lang") == "ko")
     C.check("KO mode: data modal is translated (주기적 RTDB 활동 동기화)", "주기적 RTDB 활동 동기화" in page.inner_text("#modalBody"))
+    C.check("KO mode: Admin-only import notice is Korean (관리자만 가능해요)", page.locator("#dataImportAdminOnly").count() == 1 and "관리자만 가능해요" in page.inner_text("#dataImportAdminOnly"), page.inner_text("#dataImportAdminOnly") if page.locator("#dataImportAdminOnly").count() else "")
     C.check("language choice persisted to users/uid-user/lang = ko (RTDB)", (mock_get(page, "users/uid-user") or {}).get("lang") == "ko", mock_get(page, "users/uid-user"))
     ok_lang_save = wait_until(lambda: ((mock_get(page, "saves/uid-user") or {}).get("settings") or {}).get("i18n") == "ko", 5)
     C.check("language choice persisted to saves/uid-user/settings/i18n = ko (RTDB)", ok_lang_save)
@@ -913,7 +909,7 @@ def scenario_admin(browser, base, shots):
     page.wait_for_timeout(250)
     C.check("cancelling the language modal writes nothing (stays ko)", (mock_get(page, "users/uid-user") or {}).get("lang") == "ko")
     # select uid-user row
-    page.click('#accountsTable tr[data-uid="uid-user"]')
+    page.click('#accountsTable tr[data-uid="uid-user"] td:first-child')
     page.wait_for_timeout(250)
     C.check("clicking account row selects user", "uid-user" in page.inner_text("#tabContent"))
     # approvals
@@ -1239,7 +1235,7 @@ def scenario_bridge(browser, base, shots):
     # admin raw edit score → game adopts via saves listener
     admin.click('#groupTabs [data-group="users"]')
     admin.wait_for_timeout(300)
-    admin.click('#accountsTable tr[data-uid="uid-user"]')
+    admin.click('#accountsTable tr[data-uid="uid-user"] td:first-child')
     admin.wait_for_timeout(300)
     admin.click('#subTabs [data-sub="rawEditor"]')
     admin.wait_for_timeout(400)
@@ -1309,7 +1305,7 @@ def scenario_bridge(browser, base, shots):
     C.check("game tab switched to the 10 s auto-save interval", ok, game.evaluate("Clicker.G.saveInterval"))
     admin.click('#groupTabs [data-group="users"]'); admin.wait_for_timeout(250)
     admin.click('#subTabs [data-sub="accounts"]'); admin.wait_for_timeout(250)
-    admin.click('#accountsTable tr[data-uid="uid-user"]'); admin.wait_for_timeout(250)
+    admin.click('#accountsTable tr[data-uid="uid-user"] td:first-child'); admin.wait_for_timeout(250)
     admin.click('#subTabs [data-sub="rawEditor"]'); admin.wait_for_timeout(350)
     # wait for a fresh auto-sync of the game tab so we know its cadence is alive
     t_sync0 = (mock_get(admin, "saves/uid-user") or {}).get("lastSavedAt") or 0
@@ -1547,7 +1543,7 @@ def scenario_admin_extra(browser, base, shots):
     ids_wired, datts_wired = _admin_ids_wired()
     # select a user so per-user controls render, then scan every sub-tab for buttons/fields with no JS wiring
     page.click('#groupTabs [data-group="users"]'); page.wait_for_timeout(200)
-    page.click('#accountsTable tr[data-uid="uid-user"]'); page.wait_for_timeout(200)
+    page.click('#accountsTable tr[data-uid="uid-user"] td:first-child'); page.wait_for_timeout(200)
     dead = []
     sub_count = 0
     groups = page.eval_on_selector_all("#groupTabs [data-group]", "els => els.map(e => e.getAttribute('data-group'))")
@@ -1778,7 +1774,7 @@ def scenario_admin_extra(browser, base, shots):
     C.set_group("admin-raw2")
     page.click('#groupTabs [data-group="users"]'); page.wait_for_timeout(200)
     page.click('#subTabs [data-sub="accounts"]'); page.wait_for_timeout(250)
-    page.click('#accountsTable tr[data-uid="uid-user"]'); page.wait_for_timeout(250)
+    page.click('#accountsTable tr[data-uid="uid-user"] td:first-child'); page.wait_for_timeout(250)
     page.click('#subTabs [data-sub="rawEditor"]'); page.wait_for_timeout(350)
     C.check("raw editor has the per-user items card (owned regular + custom grants)", page.locator("#rawItemsTable").count() == 1 and page.locator('[data-raw-field="owned.stone"]').count() == 1 and page.locator('[data-custom-grant="c-assigned"]').count() == 1)
     # subtract 500 from score
@@ -1821,12 +1817,12 @@ def scenario_admin_extra(browser, base, shots):
     page.evaluate("window.__mockUpdate('saves/uid-nosave', null); 0")
     page.wait_for_timeout(300)
     page.click('#subTabs [data-sub="accounts"]'); page.wait_for_timeout(250)
-    page.click('#accountsTable tr[data-uid="uid-nosave"]'); page.wait_for_timeout(250)
+    page.click('#accountsTable tr[data-uid="uid-nosave"] td:first-child'); page.wait_for_timeout(250)
     page.click('#subTabs [data-sub="rawEditor"]'); page.wait_for_timeout(300)
     C.check("raw editor shows the initialize-save button for a user without a save", page.locator("#btnInitUserSave").count() == 1)
     page.click("#btnInitUserSave"); reauth_fill(page, "adminpw123"); page.wait_for_timeout(700)
     sv_ns = mock_get(page, "saves/uid-nosave") or {}
-    C.check("initialize save creates a valid default save (score 0, owned {} etc.)", sv_ns.get("score") == 0 and isinstance(sv_ns.get("owned"), dict) and sv_ns.get("version") == 1 and sv_ns.get("updatedAt", 0) > 0)
+    C.check("initialize save creates a valid default save (score 0, owned stripped like real RTDB, version 1)", sv_ns.get("score") == 0 and sv_ns.get("owned") in (None, {}) and sv_ns.get("version") == 1 and sv_ns.get("updatedAt", 0) > 0, sv_ns)
     C.check("initialize save logged (user.save.init) and no PERMISSION_DENIED", any(l.get("action") == "user.save.init" for l in (mock_get(page, "adminLogs") or {}).values()) and len(no_denied(page, "init save")) == 0)
     wait_until(lambda: page.locator('[data-raw-field="score"]').count() == 1, 5)
     C.check("raw editor switches to the full editor after initialize save", page.locator('[data-raw-field="score"]').count() == 1)
@@ -1899,7 +1895,7 @@ def scenario_admin_extra(browser, base, shots):
     page.click('#subTabs [data-sub="rawEditor"]'); page.wait_for_timeout(300)
     C.check("raw editor opens for uid-nosave (last selected)", page.locator("[data-raw-field]").count() > 5)
     page.click('#subTabs [data-sub="accounts"]'); page.wait_for_timeout(200)
-    page.click('#accountsTable tr[data-uid="uid-user"]'); page.wait_for_timeout(200)
+    page.click('#accountsTable tr[data-uid="uid-user"] td:first-child'); page.wait_for_timeout(200)
     page.click('#subTabs [data-sub="rawEditor"]'); page.wait_for_timeout(350)
     page.click("#btnRevokeThemes"); page.wait_for_timeout(450)
     owned = mock_get(page, "saves/uid-user/themes/owned") or {}
@@ -1918,13 +1914,478 @@ def scenario_admin_extra(browser, base, shots):
     C.check("theme bonus override applies economy/themeBonus/midnight = 0.25", mock_get(page, "economy/themeBonus/midnight") == 0.25)
     page.click("#btnSoftResetUser"); reauth_fill(page, "adminpw123"); page.wait_for_timeout(600)
     after_reset = mock_get(page, "saves/uid-user") or {}
-    C.check("Soft-Reset save resets score/owned and keeps epics/themes/settings", after_reset.get("score") == 0 and after_reset.get("owned") == {} and isinstance(after_reset.get("themes"), dict))
+    C.check("Soft-Reset save resets score/owned (empty map stripped by RTDB) and keeps epics/themes/settings", after_reset.get("score") == 0 and after_reset.get("owned") in (None, {}) and isinstance(after_reset.get("themes"), dict))
 
     C.set_group("admin-extra")
     C.check("admin extra flow raised 0 PERMISSION_DENIED", len(no_denied(page, "admin extra")) == 0)
     no_hard_delete(page, "admin extra")
     no_path_errors(page, "admin extra")
     no_errors(errs, "admin extra")
+    ctx.close()
+
+
+def scenario_rtdb_strip(browser, base):
+    """REAL Firebase RTDB strips empty objects `{}` (and null) before storing and before rules.
+    A brand-new player's Sync now must succeed (pre-fix rules → PERMISSION_DENIED) and every owned
+    collection must persist through Sync now → reload."""
+    C.set_group("rtdb-strip")
+    ctx, _ = make_context(browser, build_seed(), base)
+    errs = []
+    page = new_page(ctx, "uid-sub", errs, base + "/index.html")   # approved, NO save in seed → truly fresh
+    page.wait_for_selector("#gameView:not(.hidden)", timeout=8000)
+    page.wait_for_timeout(700)
+    C.check("fresh approved user (uid-sub) starts with no save in RTDB", mock_get(page, "saves/uid-sub") is None)
+    C.check("fresh player JS state has empty owned/epics/stardustOwned maps", page.evaluate("(() => { var s = Clicker.state; return Object.keys(s.owned).length === 0 && Object.keys(s.epics).length === 0 && Object.keys(s.stardustOwned).length === 0; })()"))
+    page.click("#btnSyncNow")
+    ok = wait_until(lambda: (mock_get(page, "saves/uid-sub") or {}).get("version") == 1, 6)
+    sv = mock_get(page, "saves/uid-sub") or {}
+    C.check("fresh player Sync now WRITES saves/uid-sub (no PERMISSION_DENIED)", ok and len(sv) > 10, list(sv.keys())[:6])
+    C.check("stored fresh save has NO empty maps (owned/epics/stardustOwned stripped like real RTDB)", "owned" not in sv and "epics" not in sv and "stardustOwned" not in sv and "customOwned" not in sv, list(sv.keys()))
+    C.check("fresh save still carries every required scalar / non-empty map", all(k in sv for k in ["version", "score", "lifetimeScore", "totalManualClicks", "stardust", "upgrades", "themes", "settings", "device", "meta", "pbScore", "lastActiveAt", "lastSavedAt", "updatedAt"]), list(sv.keys()))
+    st = page.inner_text("#syncStatus")
+    C.check("sync status shows 'Saved … · manual' (NOT 'Write blocked by rules')", "Saved" in st and "manual" in st and "blocked" not in st.lower(), st)
+    C.check("fresh player sync raised 0 PERMISSION_DENIED (strip-aware mock)", len(no_denied(page, "fresh sync")) == 0)
+    # reload → server save (without empty maps) still loads cleanly for the same fresh player
+    page.evaluate("localStorage.clear(); 0")
+    page.reload()
+    page.wait_for_selector("#gameView:not(.hidden)", timeout=8000)
+    page.wait_for_timeout(800)
+    C.check("fresh player reloads from the stripped save (empty maps normalized back to {})", page.evaluate("(() => { var s = Clicker.state; return s.score === 0 && s.owned && Object.keys(s.owned).length === 0 && s.themes.owned.default === true; })()"))
+    page.click("#spacebar"); page.wait_for_timeout(150)
+    page.click("#btnSyncNow")
+    ok2 = wait_until(lambda: (mock_get(page, "saves/uid-sub") or {}).get("totalManualClicks", 0) >= 1, 6)
+    C.check("second sync after a click still succeeds (still no owned map stored)", ok2 and "owned" not in (mock_get(page, "saves/uid-sub") or {}))
+    C.check("reload + second sync raised 0 PERMISSION_DENIED", len(no_denied(page, "fresh sync 2")) == 0)
+    no_errors(errs, "rtdb strip fresh")
+    ctx.close()
+
+    # ── ALL owned collections survive Sync now → reload (localStorage wiped → server save only) ──
+    C.set_group("items-persist")
+    ctx2, _ = make_context(browser, build_seed(), base)
+    errs2 = []
+    pg = new_page(ctx2, "uid-user", errs2, base + "/index.html")
+    pg.wait_for_selector("#gameView:not(.hidden)", timeout=8000)
+    pg.wait_for_timeout(700)
+    pg.evaluate("""(() => {
+      var s = Clicker.state;
+      s.owned = { stone: 12, knife: 2, bullet: 1 };
+      s.customOwned = { 'c-sale': 2 };
+      s.epics = { 'first-spark': 1700000000123 };
+      s.stardustOwned = { 'dust-collector': 3 };
+      s.themes.owned = { default: true, midnight: true };
+      s.upgrades = { resonance: 2, hyperdrive: 1, tap: 4, lens: 0, forge: 0 };
+      s.achievements = { 'first-click': 1700000000000 };
+      Clicker.refresh(); 0;
+    })()""")
+    pg.click("#btnSyncNow")
+    ok3 = wait_until(lambda: ((mock_get(pg, "saves/uid-user") or {}).get("owned") or {}).get("stone") == 12, 6)
+    sv3 = mock_get(pg, "saves/uid-user") or {}
+    C.check("Sync now stores owned regular items (stone 12, knife 2, bullet 1)", ok3 and (sv3.get("owned") or {}).get("knife") == 2 and (sv3.get("owned") or {}).get("bullet") == 1, sv3.get("owned"))
+    C.check("Sync now stores customOwned (c-sale ×2)", (sv3.get("customOwned") or {}).get("c-sale") == 2, sv3.get("customOwned"))
+    C.check("Sync now stores epics (integer timestamp)", (sv3.get("epics") or {}).get("first-spark") == 1700000000123, sv3.get("epics"))
+    C.check("Sync now stores stardustOwned (dust-collector ×3)", (sv3.get("stardustOwned") or {}).get("dust-collector") == 3, sv3.get("stardustOwned"))
+    C.check("Sync now stores themes.owned + upgrades + achievements", ((sv3.get("themes") or {}).get("owned") or {}).get("midnight") is True and (sv3.get("upgrades") or {}).get("tap") == 4 and (sv3.get("achievements") or {}).get("first-click") == 1700000000000, [sv3.get("themes"), sv3.get("upgrades"), sv3.get("achievements")])
+    C.check("items sync raised 0 PERMISSION_DENIED", len(no_denied(pg, "items sync")) == 0)
+    pg.evaluate("localStorage.clear(); 0")
+    pg.reload()
+    pg.wait_for_selector("#gameView:not(.hidden)", timeout=8000)
+    pg.wait_for_timeout(900)
+    back = pg.evaluate("(() => { var s = Clicker.state; return { stone: s.owned.stone, knife: s.owned.knife, csale: s.customOwned['c-sale'], epic: s.epics['first-spark'], dust: s.stardustOwned['dust-collector'], midnight: s.themes.owned.midnight === true, tap: s.upgrades.tap, ach: s.achievements['first-click'] }; })()")
+    C.check("after reload (local wiped) regular + custom + epic + stardust + theme + upgrade + achievement ALL restored", back.get("stone") == 12 and back.get("knife") == 2 and back.get("csale") == 2 and back.get("epic") == 1700000000123 and back.get("dust") == 3 and back.get("midnight") is True and back.get("tap") == 4 and back.get("ach") == 1700000000000, back)
+    C.check("items reload raised 0 PERMISSION_DENIED", len(no_denied(pg, "items reload")) == 0)
+    no_errors(errs2, "items persist")
+    ctx2.close()
+
+
+def scenario_admin_v2(browser, base, shots):
+    """Admin v2 features: restore soft-deleted custom items, unassign per user, per-item ownership
+    lookup with inline count Set, Edit Score from All Accounts, Remote Import (CLICKER1 + raw JSON),
+    Head Chef theme grant and user status control."""
+    seed = build_seed()
+    ctx, _ = make_context(browser, seed, base)
+    errs = []
+    page = new_page(ctx, "uid-admin", errs, base + "/admin/index.html")
+    page.wait_for_selector("#adminApp:not(.hidden)", timeout=8000)
+    page.wait_for_timeout(600)
+
+    # ── (A) Deleted custom items → Restore ──────────────────────────────────
+    C.set_group("admin-custom3")
+    page.click('#groupTabs [data-group="custom"]')
+    page.wait_for_timeout(300)
+    C.check("deleted custom items card + table exist", page.locator("#deletedCustomItemsCard").count() == 1 and page.locator("#deletedCustomItemsTable").count() == 1)
+    C.check("no soft-deleted items yet → empty-state row", "No soft-deleted custom items" in page.inner_text("#deletedCustomItemsTable"))
+    page.click('[data-ci-del="c-assigned"]')
+    page.wait_for_timeout(450)
+    C.check("soft-delete moves c-assigned into Deleted items with a Restore button", (mock_get(page, "customItems/c-assigned") or {}).get("deleted") is True and page.locator('#deletedCustomItemsTable [data-ci-restore="c-assigned"]').count() == 1)
+    C.check("deleted item leaves the active custom items table", page.locator('#customItemsTable [data-ci-del="c-assigned"]').count() == 0)
+    page.click('#deletedCustomItemsTable [data-ci-restore="c-assigned"]')
+    page.wait_for_timeout(500)
+    ca = mock_get(page, "customItems/c-assigned") or {}
+    idx = mock_get(page, "customItemIndex/c-assigned") or {}
+    C.check("Restore sets customItems/c-assigned deleted:false + bumps updatedAt", ca.get("deleted") is False and ca.get("updatedAt", 0) > T0, ca.get("deleted"))
+    C.check("Restore brings back the customItemIndex entry (assigned, deleted:false)", idx.get("mode") == "assigned" and idx.get("deleted") is False, idx)
+    C.check("Restore logs customItem.restore to adminLogs", any(l.get("action") == "customItem.restore" for l in (mock_get(page, "adminLogs") or {}).values()))
+    C.check("restored item is back in the active custom items table", page.locator('#customItemsTable [data-ci-del="c-assigned"]').count() == 1)
+    page.click('[data-ci-del="c-sale"]'); page.wait_for_timeout(400)
+    page.click('#deletedCustomItemsTable [data-ci-restore="c-sale"]'); page.wait_for_timeout(450)
+    idx2 = mock_get(page, "customItemIndex/c-sale") or {}
+    C.check("Restore of a sale item restores index mode 'sale' deleted:false", idx2.get("mode") == "sale" and idx2.get("deleted") is False and (mock_get(page, "customItems/c-sale") or {}).get("deleted") is False, idx2)
+    C.check("restore flow raised 0 PERMISSION_DENIED", len(no_denied(page, "restore")) == 0)
+
+    # ── (B) Assign modal shows current assignees + Unassign ────────────────
+    C.set_group("admin-unassign")
+    mock_update(page, "saves/uid-user/customOwned/c-assigned", 2)   # purchased count must stay untouched
+    page.wait_for_timeout(350)
+    C.check("custom item row lists the assignee with an Unassign button", page.locator('#customItemsTable [data-ci-unassign="c-assigned"][data-ci-uid="uid-user"]').count() == 1)
+    page.click('[data-ci-assign="c-assigned"]')
+    page.wait_for_selector("#ciAssignSel")
+    C.check("Assign modal lists current assignees with Unassign buttons", page.locator('#adminModalBody [data-ci-unassign="c-assigned"][data-ci-uid="uid-user"]').count() == 1 and "CURRENTLY ASSIGNED (1)" in page.inner_text("#adminModalBody").upper())
+    page.click("#ciAssignCancel"); page.wait_for_timeout(250)
+    upd_before = (mock_get(page, "saves/uid-user") or {}).get("updatedAt", 0)
+    page.wait_for_timeout(50)
+    page.click('#customItemsTable [data-ci-unassign="c-assigned"][data-ci-uid="uid-user"]')
+    page.wait_for_timeout(500)
+    g = mock_get(page, "userCustomItems/uid-user/c-assigned") or {}
+    C.check("Unassign soft-revokes userCustomItems (deleted:true, revokedAt, revokedBy)", g.get("deleted") is True and g.get("revokedAt", 0) > 0 and g.get("revokedBy") == "uid-admin", g)
+    C.check("Unassign keeps the record (no hard delete) and its count", g.get("count") == 1 and g.get("itemId") == "c-assigned")
+    C.check("Unassign leaves purchased customOwned untouched (still 2)", mock_get(page, "saves/uid-user/customOwned/c-assigned") == 2)
+    C.check("Unassign bumps saves/uid-user/updatedAt (live game adopts)", (mock_get(page, "saves/uid-user") or {}).get("updatedAt", 0) > upd_before)
+    u_logs = [l for l in (mock_get(page, "adminLogs") or {}).values() if l.get("action") == "customItem.unassign"]
+    lg = u_logs[-1] if u_logs else {}
+    C.check("Unassign logs customItem.unassign with before→after diff", len(u_logs) >= 1 and "assigned" in str(lg.get("before")) and "revokedAt" in str(lg.get("after")) and lg.get("targetUid") == "uid-user", lg)
+    C.check("Unassign raises 0 PERMISSION_DENIED", len(no_denied(page, "unassign")) == 0)
+
+    # ── (C) Per-Item Ownership Lookup ──────────────────────────────────────
+    C.set_group("admin-lookup")
+    page.click('#subTabs [data-sub="explorer"]')
+    page.wait_for_timeout(350)
+    C.check("explorer rows carry a 'Who owns?' button", page.locator('#explorerTable [data-x-who="stone"][data-x-who-kind="regular"]').count() == 1 and page.locator('#explorerLookupSel').count() == 1)
+    page.click('#explorerTable [data-x-who="stone"][data-x-who-kind="regular"]')
+    page.wait_for_timeout(350)
+    C.check("lookup card opens for stone (regular)", page.locator("#explorerLookupCard").count() == 1 and "stone" in page.inner_text("#explorerLookupCard"))
+    summ = page.inner_text("#xLookupSummary")
+    C.check("regular lookup summary: Owners: 3 users · Total owned: 15 · Total assigned: 0", "Owners: 3 users" in summ and "Total owned: 15" in summ and "Total assigned: 0" in summ, summ)
+    C.check("zero-count users hidden by default → 3 rows", page.locator("#explorerLookupTable tbody tr").count() == 3, page.locator("#explorerLookupTable tbody tr").count())
+    C.check("lookup shows accurate multi-user owned counts (uid-user 5, uid-other 5, uid-admin 5)", page.input_value("#xl-owned-uid-user") == "5" and page.input_value("#xl-owned-uid-other") == "5" and page.input_value("#xl-owned-uid-admin") == "5" and page.inner_text('[data-xl-total="uid-user"]') == "5")
+    page.check("#chkExplorerShowZero")
+    page.wait_for_timeout(350)
+    C.check("Show users with 0 lists every user (8 rows incl. uid-formula 0)", page.locator("#explorerLookupTable tbody tr").count() == 8 and page.input_value("#xl-owned-uid-formula") == "0", page.locator("#explorerLookupTable tbody tr").count())
+    # inline Set (regular owned count): uid-formula 0 → 7
+    page.fill("#xl-owned-uid-formula", "7")
+    page.click('[data-xl-set-owned="uid-formula"]')
+    page.wait_for_timeout(500)
+    C.check("inline Set updates saves/uid-formula/owned/stone = 7", mock_get(page, "saves/uid-formula/owned/stone") == 7)
+    C.check("lookup table + summary update live (uid-formula total 7, Total owned 22, Owners 4)", wait_until(lambda: page.inner_text('[data-xl-total="uid-formula"]') == "7" and "Total owned: 22" in page.inner_text("#xLookupSummary") and "Owners: 4 users" in page.inner_text("#xLookupSummary"), 4), page.inner_text("#xLookupSummary"))
+    C.check("Set logs useritem.setcount with before→after (0 → 7) to adminLogs", any(l.get("action") == "useritem.setcount" and '"count":0' in (l.get("before") or "").replace(" ", "") and '"count":7' in (l.get("after") or "").replace(" ", "") for l in (mock_get(page, "adminLogs") or {}).values()))
+    # +1 / −1 quick actions
+    page.click('[data-xl-add="uid-user"]'); page.wait_for_timeout(450)
+    C.check("lookup +1 increments owned (uid-user stone 5 → 6)", mock_get(page, "saves/uid-user/owned/stone") == 6, mock_get(page, "saves/uid-user/owned/stone"))
+    page.click('[data-xl-sub="uid-user"]'); page.wait_for_timeout(450)
+    C.check("lookup −1 decrements owned (uid-user stone 6 → 5)", mock_get(page, "saves/uid-user/owned/stone") == 5, mock_get(page, "saves/uid-user/owned/stone"))
+    page.fill("#xl-owned-uid-formula", "0"); page.click('[data-xl-set-owned="uid-formula"]'); page.wait_for_timeout(450)
+    page.click('[data-xl-sub="uid-formula"]'); page.wait_for_timeout(450)
+    C.check("lookup −1 clamps at 0 (never negative)", mock_get(page, "saves/uid-formula/owned/stone") == 0)
+    page.fill("#xl-owned-uid-user", "-3"); page.click('[data-xl-set-owned="uid-user"]'); page.wait_for_timeout(350)
+    C.check("negative input is rejected without writing (still 5)", mock_get(page, "saves/uid-user/owned/stone") == 5)
+    page.fill("#xl-owned-uid-user", "5"); page.wait_for_timeout(150)   # put the input back to the rendered value (dirty-field restore)
+
+    # custom item lookup: purchased customOwned + assigned distinguished
+    page.select_option("#explorerLookupSel", "custom:c-assigned")
+    page.wait_for_timeout(450)
+    C.check("lookup select opens the custom item c-assigned", page.locator("#explorerLookupCard").count() == 1 and "c-assigned" in page.inner_text("#explorerLookupCard") and "customowned" in page.inner_text("#explorerLookupCard").lower())
+    summ2 = page.inner_text("#xLookupSummary")
+    C.check("custom lookup distinguishes owned vs assigned (uid-user owned 2, assigned 0 → Owners: 1 users · Total owned: 2 · Total assigned: 0)", "owners: 1 users" in summ2.lower() and "total owned: 2" in summ2.lower() and "total assigned: 0" in summ2.lower(), summ2)
+    C.check("custom lookup edits uid-user's owned(customOwned) input = 2 and assigned input = 0", page.input_value("#xl-owned-uid-user") == "2" and page.input_value("#xl-assigned-uid-user") == "0", [page.input_value("#xl-owned-uid-user"), page.input_value("#xl-assigned-uid-user")])
+    # set assigned count 3 (inline Set)
+    page.fill("#xl-assigned-uid-user", "3")
+    page.click('[data-xl-set-assigned="uid-user"]')
+    page.wait_for_timeout(500)
+    g2 = mock_get(page, "userCustomItems/uid-user/c-assigned") or {}
+    C.check("inline Set assigned count writes userCustomItems/uid-user/c-assigned.count = 3 (deleted:false)", g2.get("count") == 3 and g2.get("deleted") is False, g2)
+    C.check("summary counts owned + assigned (Total owned 2 · Total assigned 3 · uid-user total 5)", wait_until(lambda: "Total assigned: 3" in page.inner_text("#xLookupSummary") and page.inner_text('[data-xl-total="uid-user"]') == "5", 4), page.inner_text("#xLookupSummary"))
+    C.check("Unassign button appears in the lookup row for assigned custom items", page.locator('#explorerLookupTable [data-xl-unassign="uid-user"][data-xl-id="c-assigned"]').count() == 1)
+    # set purchased (customOwned) count 4 via inline Set
+    page.fill("#xl-owned-uid-user", "4")
+    page.click('[data-xl-set-owned="uid-user"]')
+    page.wait_for_timeout(500)
+    C.check("inline Set customOwned count writes saves/uid-user/customOwned/c-assigned = 4", mock_get(page, "saves/uid-user/customOwned/c-assigned") == 4)
+    C.check("lookup total = owned 4 + assigned 3 = 7", wait_until(lambda: page.inner_text('[data-xl-total="uid-user"]') == "7", 4), page.inner_text('[data-xl-total="uid-user"]'))
+    # Unassign from the lookup row
+    page.click('#explorerLookupTable [data-xl-unassign="uid-user"][data-xl-id="c-assigned"]')
+    page.wait_for_timeout(500)
+    g3 = mock_get(page, "userCustomItems/uid-user/c-assigned") or {}
+    C.check("lookup-row Unassign soft-revokes the assignment (deleted:true) but keeps customOwned 4", g3.get("deleted") is True and mock_get(page, "saves/uid-user/customOwned/c-assigned") == 4)
+    # Set assigned count 0 = soft-remove (re-assign then zero it)
+    page.fill("#xl-assigned-uid-user", "2"); page.click('[data-xl-set-assigned="uid-user"]'); page.wait_for_timeout(500)
+    page.fill("#xl-assigned-uid-user", "0"); page.click('[data-xl-set-assigned="uid-user"]'); page.wait_for_timeout(500)
+    C.check("assigned count Set 0 = soft-remove (deleted:true)", (mock_get(page, "userCustomItems/uid-user/c-assigned") or {}).get("deleted") is True and "revokedAt" in (mock_get(page, "userCustomItems/uid-user/c-assigned") or {}))
+    # customOwned Set for a user with NO save (uid-sub) → creates a default save
+    page.check("#chkExplorerShowZero") if not page.is_checked("#chkExplorerShowZero") else None
+    page.wait_for_timeout(300)
+    C.check("uid-sub has no save before lookup Set", mock_get(page, "saves/uid-sub") is None)
+    page.fill("#xl-owned-uid-sub", "1")
+    page.click('[data-xl-set-owned="uid-sub"]')
+    page.wait_for_timeout(600)
+    svsub = mock_get(page, "saves/uid-sub") or {}
+    C.check("lookup Set on a save-less user creates a valid default save (customOwned c-assigned = 1, no empty maps)", (svsub.get("customOwned") or {}).get("c-assigned") == 1 and svsub.get("version") == 1 and "owned" not in svsub and svsub.get("updatedAt", 0) > 0, list(svsub.keys())[:8])
+    C.check("lookup summary reflects uid-sub as a second owner (Total owned 5)", wait_until(lambda: "Owners: 2 users" in page.inner_text("#xLookupSummary") and "Total owned: 5" in page.inner_text("#xLookupSummary"), 4), page.inner_text("#xLookupSummary"))
+    C.check("lookup flow raised 0 PERMISSION_DENIED", len(no_denied(page, "lookup")) == 0)
+
+    # ── (D) Edit Score from the All Accounts table ─────────────────────────
+    C.set_group("admin-score")
+    page.click('#groupTabs [data-group="users"]')
+    page.wait_for_timeout(350)
+    C.check("All Accounts rows expose an Edit Score (점수 변경) button", page.locator('#accountsTable [data-edit-score="uid-user"]').count() == 1 and "점수 변경" in page.inner_text('#accountsTable [data-edit-score="uid-user"]'))
+    page.click('#accountsTable [data-edit-score="uid-user"]')
+    page.wait_for_selector("#scoreOp")
+    ops = page.eval_on_selector_all("#scoreOp option", "els => els.map(e => e.value)")
+    C.check("Edit Score modal offers Set / Add / Subtract / Multiply", ops == ["set", "add", "sub", "mult"], ops)
+    sc_before = (mock_get(page, "saves/uid-user") or {}).get("score")
+    page.select_option("#scoreOp", "add")
+    page.fill("#scoreVal", "1000")
+    page.wait_for_timeout(150)
+    diff = page.inner_text("#scoreDiff")
+    C.check("Edit Score modal shows a live Before → After diff", "BEFORE" in diff and "AFTER" in diff and str(sc_before) in diff and str(sc_before + 1000) in diff, diff[:200])
+    page.click("#scoreApplyBtn")
+    reauth_fill(page, "adminpw123")
+    page.wait_for_timeout(600)
+    C.check("Add (+) raises saves/uid-user/score by 1000", (mock_get(page, "saves/uid-user") or {}).get("score") == sc_before + 1000, (mock_get(page, "saves/uid-user") or {}).get("score"))
+    C.check("score edit bumps saves/uid-user/updatedAt", (mock_get(page, "saves/uid-user") or {}).get("updatedAt", 0) > T0)
+    C.check("score edit logs user.score.edit to adminLogs", any(l.get("action") == "user.score.edit" for l in (mock_get(page, "adminLogs") or {}).values()))
+    # Set above lifetimeScore → lifetimeScore auto-raised
+    page.click('#accountsTable [data-edit-score="uid-user"]'); page.wait_for_selector("#scoreOp")
+    page.select_option("#scoreOp", "set"); page.fill("#scoreVal", "999999"); page.wait_for_timeout(150)
+    C.check("preview marks lifetimeScore as auto-raised", "auto-raised" in page.inner_text("#scoreDiff"), page.inner_text("#scoreDiff")[:200])
+    page.click("#scoreApplyBtn"); reauth_fill(page, "adminpw123"); page.wait_for_timeout(600)
+    svU = mock_get(page, "saves/uid-user") or {}
+    C.check("Set score 999999 auto-raises lifetimeScore to 999999", svU.get("score") == 999999 and svU.get("lifetimeScore") == 999999, [svU.get("score"), svU.get("lifetimeScore")])
+    page.click('#accountsTable [data-edit-score="uid-user"]'); page.wait_for_selector("#scoreOp")
+    page.select_option("#scoreOp", "mult"); page.fill("#scoreVal", "2")
+    page.click("#scoreApplyBtn"); reauth_fill(page, "adminpw123"); page.wait_for_timeout(600)
+    C.check("Multiply (×) doubles the score (999999 → 1999998)", (mock_get(page, "saves/uid-user") or {}).get("score") == 1999998, (mock_get(page, "saves/uid-user") or {}).get("score"))
+    page.click('#accountsTable [data-edit-score="uid-user"]'); page.wait_for_selector("#scoreOp")
+    page.select_option("#scoreOp", "sub"); page.fill("#scoreVal", "500000")
+    page.click("#scoreApplyBtn"); reauth_fill(page, "adminpw123"); page.wait_for_timeout(600)
+    C.check("Subtract (−) lowers the score (→ 1499998)", (mock_get(page, "saves/uid-user") or {}).get("score") == 1499998, (mock_get(page, "saves/uid-user") or {}).get("score"))
+    C.check("accounts table Score cell reflects the edited score", wait_until(lambda: "1.500M" in page.inner_text('#accountsTable tr[data-uid="uid-user"] td:nth-child(6)') or "1,499,998" in page.inner_text('#accountsTable tr[data-uid="uid-user"] td:nth-child(6)'), 4), page.inner_text('#accountsTable tr[data-uid="uid-user"] td:nth-child(6)'))
+    # a save-less user gets a default save carrying the edited score
+    C.check("uid-timed has no save before the score edit", mock_get(page, "saves/uid-timed") is None)
+    page.click('#accountsTable [data-edit-score="uid-timed"]'); page.wait_for_selector("#scoreOp")
+    C.check("Edit Score modal notes that a default save will be created", "no save yet" in page.inner_text("#adminModalBody"))
+    page.select_option("#scoreOp", "set"); page.fill("#scoreVal", "5000")
+    page.click("#scoreApplyBtn"); reauth_fill(page, "adminpw123"); page.wait_for_timeout(700)
+    svT = mock_get(page, "saves/uid-timed") or {}
+    C.check("score edit on a save-less user creates a default save (score 5000, lifetime 5000)", svT.get("score") == 5000 and svT.get("lifetimeScore") == 5000 and svT.get("version") == 1 and "owned" not in svT, list(svT.keys())[:6])
+    C.check("Edit Score flow raised 0 PERMISSION_DENIED", len(no_denied(page, "score edit")) == 0)
+
+    # ── (E) Remote Import Data ─────────────────────────────────────────────
+    C.set_group("admin-import")
+    page.click('#accountsTable tr[data-uid="uid-user"] td:first-child'); page.wait_for_timeout(250)
+    page.click('#subTabs [data-sub="rawEditor"]'); page.wait_for_timeout(400)
+    C.check("raw editor has the Remote Import Data card", page.locator("#rawRemoteImportCard").count() == 1 and page.locator("#rawRimText").count() == 1 and page.locator("#rawRimApply").count() == 1)
+    export_code = page.evaluate("""(() => { var s = ClickerMath.defaultState(); s.score = 12345; s.lifetimeScore = 54321; s.stardust = 77; s.prestiges = 2; s.owned = { stone: 9, knife: 3 }; s.customOwned = { 'c-sale': 1 }; s.epics = { 'first-spark': 1700000000123 }; return ClickerMath.exportSave(s); })()""")
+    page.fill("#rawRimText", export_code)
+    page.click("#rawRimPreview"); page.wait_for_timeout(250)
+    diff = page.inner_text("#rawRimDiff")
+    C.check("import preview shows BEFORE → AFTER for score/lifetimeScore/stardust/owned/customOwned/epics/prestiges", all(k in diff for k in ["BEFORE", "AFTER", "score", "lifetimeScore", "stardust", "customOwned", "epics", "prestiges"]) and "12345" in diff and "54321" in diff, diff[:260])
+    C.check("import preview recognises a valid CLICKER1 code (checksum OK)", "CLICKER1 code (checksum OK)" in diff, diff[:140])
+    page.fill("#rawRimText", export_code.replace('"checksum":"', '"checksum":"0'))
+    page.click("#rawRimPreview"); page.wait_for_timeout(200)
+    C.check("tampered CLICKER1 code fails checksum in preview", "Checksum mismatch" in page.inner_text("#rawRimDiff"), page.inner_text("#rawRimDiff")[:120])
+    page.fill("#rawRimText", export_code)
+    page.click("#rawRimApply"); reauth_fill(page, "adminpw123"); page.wait_for_timeout(700)
+    svI = mock_get(page, "saves/uid-user") or {}
+    C.check("remote import writes the normalized save (score 12345, lifetime 54321, stardust 77, prestiges 2)", svI.get("score") == 12345 and svI.get("lifetimeScore") == 54321 and svI.get("stardust") == 77 and svI.get("prestiges") == 2, [svI.get("score"), svI.get("lifetimeScore")])
+    C.check("remote import restores owned/customOwned/epics from the backup", (svI.get("owned") or {}).get("stone") == 9 and (svI.get("customOwned") or {}).get("c-sale") == 1 and (svI.get("epics") or {}).get("first-spark") == 1700000000123, [svI.get("owned"), svI.get("customOwned"), svI.get("epics")])
+    C.check("remote import bumps updatedAt so the live game adopts it", svI.get("updatedAt", 0) > T0)
+    snaps = mock_get(page, "saveSnapshots/uid-user") or {}
+    C.check("remote import archives the previous save into saveSnapshots (reason remote-import-before)", any(s.get("reason") == "remote-import-before" for s in snaps.values()))
+    ilogs = [l for l in (mock_get(page, "adminLogs") or {}).values() if l.get("action") == "user.import"]
+    C.check("remote import logs user.import to adminLogs (after carries the imported score)", len(ilogs) >= 1 and "12345" in (ilogs[-1].get("after") or ""), ilogs[-1] if ilogs else None)
+    C.check("raw-editor remote import raised 0 PERMISSION_DENIED", len(no_denied(page, "remote import")) == 0)
+    # All Accounts quick action → modal with raw JSON save
+    page.click('#groupTabs [data-group="users"]'); page.wait_for_timeout(250)
+    page.click('#subTabs [data-sub="accounts"]'); page.wait_for_timeout(300)
+    C.check("All Accounts rows expose a 📥 Import quick action", page.locator('#accountsTable [data-remote-import="uid-other"]').count() == 1)
+    page.click('#accountsTable [data-remote-import="uid-other"]'); page.wait_for_selector("#rimText")
+    raw_json = page.evaluate("JSON.stringify((() => { var s = ClickerMath.defaultState(); s.score = 777; s.lifetimeScore = 888; s.owned = { bullet: 4 }; return s; })())")
+    page.fill("#rimText", raw_json)
+    page.click("#rimPreview"); page.wait_for_timeout(200)
+    C.check("accounts-row Import modal previews a raw JSON save Before → After", "BEFORE" in page.inner_text("#rimDiff") and "AFTER" in page.inner_text("#rimDiff") and "raw JSON save" in page.inner_text("#rimDiff"))
+    page.click("#rimApply"); reauth_fill(page, "adminpw123"); page.wait_for_timeout(700)
+    svO = mock_get(page, "saves/uid-other") or {}
+    C.check("accounts-row Import writes raw JSON save to saves/uid-other", svO.get("score") == 777 and svO.get("lifetimeScore") == 888 and (svO.get("owned") or {}).get("bullet") == 4, svO.get("score"))
+    C.check("raw JSON import also archives a snapshot", any(s.get("reason") == "remote-import-before" for s in (mock_get(page, "saveSnapshots/uid-other") or {}).values()))
+    page.click('#accountsTable [data-remote-import="uid-banned"]'); page.wait_for_selector("#rimText")
+    page.fill("#rimText", export_code); page.click("#rimApply"); reauth_fill(page, "adminpw123"); page.wait_for_timeout(700)
+    C.check("remote import into a save-less user creates the save (no snapshot needed)", (mock_get(page, "saves/uid-banned") or {}).get("score") == 12345)
+    C.check("accounts-row import raised 0 PERMISSION_DENIED", len(no_denied(page, "accounts import")) == 0)
+
+    # ── (F) Head Chef theme grant / revoke (admin-gold) ────────────────────
+    C.set_group("head-chef")
+    page.click('#accountsTable tr[data-uid="uid-user"] td:first-child'); page.wait_for_timeout(250)
+    page.click('#subTabs [data-sub="rawEditor"]'); page.wait_for_timeout(400)
+    C.check("raw editor Themes section has Head Chef grant/revoke controls", page.locator("#btnGrantHeadChef").count() == 1 and page.locator("#btnRevokeHeadChef").count() == 1 and page.locator("#rawHeadChefRow").count() == 1)
+    C.check("Head Chef theme catalog entry is named 'Head Chef' with id admin-gold", page.evaluate("(() => { var t = THEMES_MAP['admin-gold']; return !!t && t.en === 'Head Chef' && t.source === 'admin'; })()"))
+    upd_hc = (mock_get(page, "saves/uid-user") or {}).get("updatedAt", 0)
+    page.wait_for_timeout(50)
+    page.click("#btnGrantHeadChef")
+    page.wait_for_timeout(500)
+    C.check("Grant Head Chef writes saves/uid-user/themes/owned/admin-gold = true", mock_get(page, "saves/uid-user/themes/owned/admin-gold") is True)
+    C.check("Head Chef grant bumps updatedAt (live tab adopts)", (mock_get(page, "saves/uid-user") or {}).get("updatedAt", 0) > upd_hc)
+    C.check("Head Chef grant logs user.theme.headchef.grant", any(l.get("action") == "user.theme.headchef.grant" for l in (mock_get(page, "adminLogs") or {}).values()))
+    C.check("Head Chef state pill shows granted", "owned" in page.inner_text("#rawHeadChefState").lower(), page.inner_text("#rawHeadChefState"))
+    page.click("#btnRevokeHeadChef")
+    page.wait_for_timeout(500)
+    C.check("Revoke Head Chef writes admin-gold = false + logs revoke", mock_get(page, "saves/uid-user/themes/owned/admin-gold") is False and any(l.get("action") == "user.theme.headchef.revoke" for l in (mock_get(page, "adminLogs") or {}).values()))
+    C.check("Head Chef grant/revoke raised 0 PERMISSION_DENIED", len(no_denied(page, "head chef")) == 0)
+
+    # ── (G) User approval status control (approved / pending / rejected) ──
+    C.set_group("admin-status")
+    page.click('#subTabs [data-sub="approvals"]'); page.wait_for_timeout(350)
+    C.check("Approvals has All / Pending / Approved / Rejected filter tabs", page.locator("[data-approval-tab]").count() == 4)
+    C.check("Approvals 'All' lists every non-admin user (7 of 8; admin excluded)", page.locator("#approvalsTable tbody tr").count() == 7, page.locator("#approvalsTable tbody tr").count())
+    C.check("Approvals rows carry Approve / Set Pending / Reject buttons", page.locator('[data-approve="uid-user"]').count() == 1 and page.locator('[data-set-status="uid-user"][data-status-val="pending"]').count() == 1 and page.locator('[data-reject="uid-user"]').count() == 1)
+    # approved → pending
+    page.click('[data-set-status="uid-user"][data-status-val="pending"]'); page.wait_for_timeout(500)
+    C.check("approved → pending writes users/uid-user/status = pending", (mock_get(page, "users/uid-user") or {}).get("status") == "pending")
+    C.check("status change logs user.status.set with before→after diff", any(l.get("action") == "user.status.set" and '"status":"approved"' in (l.get("before") or "").replace(" ", "") and '"status":"pending"' in (l.get("after") or "").replace(" ", "") for l in (mock_get(page, "adminLogs") or {}).values()))
+    page.click('[data-approval-tab="pending"]'); page.wait_for_timeout(350)
+    C.check("Pending filter shows the user just set to pending", page.locator('#approvalsTable tr[data-approval-row="uid-user"]').count() == 1 and "pending" in page.inner_text('[data-status-pill="uid-user"]'))
+    # pending → rejected
+    page.click('[data-reject="uid-user"]'); page.wait_for_timeout(500)
+    C.check("pending → rejected writes users/uid-user/status = rejected", (mock_get(page, "users/uid-user") or {}).get("status") == "rejected")
+    page.click('[data-approval-tab="rejected"]'); page.wait_for_timeout(350)
+    C.check("Rejected filter shows the rejected user", page.locator('#approvalsTable tr[data-approval-row="uid-user"]').count() == 1)
+    # rejected → approved
+    page.click('[data-approve="uid-user"]'); page.wait_for_timeout(500)
+    C.check("rejected → approved writes users/uid-user/status = approved", (mock_get(page, "users/uid-user") or {}).get("status") == "approved")
+    page.click('[data-approval-tab="approved"]'); page.wait_for_timeout(350)
+    C.check("Approved filter lists uid-user again + admin excluded from the queue", page.locator('#approvalsTable tr[data-approval-row="uid-user"]').count() == 1 and page.locator('#approvalsTable tr[data-approval-row="uid-admin"]').count() == 0)
+    page.click('[data-approval-tab="all"]'); page.wait_for_timeout(250)
+    # pending account approve (legacy signup.approve log kept)
+    page.click('[data-approve="uid-pend"]'); page.wait_for_timeout(500)
+    C.check("existing pending signup approve still works (uid-pend → approved) + signup.approve log", (mock_get(page, "users/uid-pend") or {}).get("status") == "approved" and any(l.get("action") == "signup.approve" for l in (mock_get(page, "adminLogs") or {}).values()))
+    C.check("status control raised 0 PERMISSION_DENIED", len(no_denied(page, "status control")) == 0)
+
+    page.screenshot(path=os.path.join(DOWNLOADS, "clicker-admin-v2-features.png"))
+    shots.append(os.path.join(DOWNLOADS, "clicker-admin-v2-features.png"))
+    no_hard_delete(page, "admin v2")
+    no_path_errors(page, "admin v2")
+    no_errors(errs, "admin v2")
+    ctx.close()
+
+
+def scenario_bridge_v2(browser, base):
+    """Live propagation to an open game tab: admin unassign, remote import, Head Chef theme grant/revoke,
+    and approval status → pending/rejected gate (all through the two-tab storage bridge)."""
+    C.set_group("live-v2")
+    ctx, _ = make_context(browser, build_seed(), base, bridge=True)
+    e1, e2 = [], []
+    game = new_page(ctx, "uid-user", e1, base + "/index.html")
+    game.wait_for_selector("#gameView:not(.hidden)", timeout=8000)
+    game.wait_for_timeout(700)
+    admin = new_page(ctx, "uid-admin", e2, base + "/admin/index.html")
+    admin.wait_for_selector("#adminApp:not(.hidden)", timeout=8000)
+    admin.wait_for_timeout(700)
+
+    # seed: uid-user is assigned c-assigned (count 1) and sees it in the Special space
+    C.check("game tab shows the assigned custom item c-assigned", game.locator('#customList [data-custom="c-assigned"] .badgeAssigned').count() == 1)
+    C.check("game derived CPS includes the assigned item", game.evaluate("Clicker.G.assigned && Clicker.G.assigned['c-assigned'] && Clicker.G.assigned['c-assigned'].deleted !== true"))
+    # admin unassigns uid-user from the custom item list
+    admin.click('#groupTabs [data-group="custom"]'); admin.wait_for_timeout(350)
+    admin.click('#customItemsTable [data-ci-unassign="c-assigned"][data-ci-uid="uid-user"]')
+    admin.wait_for_timeout(600)
+    ok = wait_until(lambda: game.locator('#customList [data-custom="c-assigned"]').count() == 0 and game.evaluate("Clicker.G.assigned['c-assigned'].deleted === true"), 7)
+    C.check("Unassign propagates live to the game tab (assigned item disappears from the Special space)", ok, game.evaluate("Clicker.G.assigned"))
+    C.check("game tab's assigned item no longer counts toward CPS", "c-assigned" not in game.evaluate("Object.keys(Clicker.G.assigned).filter(function (k) { var a = Clicker.G.assigned[k]; return a && a.deleted !== true; })"))
+
+    # admin grants Head Chef theme → game tab can equip it live
+    admin.click('#groupTabs [data-group="users"]'); admin.wait_for_timeout(300)
+    admin.click('#accountsTable tr[data-uid="uid-user"] td:first-child'); admin.wait_for_timeout(300)
+    admin.click('#subTabs [data-sub="rawEditor"]'); admin.wait_for_timeout(400)
+    C.check("regular user cannot equip Head Chef before the grant", game.evaluate("Clicker.equipTheme('admin-gold')") is False and game.evaluate("Clicker.state.themes.equipped") != "admin-gold")
+    C.check("regular user cannot buy Head Chef", game.evaluate("Clicker.buyTheme('admin-gold')") is False)
+    admin.click("#btnGrantHeadChef"); admin.wait_for_timeout(700)
+    ok_g = wait_until(lambda: game.evaluate("Clicker.G.state.themes.owned['admin-gold'] === true"), 7)
+    C.check("Head Chef grant reaches the live game tab (themes.owned['admin-gold'] = true)", ok_g, game.evaluate("Clicker.G.state.themes.owned"))
+    eq = game.evaluate("Clicker.equipTheme('admin-gold')")
+    game.wait_for_timeout(200)
+    C.check("after the admin grant the user CAN equip Head Chef (equipped + body theme)", eq is True and game.evaluate("Clicker.state.themes.equipped") == "admin-gold" and game.get_attribute("body", "data-theme") == "admin-gold", game.evaluate("Clicker.state.themes.equipped"))
+    admin.click("#btnRevokeHeadChef"); admin.wait_for_timeout(800)
+    ok_rev = wait_until(lambda: game.evaluate("Clicker.G.state.themes.owned['admin-gold']") in (False, None) and game.evaluate("Clicker.state.themes.equipped") != "admin-gold", 7)
+    C.check("Head Chef revoke reaches the live game tab (owned false → falls back to default theme)", ok_rev, [game.evaluate("Clicker.G.state.themes.owned['admin-gold']"), game.evaluate("Clicker.state.themes.equipped")])
+
+    # admin remote import into uid-user → live game tab adopts the imported save
+    export_code = admin.evaluate("""(() => { var s = ClickerMath.defaultState(); s.score = 424242; s.lifetimeScore = 424242; s.stardust = 55; s.owned = { stone: 3 }; return ClickerMath.exportSave(s); })()""")
+    admin.fill("#rawRimText", export_code)
+    admin.click("#rawRimApply"); reauth_fill(admin, "adminpw123"); admin.wait_for_timeout(800)
+    C.check("remote import wrote saves/uid-user = 424242", (mock_get(admin, "saves/uid-user") or {}).get("score") == 424242)
+    ok_imp = wait_until(lambda: abs(game.evaluate("Clicker.state.score") - 424242) < 1000 and game.evaluate("Clicker.state.stardust") == 55 and game.evaluate("Clicker.state.owned.stone") == 3, 8)
+    C.check("live game tab adopts the remote-imported save (score 424242, stardust 55, owned stone 3)", ok_imp, [game.evaluate("Clicker.state.score"), game.evaluate("Clicker.state.stardust")])
+
+    # admin sets uid-user to pending → live game tab hits the pending gate; back to approved → reloads into the game
+    admin.click('#subTabs [data-sub="approvals"]'); admin.wait_for_timeout(350)
+    admin.click('[data-set-status="uid-user"][data-status-val="pending"]'); admin.wait_for_timeout(700)
+    ok_gate = wait_until(lambda: game.is_visible("#statusView") and "Waiting for approval" in game.inner_text("#statusTitle"), 7)
+    C.check("status → pending makes the live game tab hit the Pending gate immediately", ok_gate, game.inner_text("#statusTitle") if game.is_visible("#statusView") else "no gate")
+    admin.click('[data-reject="uid-user"]'); admin.wait_for_timeout(700)
+    ok_gate2 = wait_until(lambda: game.is_visible("#statusView") and "Rejected" in game.inner_text("#statusTitle"), 7)
+    C.check("status → rejected switches the live gate to Rejected", ok_gate2, game.inner_text("#statusTitle") if game.is_visible("#statusView") else "no gate")
+    admin.click('[data-approve="uid-user"]'); admin.wait_for_timeout(1200)
+    ok_back = wait_until(lambda: game.is_visible("#gameView"), 8)
+    C.check("status → approved brings the live tab back into the game", ok_back)
+
+    no_errors(e1, "bridge v2 game")
+    no_errors(e2, "bridge v2 admin")
+    ctx.close()
+
+
+def scenario_admin_game(browser, base):
+    """Admin in the GAME (/index.html): Head Chef theme is auto-owned/equippable, Sync now writes
+    saves/uid-admin + leaderboard with ZERO PERMISSION_DENIED, and data import works for admin."""
+    C.set_group("admin-game")
+    ctx, _ = make_context(browser, build_seed(), base)
+    errs = []
+    page = new_page(ctx, "uid-admin", errs, base + "/index.html")
+    page.wait_for_selector("#gameView:not(.hidden)", timeout=8000)
+    page.wait_for_timeout(700)
+    C.check("admin enters the game view", page.is_visible("#gameView"))
+    # Head Chef auto-access for admin (no purchase / no grant needed)
+    page.click("#btnThemes"); page.wait_for_timeout(250)
+    page.click('[data-theme-tab="admin"]'); page.wait_for_timeout(250)
+    C.check("admin theme tab shows Head Chef with an Equip button (auto-owned)", page.locator('[data-equip-theme="admin-gold"]').count() == 1 and "Head Chef" in page.inner_text("#modalBody"), page.inner_text("#modalBody")[:120])
+    page.click('[data-equip-theme="admin-gold"]'); page.wait_for_timeout(300)
+    C.check("admin equips Head Chef immediately (equipped + body theme)", page.evaluate("Clicker.state.themes.equipped") == "admin-gold" and page.get_attribute("body", "data-theme") == "admin-gold")
+    page.click("#modalClose")
+    # admin Sync now (save + leaderboard) with the strip-aware mock → zero denials
+    page.evaluate("Clicker.state.lifetimeScore = 123456; Clicker.state.score = 123456; Clicker.state.owned = { stone: 4 }; Clicker.state.updatedAt = Date.now(); Clicker.state.lastSavedAt = Date.now(); Clicker.refresh(); 0")
+    page.click("#btnSyncNow")
+    ok = wait_until(lambda: abs((mock_get(page, "saves/uid-admin") or {}).get("score", 0) - 123456) < 5000, 6)
+    C.check("admin Sync now writes saves/uid-admin", ok)
+    C.check("admin save stores themes.owned['admin-gold'] = true + equipped admin-gold", (mock_get(page, "saves/uid-admin/themes") or {}).get("owned", {}).get("admin-gold") is True and (mock_get(page, "saves/uid-admin/themes") or {}).get("equipped") == "admin-gold", mock_get(page, "saves/uid-admin/themes"))
+    ok_lb = wait_until(lambda: (mock_get(page, "leaderboard/uid-admin") or {}).get("score", 0) >= 123456, 6)
+    C.check("admin Sync now mirrors the leaderboard", ok_lb, mock_get(page, "leaderboard/uid-admin"))
+    st = page.inner_text("#syncStatus")
+    C.check("admin sync status shows Saved (never blocked)", "Saved" in st and "blocked" not in st.lower(), st)
+    # admin Data modal: export AND import are available
+    page.click("#btnData"); page.wait_for_timeout(300)
+    C.check("admin sees the import textarea + Import + Rollback buttons (everyone gets export; admin gets import)", page.locator("#dataExportText").count() == 1 and page.locator("#dataImportText").count() == 1 and page.locator("#btnDataImport").count() == 1 and page.locator("#btnDataRollback").count() == 1)
+    C.check("admin does NOT see the Admin-only notice", page.locator("#dataImportAdminOnly").count() == 0)
+    imp_code = page.evaluate("(() => { var s = Clicker.state; var c = JSON.parse(JSON.stringify(s)); c.score = 333333; c.lifetimeScore = 333333; return ClickerMath.exportSave(c); })()")
+    page.fill("#dataImportText", imp_code)
+    page.click("#btnDataImport"); page.wait_for_timeout(250)
+    C.check("admin import in the game applies the CLICKER1 backup (score 333333)", abs(page.evaluate("Clicker.state.score") - 333333) < 1000, page.evaluate("Clicker.state.score"))
+    page.click("#btnDataRollback"); page.wait_for_timeout(250)
+    C.check("admin 1-slot rollback restores the previous score", abs(page.evaluate("Clicker.state.score") - 123456) < 5000, page.evaluate("Clicker.state.score"))
+    page.click("#modalClose"); page.wait_for_timeout(150)
+    # admin plays (buy) + syncs → still zero denials
+    page.evaluate("Clicker.state.score = 100000; Clicker.refresh(); 0")
+    page.click('#shopList [data-buy="stone"]'); page.wait_for_timeout(200)
+    page.click("#btnSyncNow"); page.wait_for_timeout(600)
+    C.check("ADMIN game page raised 0 PERMISSION_DENIED across theme/save/leaderboard/data/import/buy", len(no_denied(page, "admin in game")) == 0)
+    C.check("ADMIN game page raised 0 invalid-path errors", len(path_errors(page)) == 0)
+    no_errors(errs, "admin in game")
     ctx.close()
 
 
@@ -1952,7 +2413,11 @@ def main():
                          ("admin-extra", lambda: scenario_admin_extra(browser, base, shots)),
                          ("game-rules", lambda: scenario_game_rules(browser, base)),
                          ("autosave", lambda: scenario_autosave(browser, base)),
-                         ("bridge", lambda: scenario_bridge(browser, base, shots))]:
+                         ("bridge", lambda: scenario_bridge(browser, base, shots)),
+                         ("rtdb-strip", lambda: scenario_rtdb_strip(browser, base)),
+                         ("admin-v2", lambda: scenario_admin_v2(browser, base, shots)),
+                         ("bridge-v2", lambda: scenario_bridge_v2(browser, base)),
+                         ("admin-game", lambda: scenario_admin_game(browser, base))]:
             try:
                 fn()
             except Exception as e:

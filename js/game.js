@@ -448,8 +448,15 @@
     G.unsub.push(S.onValue('users/' + uid, function (v) {
       if (!v) return;
       var prevName = G.profile && G.profile.displayName;
+      var prevStatus = G.profile && G.profile.status;
       G.profile = v;
       if (v.displayName !== prevName) renderUserChip();
+      // live approval status change by an admin: pending/rejected instantly hits the gate screen
+      if (G.role !== 'admin' && prevStatus && v.status !== prevStatus) {
+        if (v.status === 'pending') { showStatus('⏳', t('statusWaiting'), t('pendingMsg')); return; }
+        if (v.status === 'rejected') { showStatus('⛔', t('statusRejected'), t('rejectedMsg')); return; }
+        if (v.status === 'approved') { location.reload(); return; }
+      }
       if ((v.lang === 'ko' || v.lang === 'en') && v.lang !== lang()) {
         G.state.settings.i18n = v.lang; G.accountLang = v.lang; G.authLang = v.lang;
         try { localStorage.setItem('clicker_lang_v1', v.lang); } catch (e0) {}
@@ -1354,11 +1361,16 @@
   /* ══════════════════════════════════════════════════════════════════════
      THEMES
      ══════════════════════════════════════════════════════════════════════ */
-  function themeOwned(id) { var th = window.THEMES_MAP[id]; if (!th) return false; if (th.source === 'default') return true; return !!(G.state.themes.owned && G.state.themes.owned[id]); }
+  /* Head Chef theme (admin-gold): ADMIN always owns/uses it; regular players only once an admin
+     granted `themes.owned['admin-gold'] === true` in their save (rules forbid self-granting). */
+  function themeOwned(id) { var th = window.THEMES_MAP[id]; if (!th) return false; if (th.source === 'default') return true; if (th.source === 'admin' && isAdmin()) return true; return !!(G.state.themes.owned && G.state.themes.owned[id]); }
   function themeBonusOf(th) { return (G.econ && G.econ.themeBonus && typeof G.econ.themeBonus[th.id] === 'number') ? G.econ.themeBonus[th.id] : (th.bonus || 0); }
   function equipTheme(id) {
     if (restriction('lockThemes')) { toast('🔒 ' + tr('Themes are locked by an admin for your account.', '관리자가 이 계정의 테마를 잠갔습니다.'), 'warn'); return false; }
     if (!themeOwned(id)) { toast(tr('Buy or unlock this theme first', '이 테마를 먼저 구매하거나 해금하세요'), 'warn'); return false; }
+    var thm = window.THEMES_MAP[id];
+    // admin-gold is admin-exclusive: persist ownership when an ADMIN equips it so normalizeState keeps `equipped`
+    if (thm && thm.source === 'admin' && isAdmin()) G.state.themes.owned[id] = true;
     G.state.themes.equipped = id; recompute(); applyTheme(); afterPurchase();
     if (G.modal === 'themes') renderModalBody();
     return true;
@@ -1411,6 +1423,8 @@
     return s;
   }
   function doImport(text) {
+    // Data import (CLICKER1 code / raw JSON) is ADMIN-only — non-admin clients are blocked in UI and here.
+    if (!isAdmin()) { var deny = t('importAdminOnly'); toast('🔒 ' + deny, 'warn', 3600); return { ok: false, error: 'Admin-only', localizedError: deny }; }
     var r = M.importSave(text);
     if (!r.ok) { var le = localizeSaveError(r.error); toast(tr('Import failed: ', '가져오기 실패: ') + le, 'err', 3600); r.localizedError = le; return r; }
     G.backupSlot = JSON.parse(JSON.stringify(G.state));
@@ -1421,6 +1435,8 @@
     return r;
   }
   function rollbackBackup() {
+    // Restoring the 1-slot backup overwrites the save on the next sync → ADMIN-only like import.
+    if (!isAdmin()) { toast('🔒 ' + t('importAdminOnly'), 'warn', 3600); return false; }
     if (!G.backupSlot) { toast(tr('No rollback backup yet', '되돌릴 백업이 아직 없습니다'), 'warn'); return false; }
     var cur = JSON.parse(JSON.stringify(G.state));
     G.state = M.normalizeState(G.backupSlot); G.backupSlot = cur;
@@ -1692,11 +1708,16 @@
       '<div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap"><button type="button" class="btn small btn-primary" id="btnDataCopyExport">' + t('copyExport') + '</button>' +
       '<button type="button" class="btn small" id="btnDataDownload">' + t('downloadJson') + '</button></div>';
 
-    html += '<h4>📥 ' + t('dataImportTitle') + ' <span class="muted" style="font-weight:400;font-size:12px">' + tr('(schema-validated, checksum verified)', '(스키마 검증 · 체크섬 확인)') + '</span></h4>' +
-      '<textarea id="dataImportText" rows="3" placeholder="' + tr('Paste a CLICKER1 export or raw save JSON…', 'CLICKER1 내보내기 또는 저장 JSON을 붙여넣으세요…') + '" style="font-size:11px"></textarea>' +
-      '<div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap"><button type="button" class="btn small btn-primary" id="btnDataImport">' + t('validateImport') + '</button>' +
-      '<button type="button" class="btn small" id="btnDataRollback"' + (G.backupSlot ? '' : ' disabled') + '>' + t('rollbackBackupBtn') + '</button></div>' +
-      '<div id="dataImportMsg" class="muted" style="font-size:12px;min-height:16px"></div>';
+    html += '<h4>📥 ' + t('dataImportTitle') + ' <span class="muted" style="font-weight:400;font-size:12px">' + tr('(schema-validated, checksum verified)', '(스키마 검증 · 체크섬 확인)') + '</span></h4>';
+    if (isAdmin()) {
+      // Data import / backup rollback overwrites the save → ADMIN-only (everyone can still EXPORT above)
+      html += '<textarea id="dataImportText" rows="3" placeholder="' + tr('Paste a CLICKER1 export or raw save JSON…', 'CLICKER1 내보내기 또는 저장 JSON을 붙여넣으세요…') + '" style="font-size:11px"></textarea>' +
+        '<div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap"><button type="button" class="btn small btn-primary" id="btnDataImport">' + t('validateImport') + '</button>' +
+        '<button type="button" class="btn small" id="btnDataRollback"' + (G.backupSlot ? '' : ' disabled') + '>' + t('rollbackBackupBtn') + '</button></div>' +
+        '<div id="dataImportMsg" class="muted" style="font-size:12px;min-height:16px"></div>';
+    } else {
+      html += '<div class="kv" id="dataImportAdminOnly"><p>🔒 ' + esc(t('importAdminOnly')) + '</p></div>';
+    }
 
     html += '<h4>🔑 ' + t('dataResetTitle') + '</h4><div class="kv"><p>' +
       (s.resetCodeHash ? tr('Status: <b>🔒 Protected</b> — a reset code is set. Making or typing a code never erases progress.', '상태: <b>🔒 보호됨</b> — 리셋 코드가 설정되어 있습니다. 코드를 만들거나 입력해도 진행도는 지워지지 않습니다.') : tr('Status: <b>🪪 Not protected</b> — set a reset code to protect your save.', '상태: <b>🪪 미보호</b> — 저장을 보호하려면 리셋 코드를 설정하세요.')) +

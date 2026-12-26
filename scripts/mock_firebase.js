@@ -77,6 +77,20 @@
   }
 
   function deepClone(o) { return o === undefined ? undefined : JSON.parse(JSON.stringify(o)); }
+  /* ── REAL Firebase RTDB empty-value stripping ─────────────────────────────
+     null / undefined / empty objects `{}` are never stored: every such key is dropped from the
+     write (recursively) BEFORE rules run and BEFORE the value lands in the DB. The pure helper
+     lives in rule_engine.js (window.ClickerRuleEngine.stripEmptyObjects) so the rules engine and
+     the mock agree; `{ a: 1, b: {} }` → `{ a: 1 }`, `{ b: {} }` → null (delete at that path). */
+  const stripEmpty = (window.ClickerRuleEngine && typeof window.ClickerRuleEngine.stripEmptyObjects === 'function')
+    ? window.ClickerRuleEngine.stripEmptyObjects
+    : function stripFallback(v) {
+      if (v === null || v === undefined) return null;
+      if (typeof v !== 'object') return v;
+      if (Array.isArray(v)) { const a = v.map(stripFallback).filter((x) => x !== null); return a.length ? a : null; }
+      const o = {}; Object.keys(v).forEach((k) => { const r = stripFallback(v[k]); if (r !== null) o[k] = r; });
+      return Object.keys(o).length ? o : null;
+    };
   function resolveTs(v, now) {
     if (v && typeof v === 'object') {
       if (v['.sv'] === 'timestamp') return now;
@@ -114,20 +128,21 @@
     return cur === undefined ? null : deepClone(cur);
   }
   function applySet(rootObj, path, val) {
+    const clean = stripEmpty(val);
     const segs = normPath(path).split('/').filter(Boolean);
-    if (!segs.length) return (val === null || val === undefined) ? {} : deepClone(val);
+    if (!segs.length) return clean === null ? {} : deepClone(clean);
     let cur = rootObj;
     for (let i = 0; i < segs.length - 1; i++) {
       if (cur[segs[i]] == null || typeof cur[segs[i]] !== 'object') cur[segs[i]] = {};
       cur = cur[segs[i]];
     }
-    if (val === null || val === undefined) delete cur[segs[segs.length - 1]];
-    else cur[segs[segs.length - 1]] = deepClone(val);
+    if (clean === null) delete cur[segs[segs.length - 1]];
+    else cur[segs[segs.length - 1]] = deepClone(clean);
     return rootObj;
   }
   function setPath(path, val) {
     const segs = normPath(path).split('/').filter(Boolean);
-    if (!segs.length) { DB = deepClone(val) || {}; persistDb(); return; }
+    if (!segs.length) { DB = deepClone(stripEmpty(val)) || {}; persistDb(); return; }
     applySet(DB, path, val);
     persistDb();
   }
@@ -242,10 +257,11 @@
       set(val) {
         const now = Date.now();
         const resolved = resolveTs(val, now);
-        const res = checkWrite(path, resolved === undefined ? null : resolved, now);
+        const clean = stripEmpty(resolved === undefined ? null : resolved);
+        const res = checkWrite(path, clean, now);
         if (!res.allowed) return Promise.reject(permissionError('write', path, res.code));
-        recordOp('set', path, resolved);
-        setPath(path, resolved === undefined ? null : resolved);
+        recordOp('set', path, clean);
+        setPath(path, clean);
         setTimeout(() => notify(path), 0);
         return Promise.resolve();
       },
@@ -293,14 +309,15 @@
         if (val === undefined) return makeRef(p);
         const now = Date.now();
         const resolved = resolveTs(val, now);
-        const res = checkWrite(p, resolved === undefined ? null : resolved, now);
+        const clean = stripEmpty(resolved === undefined ? null : resolved);
+        const res = checkWrite(p, clean, now);
         if (!res.allowed) {
           const pr = Promise.reject(permissionError('write', p, res.code));
           pr.key = key;
           return pr;
         }
-        recordOp('set', p, resolved);
-        setPath(p, resolved === undefined ? null : resolved);
+        recordOp('set', p, clean);
+        setPath(p, clean);
         setTimeout(() => notify(path), 0);
         const pr = Promise.resolve({ key });
         pr.key = key;
@@ -444,11 +461,12 @@
       const now = Date.now();
       if (op.kind === 'set') {
         const val = resolveTs(op.value, now);
+        const clean = stripEmpty(val === undefined ? null : val);
         window.__mockRuleChecks++;
-        const res = ENGINE.checkWrite(op.path, val === undefined ? null : val, { auth: op.auth, root: DB, now: now });
+        const res = ENGINE.checkWrite(op.path, clean, { auth: op.auth, root: DB, now: now });
         if (!res.allowed) { recordDenied('write', op.path, res.code, res.detail || res.path || ''); results.push(false); continue; }
-        recordOp('set', op.path, val);
-        setPath(op.path, val);
+        recordOp('set', op.path, clean);
+        setPath(op.path, clean);
         setTimeout(() => notify(op.path), 0);
         results.push(true);
       } else {

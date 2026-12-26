@@ -32,6 +32,7 @@
     user: null, role: null, booted: false,
     data: {}, unsub: [], group: 'overview', sub: 'overview', subMem: {}, selectedUid: null,
     sortKey: 'email', sortDir: 1, search: '', auditSearch: '', accessSearch: '', explorerKind: 'all', explorerSearch: '',
+    explorerLookupKind: '', explorerLookupId: '', explorerShowZero: false, approvalFilter: 'all',
     rawDraft: {}, rawOps: {}, rawLeafDraft: {}, rawGrantOps: {}, rawLangSel: null, rawLangDiffHtml: '', rawDiffHtml: '', cloneFrom: '', cloneTo: '', sandboxOut: '', impersonateUid: '', ruleHealth: null, configSnap: '',
     openDiffs: {}, renderQueued: false, modal: null, modalKind: null, holdRenderUntil: 0, holdTimer: null,
     // render pipeline state: never let a background DB tick wipe a form, preview or modal
@@ -696,19 +697,32 @@
     var list = customArr().sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
     var rows = list.map(function (c) {
       var idx = (A.data.customItemIndex || {})[c._id];
-      var grants = Object.keys(((A.data.userCustomItems || {})[c._id]) || {}); // not applicable (uid-keyed) — compute below
-      var granted = []; Object.keys(A.data.userCustomItems || {}).forEach(function (uid) { var rec = (A.data.userCustomItems[uid] || {})[c._id]; if (rec && rec.deleted !== true) granted.push(unameOf(uid) + '(' + uid + ')'); });
+      var grants = activeAssignees(c._id);
+      var grantedHtml = grants.length ? grants.map(function (g) {
+        return '<span class="pill" style="margin:1px;display:inline-flex;align-items:center;gap:4px">' + esc(unameOf(g.uid)) + ' <span class="muted">(' + esc(g.uid) + ')</span> ×' + g.count +
+          ' <button class="btn small btn-danger" style="padding:0 5px;font-size:10px" data-ci-unassign="' + esc(c._id) + '" data-ci-uid="' + esc(g.uid) + '">Unassign · 취소</button></span>';
+      }).join(' ') : '—';
       return '<tr><td><b>' + esc(c.emoji || '✨') + ' ' + esc(c.name) + '</b><div class="muted" style="font-size:11px">' + esc(c.id) + ' · ' + esc(c.rarity) + '</div></td>' +
         '<td><span class="pill ' + (c.mode === 'sale' ? 'ok' : (c.mode === 'assigned' ? 'info' : 'warn')) + '">' + esc(c.mode) + '</span>' + (idx ? ' <span class="muted" style="font-size:11px">indexed</span>' : ' <span class="muted" style="font-size:11px">not listed</span>') + '</td>' +
         '<td class="num">M +' + f(c.manualCpsFlat) + (c.manualCpsPct ? ' · +' + c.manualCpsPct + '%' : '') + '<br>A +' + f(c.autoCpsFlat) + '/s' + (c.autoCpsPct ? ' · +' + c.autoCpsPct + '%' : '') + '</td>' +
         '<td class="num">' + f(c.cost) + '<div class="muted" style="font-size:11px">×' + c.scale + ' · max ' + c.maxOwned + '</div></td>' +
-        '<td>' + (granted.length ? '<span class="muted" style="font-size:11px">' + esc(granted.join(', ').slice(0, 60)) + '</span>' : '—') + '</td>' +
+        '<td>' + grantedHtml + '</td>' +
         '<td><button class="btn small" data-ci-edit="' + esc(c._id) + '">Edit</button> ' +
         (c.mode === 'draft' ? '<button class="btn small btn-ok" data-ci-mode="sale" data-ci-id="' + esc(c._id) + '">→ Sale</button>' : (c.mode === 'sale' ? '<button class="btn small" data-ci-mode="draft" data-ci-id="' + esc(c._id) + '">→ Draft</button>' : '')) +
         ' <button class="btn small btn-gold" data-ci-assign="' + esc(c._id) + '">Assign…</button> ' +
         '<button class="btn small btn-danger" data-ci-del="' + esc(c._id) + '">Soft-delete</button></td></tr>';
     }).join('');
     var order = customArr().length;
+    var deleted = ciDeletedArr().sort(function (a, b) { return (b.deletedAt || 0) - (a.deletedAt || 0); });
+    var delRows = deleted.map(function (c) {
+      return '<tr data-ci-deleted-row="' + esc(c._id) + '"><td><b>' + esc(c.emoji || '✨') + ' ' + esc(c.name) + '</b><div class="muted" style="font-size:11px">' + esc(c.id) + ' · ' + esc(c.rarity) + '</div></td>' +
+        '<td><span class="pill">' + esc(c.mode) + '</span></td>' +
+        '<td>' + esc(dt(c.deletedAt)) + '</td><td class="muted">' + esc(c.deletedBy || '—') + '</td>' +
+        '<td><button class="btn small btn-ok" data-ci-restore="' + esc(c._id) + '">♻️ Restore · 복구</button></td></tr>';
+    }).join('');
+    var deletedCard = '<div class="card" id="deletedCustomItemsCard" style="margin-top:12px"><h3 class="subTitle" style="margin-top:0">🗑️ Deleted custom items (' + deleted.length + ') · 삭제된 아이템 복구</h3>' +
+      '<p class="muted" style="font-size:12px;margin-top:0">Soft-deleted items stay in <code>customItems</code> with <code>deleted:true</code>. <b>Restore</b> sets <code>deleted:false</code> and re-adds the <code>customItemIndex</code> entry for <code>sale</code>/<code>assigned</code> items (bumps <code>updatedAt</code>, logs <code>customItem.restore</code>).</p>' +
+      '<div class="tableWrap"><table class="tbl" id="deletedCustomItemsTable"><thead><tr><th>Item</th><th>Mode</th><th>Deleted at</th><th>Deleted by</th><th>Action</th></tr></thead><tbody>' + (delRows || '<tr><td colspan="5" class="muted">No soft-deleted custom items.</td></tr>') + '</tbody></table></div></div>';
     return '<h2 class="secTitle">✨ Admin Custom Items — dedicated space</h2>' +
       '<p class="muted" style="margin-top:-4px">Custom items appear in the game in a <b>separate “Special · Custom Items” space</b>, apart from the regular shop. Three distribution modes: <b>Draft only</b> (created, not sold, not assigned → invisible to players), <b>For Sale</b> (buyable in the Special space), <b>Assign</b> (granted directly to chosen users).</p>' +
       '<div class="grid cols-2"><div class="card"><h3 class="subTitle" style="margin-top:0">Create custom item</h3>' +
@@ -731,7 +745,7 @@
       '<div class="field" style="margin-top:6px"><label>Assign to (UIDs or emails, comma-separated — used for “Assign”)</label><input type="text" id="ciAssignList" placeholder="uid-user, friend@example.com"></div>' +
       '<div class="rowBtns"><button class="btn btn-gold" id="btnCreateCustomItem">✨ Create custom item</button></div>' +
       '<div class="card" id="ciPreview" style="margin-top:10px;background:var(--bg2)"></div></div>' +
-      '<div class="card"><h3 class="subTitle" style="margin-top:0">Custom items (' + order + ')</h3><div class="tableWrap" style="max-height:520px"><table class="tbl" id="customItemsTable"><thead><tr><th>Item</th><th>Mode</th><th class="num">CPS bonus</th><th class="num">Price</th><th>Assigned to</th><th>Actions</th></tr></thead><tbody>' + (rows || '<tr><td colspan="6" class="muted">No custom items yet.</td></tr>') + '</tbody></table></div></div></div>';
+      '<div class="card"><h3 class="subTitle" style="margin-top:0">Custom items (' + order + ')</h3><div class="tableWrap" style="max-height:520px"><table class="tbl" id="customItemsTable"><thead><tr><th>Item</th><th>Mode</th><th class="num">CPS bonus</th><th class="num">Price</th><th>Assigned to</th><th>Actions</th></tr></thead><tbody>' + (rows || '<tr><td colspan="6" class="muted">No custom items yet.</td></tr>') + '</tbody></table></div></div></div>' + deletedCard;
   }
   function ciFormValues() {
     var modeEl = document.querySelector('input[name="ciMode"]:checked'); var mode = modeEl ? modeEl.value : 'draft';
@@ -826,12 +840,19 @@
   function openCiAssign(id) {
     var c = (A.data.customItems || {})[id]; if (!c) return;
     var options = usersArr().map(function (u) { return '<option value="' + esc(u.uid) + '">' + esc((u.displayName || '') + ' · ' + (u.email || '') + ' (' + u.uid + ')') + '</option>'; }).join('');
+    var current = activeAssignees(id);
+    var curHtml = current.length ? '<div class="card" style="background:var(--bg2)"><h4 class="subSub" style="margin-top:0">Currently assigned (' + current.length + ')</h4>' +
+      current.map(function (g) { return '<div class="inline" style="justify-content:space-between;align-items:center;gap:8px"><span>' + esc(unameOf(g.uid)) + ' · <code>' + esc(g.uid) + '</code> · ×' + g.count + '</span><button class="btn small btn-danger" data-ci-unassign="' + esc(id) + '" data-ci-uid="' + esc(g.uid) + '">Unassign · Assign 취소</button></div>'; }).join('') + '</div>' : '<p class="muted">Nobody is currently assigned this item.</p>';
     openAdminModal('🎁 Assign "' + c.name + '" to user(s)',
       '<p class="muted">Grants the item directly to the selected users (writes <code>userCustomItems/&lt;uid&gt;/' + esc(id) + '</code>). They will see it in the Special space with a <b>할당됨 · ASSIGNED</b> badge.</p>' +
+      curHtml +
       '<div class="field"><label>Users (Ctrl/Cmd-click for multiple)</label><select id="ciAssignSel" multiple size="8">' + options + '</select></div>' +
       '<div class="field"><label>Count per user</label><input type="number" id="ciAssignCount" value="1" min="1" max="1000"></div>' +
       '<div class="rowBtns"><button class="btn btn-gold" id="ciAssignGo">Assign</button><button class="btn" id="ciAssignCancel">Cancel</button></div>');
     $('ciAssignCancel').onclick = closeAdminModal;
+    Array.prototype.forEach.call(document.querySelectorAll('#adminModalBody [data-ci-unassign]'), function (b) {
+      b.onclick = async function () { var ok = await unassignCustomItem(b.getAttribute('data-ci-unassign'), b.getAttribute('data-ci-uid')); if (ok) openCiAssign(id); };
+    });
     $('ciAssignGo').onclick = async function () {
       var sel = $('ciAssignSel'); var uids = Array.prototype.slice.call(sel.selectedOptions).map(function (o) { return o.value; });
       if (!uids.length) { toast('Pick at least one user', 'err'); return; }
@@ -855,6 +876,10 @@
     if (A.explorerKind !== 'all') rows = rows.filter(function (r) { return r.kind === A.explorerKind; });
     if (A.explorerSearch) { var q = A.explorerSearch.toLowerCase(); rows = rows.filter(function (r) { return (r.name + ' ' + r.id + ' ' + r.group).toLowerCase().indexOf(q) >= 0; }); }
     var userOpts = '<option value="">— select user —</option>' + usersArr().map(function (u) { return '<option value="' + esc(u.uid) + '"' + (u.uid === savedUid ? ' selected' : '') + '>' + esc((u.displayName || '') + ' · ' + (u.email || '') + ' (' + u.uid + ')') + '</option>'; }).join('');
+    var allItems = [];
+    window.CATALOG.forEach(function (it) { allItems.push({ kind: 'regular', id: it.id, label: (it.icon || '') + ' ' + it.en + ' [' + it.id + ']' }); });
+    customArr().forEach(function (c) { allItems.push({ kind: 'custom', id: c._id, label: (c.emoji || '✨') + ' ' + c.name + ' [' + c._id + ']' }); });
+    var lookupOpts = '<option value="">— select an item —</option>' + allItems.map(function (it) { var v = it.kind + ':' + it.id; return '<option value="' + esc(v) + '"' + ((A.explorerLookupKind || 'regular') + ':' + A.explorerLookupId === v ? ' selected' : '') + '>' + esc(it.label) + '</option>'; }).join('');
     var sv = savedUid ? saveOf(savedUid) : null;
     var grantMap = (A.data.userCustomItems || {})[savedUid] || {};
     var body = rows.slice(0, 400).map(function (r) {
@@ -868,7 +893,8 @@
           if (!co && !gc) has = '0';
         }
       }
-      var acts = savedUid ? '<button class="btn small btn-ok" data-x-add="' + esc(r.id) + '" data-x-kind="' + r.kind + '">+1</button> <button class="btn small btn-danger" data-x-remove="' + esc(r.id) + '" data-x-kind="' + r.kind + '">remove</button>' : '<span class="muted">pick user</span>';
+      var acts = (savedUid ? '<button class="btn small btn-ok" data-x-add="' + esc(r.id) + '" data-x-kind="' + r.kind + '">+1</button> <button class="btn small btn-danger" data-x-remove="' + esc(r.id) + '" data-x-kind="' + r.kind + '">remove</button>' : '<span class="muted">pick user</span>') +
+        ' <button class="btn small btn-gold" data-x-who="' + esc(r.id) + '" data-x-who-kind="' + r.kind + '">🔍 Who owns? · 보유자 조회</button>';
       return '<tr><td><span class="pill ' + (r.kind === 'regular' ? '' : 'info') + '">' + r.kind + '</span></td><td>' + r.icon + ' ' + esc(r.name) + '<div class="muted" style="font-size:11px">' + esc(r.id) + '</div></td><td>' + esc(r.group) + '</td><td>' + esc(r.power) + '</td><td class="num">' + f(r.cost) + '</td><td><span class="pill">' + esc(r.status) + '</span></td>' +
         '<td class="num">' + esc(has) + '</td><td>' + acts + '</td></tr>';
     }).join('');
@@ -876,10 +902,11 @@
     return '<h2 class="secTitle">🗂️ All Items Explorer — regular catalog + admin custom items</h2>' +
       '<div class="card"><div class="inline"><div class="field"><label>Search</label><input type="text" id="explorerSearch" value="' + esc(A.explorerSearch) + '" placeholder="name / id / era"></div>' +
       '<div class="field"><label>Kind</label><select id="explorerKind"><option value="all"' + (A.explorerKind === 'all' ? ' selected' : '') + '>All</option><option value="regular"' + (A.explorerKind === 'regular' ? ' selected' : '') + '>Regular</option><option value="custom"' + (A.explorerKind === 'custom' ? ' selected' : '') + '>Custom (admin)</option></select></div>' +
-      '<div class="field" style="min-width:280px"><label>Per-user add/remove target</label><select id="explorerUser">' + userOpts + '</select></div></div>' +
+      '<div class="field" style="min-width:280px"><label>Per-user add/remove target</label><select id="explorerUser">' + userOpts + '</select></div>' +
+      '<div class="field" style="min-width:280px"><label>Per-Item Ownership Lookup · 아이템별 보유 현황</label><select id="explorerLookupSel">' + lookupOpts + '</select></div></div>' +
       noSaveNotice +
-      '<p class="muted" style="font-size:12px">Pick a user, then use <b>+1</b> / <b>remove</b> on any item row to add or soft-remove it for that user. Regular items write <code>saves/&lt;uid&gt;/owned/&lt;id&gt;</code> (+ <code>updatedAt</code> so an open game tab adopts it live) + a <code>userItems</code> record; custom items write <code>userCustomItems/&lt;uid&gt;/&lt;id&gt;</code> (draft items switch to assigned mode so that user can see them; sale items stay on sale). Every change is logged.</p></div>' +
-      '<div class="tableWrap" style="margin-top:10px"><table class="tbl" id="explorerTable"><thead><tr><th>Kind</th><th>Item</th><th>Group</th><th>Power</th><th class="num">Cost</th><th>Status</th><th class="num">Owned by user</th><th>Action</th></tr></thead><tbody>' + (body || '<tr><td colspan="8" class="muted">No items match.</td></tr>') + '</tbody></table></div>';
+      '<p class="muted" style="font-size:12px">Pick a user, then use <b>+1</b> / <b>remove</b> on any item row to add or soft-remove it for that user. Regular items write <code>saves/&lt;uid&gt;/owned/&lt;id&gt;</code> (+ <code>updatedAt</code> so an open game tab adopts it live) + a <code>userItems</code> record; custom items write <code>userCustomItems/&lt;uid&gt;/&lt;id&gt;</code> (draft items switch to assigned mode so that user can see them; sale items stay on sale). Every change is logged. Press <b>🔍 Who owns?</b> (or pick an item above) to see every user holding that item with inline count editing.</p></div>' +
+      '<div class="tableWrap" style="margin-top:10px"><table class="tbl" id="explorerTable"><thead><tr><th>Kind</th><th>Item</th><th>Group</th><th>Power</th><th class="num">Cost</th><th>Status</th><th class="num">Owned by user</th><th>Action</th></tr></thead><tbody>' + (body || '<tr><td colspan="8" class="muted">No items match.</td></tr>') + '</tbody></table></div>' + explorerLookupHtml();
   }
   async function explorerAdjust(uid, itemId, kind, add) {
     if (!uid) { toast('Pick a user first', 'err'); return; }
@@ -937,6 +964,334 @@
   }
 
   /* ══════════════════════════════════════════════════════════════════════
+     CUSTOM ITEM OPS v2 — restore soft-deleted item / unassign / ownership lookup / counts
+     ══════════════════════════════════════════════════════════════════════ */
+  function activeAssignees(itemId) {
+    var out = [];
+    Object.keys(A.data.userCustomItems || {}).forEach(function (uid) {
+      var rec = (A.data.userCustomItems[uid] || {})[itemId];
+      if (rec && rec.deleted !== true) out.push({ uid: uid, count: rec.count || 0, rec: rec });
+    });
+    return out;
+  }
+  function ciDeletedArr() { return Object.keys(A.data.customItems || {}).map(function (k) { return Object.assign({}, A.data.customItems[k] || {}, { _id: k }); }).filter(function (c) { return c && c.deleted === true; }); }
+
+  /** Restore a soft-deleted custom item: deleted:true → false, re-add the customItemIndex entry when
+      mode is sale/assigned (bump at), bump updatedAt, log customItem.restore. */
+  async function restoreCi(id) {
+    var c = (A.data.customItems || {})[id]; if (!c || c.deleted !== true) { toast('That item is not soft-deleted', 'warn'); return false; }
+    var tnow = now();
+    var next = Object.assign({}, cleanRec(c), { deleted: false, updatedAt: tnow });
+    delete next.deletedAt; delete next.deletedBy;
+    var ups = {}; ups['customItems/' + id] = next;
+    if (next.mode === 'sale' || next.mode === 'assigned') ups['customItemIndex/' + id] = { mode: next.mode, at: tnow, deleted: false };
+    var l = logRec('customItem.restore', 'customItems/' + id, { name: c.name, mode: c.mode, deleted: true, deletedAt: c.deletedAt || null }, { deleted: false, mode: next.mode, updatedAt: tnow }, '', '');
+    ups['adminLogs/' + l.key] = l.rec;
+    try { await S.update(ups); toast('♻️ Restored "' + c.name + '" [' + next.mode + ']', 'ok', 3200); return true; }
+    catch (e) { toast('Failed: ' + (e.code || e.message) + (e.path ? ' @ ' + e.path : ''), 'err', 4200); return false; }
+  }
+
+  /** Soft-revoke one user's assigned custom item (Unassign · Assign 취소). Purchased customOwned counts are untouched. */
+  async function unassignCustomItem(itemId, uid) {
+    var rec = ((A.data.userCustomItems || {})[uid] || {})[itemId];
+    if (!rec || rec.deleted === true) { toast('No active assignment for that user', 'warn'); return false; }
+    var tnow = now();
+    var next = Object.assign({}, cleanRec(rec), { deleted: true, revokedAt: tnow, revokedBy: A.user.uid });
+    var ups = {};
+    ups['userCustomItems/' + uid + '/' + itemId] = next;
+    if (saveOf(uid)) ups['saves/' + uid + '/updatedAt'] = tnow;   // live game tab adopts → drops the assigned item
+    var idx = (A.data.customItemIndex || {})[itemId];
+    if (idx) ups['customItemIndex/' + itemId] = Object.assign({}, cleanRec(idx), { at: tnow }); // live tabs re-read defs
+    var l = logRec('customItem.unassign', 'userCustomItems/' + uid + '/' + itemId, { assigned: true, count: rec.count, grantedAt: rec.grantedAt || null }, { deleted: true, revokedAt: tnow, revokedBy: A.user.uid }, '', uid);
+    ups['adminLogs/' + l.key] = l.rec;
+    try {
+      await S.update(ups);
+      toast('↩️ Unassigned ' + unameOf(uid) + ' ← ' + itemId, 'ok');
+      return true;
+    } catch (e) { toast('Failed: ' + (e.code || e.message) + (e.path ? ' @ ' + e.path : ''), 'err', 4200); return false; }
+  }
+
+  /** Set an integer count for a user's owned regular item / purchased customOwned item (0 allowed).
+      Creates a default save when the user has none; bumps updatedAt + userItems + adminLogs. */
+  async function setOwnedCount(uid, itemId, kind, raw) {
+    var rawS = String(raw === undefined || raw === null ? '' : raw).trim();
+    var v = Math.floor(Number(rawS));
+    if (rawS === '' || !isFinite(v) || v < 0) { toast('Enter a non-negative integer', 'err'); return false; }
+    var hi = kind === 'custom' ? 1e6 : 1e9;
+    if (v > hi) v = hi;
+    var sv = saveOf(uid); var tnow = now(); var ups = {};
+    var field = kind === 'custom' ? 'customOwned' : 'owned';
+    var before = sv ? Number((sv[field] || {})[itemId] || 0) : 0;
+    var created = false;
+    if (!sv) {
+      var base = M.defaultState(); base.settings.i18n = userLangOf(uid);
+      if (kind === 'custom') base.customOwned[itemId] = v; else base.owned[itemId] = v;
+      base.updatedAt = tnow; base.lastSavedAt = tnow; base.lastActiveAt = tnow;
+      ups['saves/' + uid] = base; created = true;
+    } else {
+      ups['saves/' + uid + '/' + field + '/' + itemId] = v;
+      ups['saves/' + uid + '/updatedAt'] = tnow;
+    }
+    if (kind === 'regular') ups['userItems/' + uid + '/' + itemId] = { itemId: itemId, kind: 'regular', count: v, updatedAt: tnow, updatedBy: A.user.uid, deleted: false };
+    var l = logRec('useritem.setcount', 'saves/' + uid + '/' + field + '/' + itemId, { itemId: itemId, count: before, createdSave: created || undefined }, { itemId: itemId, count: v }, '', uid);
+    ups['adminLogs/' + l.key] = l.rec;
+    try { await S.update(ups); toast('🔢 ' + itemId + ' for ' + unameOf(uid) + ': ' + before + ' → ' + v, 'ok', 2800); return true; }
+    catch (e) { toast('Failed: ' + (e.code || e.message) + (e.path ? ' @ ' + e.path : ''), 'err', 4200); return false; }
+  }
+
+  /** Set a user's assigned count for a custom item (userCustomItems/{uid}/{itemId}/count). 0 = soft-remove. */
+  async function setAssignedCount(uid, itemId, raw) {
+    var rawS = String(raw === undefined || raw === null ? '' : raw).trim();
+    var v = Math.floor(Number(rawS));
+    if (rawS === '' || !isFinite(v) || v < 0) { toast('Enter a non-negative integer', 'err'); return false; }
+    if (v > 1e6) v = 1e6;
+    var rec = ((A.data.userCustomItems || {})[uid] || {})[itemId];
+    if (v === 0) {
+      if (!rec || rec.deleted === true) { toast('Already no active assignment', 'warn'); return false; }
+      return await unassignCustomItem(itemId, uid);
+    }
+    var tnow = now(); var ups = {};
+    var before = (rec && rec.deleted !== true) ? (rec.count || 0) : 0;
+    var next;
+    if (rec) {
+      next = Object.assign({}, cleanRec(rec), { count: v, deleted: false });
+      delete next.revokedAt; delete next.revokedBy; delete next.deletedAt;
+    } else {
+      next = { itemId: itemId, count: v, grantedBy: A.user.uid, grantedAt: tnow, source: 'assign', deleted: false };
+    }
+    ups['userCustomItems/' + uid + '/' + itemId] = next;
+    if (saveOf(uid)) ups['saves/' + uid + '/updatedAt'] = tnow;
+    var idx = (A.data.customItemIndex || {})[itemId];
+    if (idx) ups['customItemIndex/' + itemId] = Object.assign({}, cleanRec(idx), { at: tnow });
+    var cdef = (A.data.customItems || {})[itemId];
+    if (cdef && cdef.mode === 'draft') { // a draft item must become assigned before the grantee can read it
+      ups['customItems/' + itemId] = Object.assign({}, cleanRec(cdef), { mode: 'assigned', updatedAt: tnow });
+      if (!idx) ups['customItemIndex/' + itemId] = { mode: 'assigned', at: tnow, deleted: false };
+    }
+    var l = logRec('useritem.setassigned', 'userCustomItems/' + uid + '/' + itemId, { count: before }, { count: v, deleted: false }, '', uid);
+    ups['adminLogs/' + l.key] = l.rec;
+    try { await S.update(ups); toast('🔢 Assigned count ' + itemId + ' for ' + unameOf(uid) + ': ' + before + ' → ' + v, 'ok', 2800); return true; }
+    catch (e) { toast('Failed: ' + (e.code || e.message) + (e.path ? ' @ ' + e.path : ''), 'err', 4200); return false; }
+  }
+
+  async function bumpLookupOwned(uid, delta) {
+    var kind = A.explorerLookupKind || 'regular'; var id = A.explorerLookupId; if (!id) return false;
+    var sv = saveOf(uid) || {};
+    var field = kind === 'custom' ? 'customOwned' : 'owned';
+    var cur = Number((sv[field] || {})[id] || 0);
+    return await setOwnedCount(uid, id, kind, Math.max(0, cur + delta));
+  }
+
+  /** Per-Item Ownership Lookup table (All Items Explorer → “Who owns?”). */
+  function explorerLookupHtml() {
+    var kind = A.explorerLookupKind || 'regular', id = A.explorerLookupId;
+    if (!id) return '';
+    var def = kind === 'custom' ? (A.data.customItems || {})[id] : window.CATALOG_MAP[id];
+    var icon = def ? (def.emoji || def.icon || '✨') : '❔';
+    var name = def ? (def.name || def.en || id) : id;
+    var line = usersArr().map(function (u) {
+      var sv = saveOf(u.uid) || {};
+      var owned = kind === 'custom' ? Number((sv.customOwned || {})[id] || 0) : Number((sv.owned || {})[id] || 0);
+      var arec = kind === 'custom' ? ((A.data.userCustomItems || {})[u.uid] || {})[id] : null;
+      var assigned = (arec && arec.deleted !== true) ? (arec.count || 0) : 0;
+      return { uid: u.uid, name: u.displayName || '', email: u.email || '', owned: owned, assigned: assigned, total: owned + assigned };
+    });
+    var owners = line.filter(function (x) { return x.total > 0; });
+    var totalOwned = line.reduce(function (a, x) { return a + x.owned; }, 0);
+    var totalAssigned = line.reduce(function (a, x) { return a + x.assigned; }, 0);
+    var visible = line.filter(function (x) { return A.explorerShowZero || x.total > 0; });
+    visible.sort(function (a, b) { return (b.total - a.total) || String(a.name || a.email).localeCompare(String(b.name || b.email)); });
+    var rows = visible.map(function (x) {
+      var assignedCell = kind === 'custom'
+        ? '<input type="number" id="xl-assigned-' + esc(x.uid) + '" min="0" step="1" value="' + x.assigned + '" style="width:78px"> <button class="btn small btn-primary" data-xl-set-assigned="' + esc(x.uid) + '">Set · 저장</button>'
+        : '<span class="muted">—</span>';
+      return '<tr data-xl-row="' + esc(x.uid) + '"><td><b>' + esc(x.name) + '</b><div class="muted" style="font-size:11px">' + esc(x.email) + '</div><div class="muted" style="font-size:10.5px">' + esc(x.uid) + '</div></td>' +
+        '<td class="num"><input type="number" id="xl-owned-' + esc(x.uid) + '" min="0" step="1" value="' + x.owned + '" style="width:78px"> <button class="btn small btn-primary" data-xl-set-owned="' + esc(x.uid) + '" data-xl-kind="' + esc(kind) + '">Set · 저장</button></td>' +
+        '<td class="num" data-xl-assigned-cell="' + esc(x.uid) + '">' + assignedCell + '</td>' +
+        '<td class="num"><b data-xl-total="' + esc(x.uid) + '">' + x.total + '</b></td>' +
+        '<td><button class="btn small btn-ok" data-xl-add="' + esc(x.uid) + '">+1</button> <button class="btn small btn-danger" data-xl-sub="' + esc(x.uid) + '">−1</button>' +
+        (kind === 'custom' && x.assigned > 0 ? ' <button class="btn small btn-danger" data-xl-unassign="' + esc(x.uid) + '" data-xl-id="' + esc(id) + '">Unassign · 취소</button>' : '') + '</td></tr>';
+    }).join('');
+    return '<div class="card" id="explorerLookupCard" style="margin-top:12px">' +
+      '<h3 class="subTitle" style="margin-top:0">🔍 Per-Item Ownership Lookup · 아이템별 사용자 보유 현황 — ' + esc(icon) + ' ' + esc(name) + ' <span class="pill">' + esc(kind) + '</span> <span class="muted" style="font-size:11.5px">' + esc(id) + '</span> <button class="btn small" id="btnLookupClose">✕ Close</button></h3>' +
+      '<p class="muted" id="xLookupSummary" style="font-size:12.5px;margin:0 0 6px">Owners: ' + owners.length + ' users · Total owned: ' + totalOwned + ' · Total assigned: ' + totalAssigned + '</p>' +
+      '<label class="chk" style="margin-bottom:6px"><input type="checkbox" id="chkExplorerShowZero"' + (A.explorerShowZero ? ' checked' : '') + '> Show users with 0</label>' +
+      '<div class="tableWrap" style="max-height:460px"><table class="tbl" id="explorerLookupTable"><thead><tr><th>User (Name / Email / UID)</th><th class="num">' + (kind === 'custom' ? 'Owned (customOwned)' : 'Owned (owned)') + '</th><th class="num">Assigned (userCustomItems)</th><th class="num">Total</th><th>Quick actions</th></tr></thead><tbody>' +
+      (rows || '<tr><td colspan="5" class="muted">No user owns this item yet — tick “Show users with 0” to list every user.</td></tr>') + '</tbody></table></div></div>';
+  }
+
+  /* ══════════════════════════════════════════════════════════════════════
+     USER STATUS · SCORE EDIT · REMOTE IMPORT · HEAD CHEF THEME
+     ══════════════════════════════════════════════════════════════════════ */
+  /** Admin sets any non-admin user's signup status: approved / pending / rejected (anti-lockout: admins stay approved). */
+  async function setUserStatus(uid, status) {
+    status = ['approved', 'pending', 'rejected'].indexOf(status) >= 0 ? status : 'pending';
+    var u = (A.data.users || {})[uid]; if (!u) { toast('User profile not found', 'err'); return false; }
+    if (roleOf(uid) === 'admin' && status !== 'approved') { toast('🛡️ Anti-lockout: an admin account cannot be set to ' + status, 'err', 3600); return false; }
+    var before = u.status || null;
+    if (before === status) { toast('Status is already ' + status, 'warn'); return false; }
+    var tnow = now();
+    var next = Object.assign({}, u, { status: status, updatedAt: tnow }); delete next.uid;
+    if (status === 'approved') { next.approvedAt = tnow; next.approvedBy = A.user.uid; next.selfApproved = false; }
+    else { delete next.approvedAt; delete next.approvedBy; delete next.selfApproved; }
+    var l = logRec('user.status.set', 'users/' + uid + '/status', { status: before }, { status: status, approvedBy: status === 'approved' ? A.user.uid : null }, '', uid);
+    var ups = {}; ups['users/' + uid] = next; ups['adminLogs/' + l.key] = l.rec;
+    try {
+      await S.update(ups);
+      try { await S.logAccess(A.user.uid, A.user.email, 'admin', 'admin.user.status', uid + ' ' + before + ' → ' + status, '', uid); } catch (e0) {}
+      toast('👤 ' + unameOf(uid) + ' status: ' + before + ' → ' + status, 'ok', 3000);
+      return true;
+    } catch (e) { toast('Failed: ' + (e.code || e.message) + (e.path ? ' @ ' + e.path : ''), 'err', 4200); return false; }
+  }
+
+  function computeScoreEdit(uid, op, raw) {
+    var sv = saveOf(uid); var b = sv ? (Number(sv.score) || 0) : 0; var life = sv ? (Number(sv.lifetimeScore) || 0) : 0;
+    var rawS = String(raw === undefined || raw === null ? '' : raw).trim();
+    var v = Number(rawS);
+    if (rawS === '' || !isFinite(v)) return { error: 'Enter a numeric value', op: op };
+    var after = op === 'add' ? b + v : (op === 'sub' ? b - v : (op === 'mult' ? b * v : v));
+    if (!isFinite(after)) return { error: 'Result is not a finite number', op: op };
+    after = Math.max(0, Math.min(1e300, Math.round(after * 1e6) / 1e6));
+    var lifeAfter = Math.max(life, after);
+    return { op: op, value: v, before: b, after: after, beforeLife: life, lifeAfter: lifeAfter, exists: !!sv };
+  }
+  function scoreDiffHtml(uid, op, raw) {
+    var r = computeScoreEdit(uid, op, raw);
+    if (r.error) return '<span class="muted">' + esc(r.error) + '</span>';
+    return '<div class="diffBox"><div class="diffBefore"><b>BEFORE</b>' +
+      '<div><span class="jsonKey">saves/' + esc(uid) + '/score</span>: ' + esc(JSON.stringify(r.before)) + ' (' + esc(f(r.before)) + ')</div>' +
+      '<div><span class="jsonKey">saves/' + esc(uid) + '/lifetimeScore</span>: ' + esc(JSON.stringify(r.beforeLife)) + '</div></div>' +
+      '<div class="diffAfter"><b>AFTER</b>' +
+      '<div class="diffChanged"><span class="jsonKey">saves/' + esc(uid) + '/score</span>: ' + esc(JSON.stringify(r.after)) + ' (' + esc(f(r.after)) + ')</div>' +
+      '<div' + (r.lifeAfter !== r.beforeLife ? ' class="diffChanged"' : '') + '><span class="jsonKey">saves/' + esc(uid) + '/lifetimeScore</span>: ' + esc(JSON.stringify(r.lifeAfter)) + (r.lifeAfter > r.beforeLife ? ' (auto-raised)' : '') + '</div></div></div>' +
+      '<div class="muted" style="font-size:11.5px;margin-top:4px">op: <b>' + esc(r.op) + '</b> value: <b>' + esc(r.value) + '</b>' + (r.exists ? '' : ' · <b>no save yet → a default save will be created</b>') + '</div>';
+  }
+  async function applyScoreEdit(uid, r) {
+    var tnow = now(); var sv = saveOf(uid); var ups = {}; var created = false;
+    if (!sv) {
+      var base = M.defaultState(); base.settings.i18n = userLangOf(uid);
+      base.score = r.after; base.lifetimeScore = r.lifeAfter; base.pbScore = Math.max(base.pbScore || 0, r.lifeAfter);
+      base.updatedAt = tnow; base.lastSavedAt = tnow; base.lastActiveAt = tnow;
+      ups['saves/' + uid] = base; created = true;
+    } else {
+      ups['saves/' + uid + '/score'] = r.after;
+      if (r.lifeAfter !== r.beforeLife) ups['saves/' + uid + '/lifetimeScore'] = r.lifeAfter;
+      ups['saves/' + uid + '/updatedAt'] = tnow;
+    }
+    var okDone = false;
+    await withReauth('Edit score for ' + unameOf(uid) + ' (' + r.before + ' → ' + r.after + ')', async function () {
+      var l = logRec('user.score.edit', 'saves/' + uid + '/score', { score: r.before, lifetimeScore: r.beforeLife, createdSave: created || undefined }, { score: r.after, lifetimeScore: r.lifeAfter, op: r.op, value: r.value }, '', uid);
+      ups['adminLogs/' + l.key] = l.rec;
+      try {
+        await S.update(ups);
+        try { await S.logAccess(A.user.uid, A.user.email, 'admin', 'admin.user.score', uid + ' ' + r.before + ' → ' + r.after, '', uid); } catch (e0) {}
+        toast('💰 Score for ' + unameOf(uid) + ': ' + r.before + ' → ' + r.after, 'ok', 3200);
+        okDone = true;
+      } catch (e) { toast('Failed: ' + (e.code || e.message) + (e.path ? ' @ ' + e.path : ''), 'err', 4200); }
+    });
+    return okDone;
+  }
+  function openScoreEdit(uid) {
+    var u = (A.data.users || {})[uid] || {}; var sv = saveOf(uid);
+    var html = '<p class="muted" style="font-size:12.5px">User: <b>' + esc(u.displayName || uid) + '</b> · ' + esc(u.email || '') + ' · <code>' + esc(uid) + '</code>' + (sv ? '' : ' — <b>no save yet</b> (a default save will be created)') + '</p>' +
+      '<div class="kv" id="scoreCurBox">Current: score <b>' + (sv ? (Number(sv.score) || 0) : 0) + '</b> · lifetimeScore <b>' + (sv ? (Number(sv.lifetimeScore) || 0) : 0) + '</b></div>' +
+      '<div class="inline" style="margin-top:8px"><div class="field"><label>Operation</label><select id="scoreOp"><option value="set">Set (=)</option><option value="add">Add (+)</option><option value="sub">Subtract (−)</option><option value="mult">Multiply (×)</option></select></div>' +
+      '<div class="field" style="min-width:220px"><label>Value</label><input type="number" id="scoreVal" step="any" placeholder="e.g. 100000"></div></div>' +
+      '<div id="scoreDiff" class="muted" style="font-size:12px;margin-top:8px">Enter a value to preview Before → After.</div>' +
+      '<p class="muted" style="font-size:12px">Writes <code>saves/{uid}/score</code> + <code>updatedAt</code> (and raises <code>lifetimeScore</code> when the new score exceeds it). Logged to <code>adminLogs</code> (<code>user.score.edit</code>). Admin password re-auth required.</p>' +
+      '<div class="rowBtns"><button class="btn btn-gold" id="scoreApplyBtn">💾 Apply score change (re-auth)</button> <button class="btn" id="scoreCancelBtn">Cancel</button></div>';
+    openAdminModal('✏️ Edit Score · 점수 변경 — ' + unameOf(uid), html, 'scoreedit');
+    $('scoreCancelBtn').onclick = function () { closeAdminModal(); };
+    var redraw = function () { var box = $('scoreDiff'); if (box) box.innerHTML = scoreDiffHtml(uid, $('scoreOp').value, $('scoreVal').value); };
+    $('scoreVal').addEventListener('input', redraw); $('scoreOp').addEventListener('change', redraw);
+    $('scoreApplyBtn').onclick = async function () {
+      var r = computeScoreEdit(uid, $('scoreOp').value, $('scoreVal').value);
+      if (r.error) { toast(r.error, 'err'); return; }
+      var ok = await applyScoreEdit(uid, r);
+      if (ok) { closeAdminModal(); A.dropDirtyOnce = true; A.allowFocusedRender = true; queueRender(); }
+    };
+  }
+
+  /* ── Remote import data (원격 데이터 가져오기) — CLICKER1 code or raw JSON → any target user ── */
+  function rimSummary(s) {
+    return { score: s.score || 0, lifetimeScore: s.lifetimeScore || 0, stardust: s.stardust || 0, owned: Object.keys(s.owned || {}).length,
+      customOwned: Object.keys(s.customOwned || {}).length, epics: Object.keys(s.epics || {}).length, prestiges: s.prestiges || 0 };
+  }
+  function rimParse(text) { return M.importSave(String(text === undefined || text === null ? '' : text)); }
+  function rimDiffHtml(uid, text) {
+    var raw = String(text || '').trim();
+    if (!raw) return '<span class="muted">Paste a CLICKER1 export code or raw save JSON and press Preview.</span>';
+    var r = rimParse(raw);
+    if (!r.ok) return '<div class="msg">✗ ' + esc(r.error) + '</div>';
+    var sv = saveOf(uid); var b = sv ? rimSummary(sv) : { score: 0, lifetimeScore: 0, stardust: 0, owned: 0, customOwned: 0, epics: 0, prestiges: 0 };
+    var a = rimSummary(r.state);
+    var keys = ['score', 'lifetimeScore', 'stardust', 'owned', 'customOwned', 'epics', 'prestiges'];
+    return '<div class="diffBox"><div class="diffBefore"><b>BEFORE</b>' + (sv ? keys.map(function (k) { return '<div><span class="jsonKey">saves/' + esc(uid) + '/' + k + '</span>: ' + esc(JSON.stringify(b[k])) + '</div>'; }).join('') : '<div><span class="jsonKey">saves/' + esc(uid) + '</span>: (no save yet)</div>') + '</div>' +
+      '<div class="diffAfter"><b>AFTER</b>' + keys.map(function (k) { return '<div class="' + (sv && b[k] === a[k] ? '' : 'diffChanged') + '"><span class="jsonKey">saves/' + esc(uid) + '/' + k + '</span>: ' + esc(JSON.stringify(a[k])) + '</div>'; }).join('') + '</div></div>' +
+      '<div class="muted" style="font-size:11.5px;margin-top:4px">Valid ' + (/"fmt"\s*:\s*"CLICKER1"/.test(raw) ? 'CLICKER1 code (checksum OK)' : 'raw JSON save') + ' · normalized via ClickerMath.normalizeState()' + (r.warnings && r.warnings.length ? ' · <b>' + esc(r.warnings.join('; ')) + '</b>' : '') + '</div>';
+  }
+  async function remoteImportApply(uid, textId) {
+    var raw = String(($(textId) && $(textId).value) || '');
+    var r = rimParse(raw);
+    if (!r.ok) { toast('Import failed: ' + r.error, 'err', 3600); return false; }
+    var imp = M.normalizeState(r.state);
+    var sv = saveOf(uid); var tnow = now();
+    imp.updatedAt = tnow; imp.lastSavedAt = tnow; imp.lastActiveAt = tnow;
+    if (sv) { imp.device = sv.device || imp.device; imp.ip = sv.ip || imp.ip; }
+    imp.settings.i18n = userLangOf(uid);
+    var okDone = false;
+    await withReauth('Remote import data into ' + unameOf(uid), async function () {
+      var ups = {};
+      var snapId = 'snap-' + tnow.toString(36) + '-' + Math.random().toString(36).slice(2, 5);
+      if (sv) ups['saveSnapshots/' + uid + '/' + snapId] = { id: snapId, reason: 'remote-import-before', createdAt: tnow, createdBy: A.user.uid, data: JSON.stringify(sv).slice(0, 60000), deleted: false };
+      ups['saves/' + uid] = imp;
+      var before = sv ? rimSummary(sv) : null; var after = rimSummary(imp);
+      var l = logRec('user.import', 'saves/' + uid, before, Object.assign({}, after, { snapshot: sv ? snapId : null, source: /"fmt"\s*:\s*"CLICKER1"/.test(raw) ? 'clicker1' : 'raw-json' }), 'remote import', uid);
+      ups['adminLogs/' + l.key] = l.rec;
+      try {
+        await S.update(ups);
+        try { await S.logAccess(A.user.uid, A.user.email, 'admin', 'admin.user.import', uid + ' ← ' + (l.rec.after || '').slice(0, 120), '', uid); } catch (e0) {}
+        toast('📥 Imported data into ' + unameOf(uid) + (sv ? ' (previous save archived)' : ' (new save created)'), 'ok', 3200);
+        okDone = true;
+      } catch (e) { toast('Import failed: ' + (e.code || e.message) + (e.path ? ' @ ' + e.path : ''), 'err', 4200); }
+    });
+    return okDone;
+  }
+  function openRemoteImportModal(uid) {
+    var u = (A.data.users || {})[uid] || {};
+    var html = '<p class="muted" style="font-size:12.5px">Target: <b>' + esc(u.displayName || uid) + '</b> · ' + esc(u.email || '') + ' · <code>' + esc(uid) + '</code>' + (saveOf(uid) ? '' : ' — <b>no save yet</b> (a new save will be created)') + '</p>' +
+      '<div class="field"><label>Paste a CLICKER1 export code (JSON with "fmt":"CLICKER1") or a raw save JSON object</label>' +
+      '<textarea id="rimText" rows="6" placeholder=\'{"fmt":"CLICKER1","at":...,"checksum":"...","data":"..."}  or  {"score":123,"lifetimeScore":123,"owned":{...}}\' style="font-size:11px"></textarea></div>' +
+      '<div class="rowBtns"><button class="btn small btn-primary" id="rimPreview">🔍 Preview Before → After</button></div>' +
+      '<div id="rimDiff" class="muted" style="font-size:12px;margin-top:6px">Paste a backup and press Preview.</div>' +
+      '<p class="muted" style="font-size:12px">The current save is archived to <code>saveSnapshots/' + esc(uid) + '</code> first (soft backup). The normalized save is written to <code>saves/' + esc(uid) + '</code> with a bumped <code>updatedAt</code> so the live game adopts it, and a <code>user.import</code> entry is appended to <code>adminLogs</code>. Admin password re-auth required.</p>' +
+      '<div class="rowBtns"><button class="btn btn-gold" id="rimApply">📥 Import data (re-auth)</button> <button class="btn" id="rimCancel">Cancel</button></div>';
+    openAdminModal('📥 Remote Import Data · 원격 데이터 가져오기 — ' + unameOf(uid), html, 'remoteimport');
+    $('rimCancel').onclick = function () { closeAdminModal(); };
+    $('rimPreview').onclick = function () { var box = $('rimDiff'); if (box) box.innerHTML = rimDiffHtml(uid, $('rimText').value); };
+    $('rimApply').onclick = async function () { var ok = await remoteImportApply(uid, 'rimText'); if (ok) { closeAdminModal(); A.dropDirtyOnce = true; A.allowFocusedRender = true; queueRender(); } };
+  }
+
+  /* ── Head Chef theme (admin-gold) grant / revoke for one user ── */
+  async function headChefTheme(grant) {
+    var uid = A.selectedUid; var sv = saveOf(uid); if (!sv) { toast('This user has no save yet', 'err'); return; }
+    var owned = (sv.themes && sv.themes.owned) || {};
+    var before = owned['admin-gold'] === true;
+    if (before === grant) { toast('Head Chef theme is already ' + (grant ? 'granted' : 'not granted'), 'warn'); return; }
+    var tnow = now(); var ups = {};
+    ups['saves/' + uid + '/themes/owned/admin-gold'] = grant;
+    if (!grant && sv.themes && sv.themes.equipped === 'admin-gold') ups['saves/' + uid + '/themes/equipped'] = 'default';
+    ups['saves/' + uid + '/updatedAt'] = tnow;
+    var l = logRec(grant ? 'user.theme.headchef.grant' : 'user.theme.headchef.revoke', 'saves/' + uid + '/themes/owned/admin-gold', { owned: before }, { owned: grant }, '', uid);
+    ups['adminLogs/' + l.key] = l.rec;
+    try {
+      await S.update(ups);
+      try { await S.logAccess(A.user.uid, A.user.email, 'admin', 'admin.user.theme', uid + ' head-chef ' + (grant ? 'grant' : 'revoke'), '', uid); } catch (e0) {}
+      toast(grant ? '👑 Head Chef theme granted to ' + unameOf(uid) : '👑 Head Chef theme revoked from ' + unameOf(uid), 'ok', 3000);
+    } catch (e) { toast('Failed: ' + (e.code || e.message) + (e.path ? ' @ ' + e.path : ''), 'err', 4200); }
+  }
+
+  /* ══════════════════════════════════════════════════════════════════════
      4) USERS — Excel-style table, approvals, raw value editor, directives
      ══════════════════════════════════════════════════════════════════════ */
   function accountsRows() {
@@ -959,14 +1314,15 @@
       return '<tr data-uid="' + esc(r.uid) + '" class="' + (A.selectedUid === r.uid ? 'selected' : '') + '"><td>' + esc(r.email) + '<div class="muted" style="font-size:11px">' + esc(r.uid) + '</div></td><td>' + esc(r.name) + '</td><td><span class="pill ' + (r.role === 'admin' ? 'info' : '') + '">' + esc(r.role) + '</span></td>' +
         '<td><span class="pill ' + (r.status === 'approved' ? 'ok' : (r.status === 'pending' ? 'warn' : 'danger')) + '">' + esc(r.status) + '</span> ' + st + '</td>' +
         '<td><span class="pill ' + (r.lang === 'ko' ? 'info' : '') + '" data-user-lang-pill="' + esc(r.uid) + '">' + esc(r.lang) + '</span> <select data-user-lang="' + esc(r.uid) + '" title="Change user language (Before → After diff + adminLogs)" style="width:74px;padding:3px 4px;font-size:11px"><option value="en"' + (r.lang === 'en' ? ' selected' : '') + '>en</option><option value="ko"' + (r.lang === 'ko' ? ' selected' : '') + '>ko</option></select></td>' +
-        '<td class="num">' + f(r.score) + '</td><td class="num">' + f(r.lifetime) + '</td><td class="num">' + f(r.auto) + '</td><td class="num">' + f(r.manual) + '</td><td class="num">' + f(r.stardust) + '</td><td class="num">' + r.prestiges + '</td><td>' + ago(r.active) + '</td><td>' + esc(r.flags) + '</td></tr>';
+        '<td class="num">' + f(r.score) + ' <button class="btn small btn-gold" data-edit-score="' + esc(r.uid) + '" title="Edit this user score (Set / Add / Subtract / Multiply) — admin only">✏️ Edit Score · 점수 변경</button></td><td class="num">' + f(r.lifetime) + '</td><td class="num">' + f(r.auto) + '</td><td class="num">' + f(r.manual) + '</td><td class="num">' + f(r.stardust) + '</td><td class="num">' + r.prestiges + '</td><td>' + ago(r.active) + '</td><td>' + esc(r.flags) + '</td>' +
+        '<td><button class="btn small" data-remote-import="' + esc(r.uid) + '" title="Remote import a CLICKER1 code or raw JSON save into this user">📥 Import</button></td></tr>';
     }).join('');
     return '<h2 class="secTitle">📋 All Accounts <span class="muted" style="font-size:13px;font-weight:400">— ' + rows.length + ' accounts · click a row to select (Raw Value Editor / Explorer / Directives)</span></h2>' +
       '<div class="card"><div class="inline"><div class="field" style="min-width:240px"><label>Search</label><input type="text" id="accountsSearch" value="' + esc(A.search) + '" placeholder="email / name / uid / role / status / lang"></div>' +
       '<button class="btn" id="btnAccountsCsv">⬇ Export CSV (UTF-8 BOM, formula-safe)</button>' +
       '<button class="btn" id="btnOpenRawFor">✏️ Open Raw Value Editor' + (A.selectedUid ? ' for ' + esc(unameOf(A.selectedUid)) : '') + '</button>' +
       '<span class="muted">Selected: <b>' + esc(A.selectedUid || '—') + '</b></span></div></div>' +
-      '<div class="tableWrap" style="margin-top:10px"><table class="tbl" id="accountsTable"><thead><tr>' + th('email', 'Email / UID') + th('name', 'Name') + th('role', 'Role') + th('status', 'Status') + th('lang', '🌐 Lang') + th('score', 'Score') + th('lifetime', 'Lifetime') + th('auto', 'Auto CPS') + th('manual', 'Manual CPS') + th('stardust', 'Stardust') + th('prestiges', 'Prestige') + th('active', 'Last active') + '<th>Flags</th></tr></thead><tbody>' + body + '</tbody></table></div>';
+      '<div class="tableWrap" style="margin-top:10px"><table class="tbl" id="accountsTable"><thead><tr>' + th('email', 'Email / UID') + th('name', 'Name') + th('role', 'Role') + th('status', 'Status') + th('lang', '🌐 Lang') + th('score', 'Score') + th('lifetime', 'Lifetime') + th('auto', 'Auto CPS') + th('manual', 'Manual CPS') + th('stardust', 'Stardust') + th('prestiges', 'Prestige') + th('active', 'Last active') + '<th>Flags</th><th>Actions</th></tr></thead><tbody>' + body + '</tbody></table></div>';
   }
   function csvCell(v) { var s = String(v === undefined || v === null ? '' : v); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; }
   function downloadCsv(name, header, rows) {
@@ -1027,27 +1383,37 @@
   }
 
   function renderApprovals() {
-    var pending = usersArr().filter(function (u) { return u.status === 'pending'; });
-    var st = A.data.settings || {};
-    var rows = pending.map(function (u) {
-      return '<tr><td>' + esc(u.email) + '<div class="muted" style="font-size:11px">' + esc(u.uid) + '</div></td><td>' + esc(u.displayName || '') + '</td><td>' + dt(u.createdAt) + '</td>' +
-        '<td><button class="btn small btn-ok" data-approve="' + esc(u.uid) + '">Approve</button> <button class="btn small btn-danger" data-reject="' + esc(u.uid) + '">Reject</button></td></tr>';
+    var filter = A.approvalFilter || 'all';
+    var all = usersArr().filter(function (u) { return roleOf(u.uid) !== 'admin'; });
+    var counts = { all: all.length, pending: all.filter(function (u) { return (u.status || 'pending') === 'pending'; }).length, approved: all.filter(function (u) { return u.status === 'approved'; }).length, rejected: all.filter(function (u) { return u.status === 'rejected'; }).length };
+    var list = filter === 'all' ? all : all.filter(function (u) { return (u.status || 'pending') === filter; });
+    list.sort(function (a, b) { return String(a.email || '').localeCompare(String(b.email || '')); });
+    var rows = list.map(function (u) {
+      var st = u.status || 'pending';
+      return '<tr data-approval-row="' + esc(u.uid) + '"><td>' + esc(u.email) + '<div class="muted" style="font-size:11px">' + esc(u.uid) + '</div></td><td>' + esc(u.displayName || '') + '</td><td>' + dt(u.createdAt) + '</td>' +
+        '<td><span class="pill ' + (st === 'approved' ? 'ok' : (st === 'pending' ? 'warn' : 'danger')) + '" data-status-pill="' + esc(u.uid) + '">' + esc(st) + '</span></td>' +
+        '<td><button class="btn small btn-ok" data-approve="' + esc(u.uid) + '"' + (st === 'approved' ? ' disabled' : '') + '>✅ Approve · 승인</button> ' +
+        '<button class="btn small" data-set-status="' + esc(u.uid) + '" data-status-val="pending"' + (st === 'pending' ? ' disabled' : '') + '>⏳ Set Pending · 대기</button> ' +
+        '<button class="btn small btn-danger" data-reject="' + esc(u.uid) + '"' + (st === 'rejected' ? ' disabled' : '') + '>⛔ Reject · 거절</button></td></tr>';
     }).join('');
+    var tabs = [['all', 'All'], ['pending', 'Pending'], ['approved', 'Approved'], ['rejected', 'Rejected']].map(function (x) {
+      return '<button type="button" class="btn small ' + (filter === x[0] ? 'btn-primary' : '') + '" data-approval-tab="' + x[0] + '">' + x[1] + ' (' + counts[x[0]] + ')</button>';
+    }).join(' ');
+    var st = A.data.settings || {};
     var me = usersArr().filter(function (u) { return u.uid === A.user.uid; })[0];
-    return '<h2 class="secTitle">✅ Signup Approval Queue</h2>' +
-      '<div class="grid cols-2"><div class="card"><h3 class="subTitle" style="margin-top:0">Pending (' + pending.length + ')</h3><div class="tableWrap"><table class="tbl"><thead><tr><th>Email / UID</th><th>Name</th><th>Requested</th><th>Action</th></tr></thead><tbody>' + (rows || '<tr><td colspan="4" class="muted">No pending signups.</td></tr>') + '</tbody></table></div></div>' +
-      '<div class="card"><h3 class="subTitle" style="margin-top:0">Signup settings</h3>' +
+    return '<h2 class="secTitle">✅ Signup Approval & Status Control</h2>' +
+      '<div class="card"><div class="inline" style="gap:6px"><span class="muted" style="font-size:12.5px">Filter:</span> ' + tabs + '</div>' +
+      '<p class="muted" style="font-size:12px;margin:8px 0 0">Every non-admin account (admins are protected by the anti-lockout guard). Switch any user between <b>Approved</b> / <b>Pending (대기)</b> / <b>Rejected (거절)</b> — logs <code>user.status.set</code> with before/after and the live game tab immediately hits the Pending/Rejected gate.</p></div>' +
+      '<div class="card" style="margin-top:10px"><h3 class="subTitle" style="margin-top:0">Users (' + list.length + ' shown / ' + all.length + ' non-admin)</h3><div class="tableWrap"><table class="tbl" id="approvalsTable"><thead><tr><th>Email / UID</th><th>Name</th><th>Created</th><th>Status</th><th>Actions</th></tr></thead><tbody>' + (rows || '<tr><td colspan="5" class="muted">No users in this filter.</td></tr>') + '</tbody></table></div></div>' +
+      '<div class="grid cols-2" style="margin-top:12px"><div class="card"><h3 class="subTitle" style="margin-top:0">Signup settings</h3>' +
       '<label class="chk"><input type="checkbox" id="chkAutoApprove"' + (st.autoApproveSignup ? ' checked' : '') + '> Auto-approve new signups (status = approved immediately)</label>' +
       '<div class="rowBtns"><button class="btn btn-primary" id="btnSaveAutoApprove">Save auto-approve setting</button></div>' +
-      '<h4 class="subSub">Admin self-approval</h4>' + (me ? '<p class="muted" style="font-size:12.5px">Your profile status: <b>' + esc(me.status) + '</b>' + (me.status !== 'approved' ? ' — you can self-approve as Head-Admin.' : ' ✓') + '</p>' + (me.status !== 'approved' ? '<button class="btn btn-gold" id="btnAdminSelfApprove">✔ Self-approve my admin account</button>' : '') : '<p class="muted">No profile record for your UID yet — it is created on first sign-in to the game.</p>') +
-      '<h4 class="subSub">Recently handled</h4>' + usersArr().filter(function (u) { return u.status !== 'pending' && u.approvedBy; }).slice(0, 8).map(function (u) { return '<div class="muted" style="font-size:12px">' + esc(u.email) + ' → ' + esc(u.status) + (u.selfApproved ? ' (self)' : '') + '</div>'; }).join('') + '</div></div>';
+      '<h4 class="subSub">Admin self-approval</h4>' + (me ? '<p class="muted" style="font-size:12.5px">Your profile status: <b>' + esc(me.status) + '</b>' + (me.status !== 'approved' ? ' — you can self-approve as Head-Admin.' : ' ✓') + '</p>' + (me.status !== 'approved' ? '<button class="btn btn-gold" id="btnAdminSelfApprove">✔ Self-approve my admin account</button>' : '') : '<p class="muted">No profile record for your UID yet — it is created on first sign-in to the game.</p>') + '</div></div>';
   }
   async function decideSignup(uid, approve) {
-    var u = (A.data.users || {})[uid]; if (!u) return;
-    var next = Object.assign({}, u, { status: approve ? 'approved' : 'rejected', updatedAt: now(), approvedAt: now(), approvedBy: A.user.uid });
-    if (approve) next.selfApproved = false; else { delete next.approvedAt; delete next.approvedBy; delete next.selfApproved; }
-    delete next.uid;
-    try { await S.set('users/' + uid, next); await logAdmin(approve ? 'signup.approve' : 'signup.reject', 'users/' + uid, { status: u.status }, { status: next.status }, '', uid); toast((approve ? 'Approved ' : 'Rejected ') + (u.email || uid), 'ok'); } catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+    var ok = await setUserStatus(uid, approve ? 'approved' : 'rejected');
+    if (ok) { try { await logAdmin(approve ? 'signup.approve' : 'signup.reject', 'users/' + uid + '/status', null, { status: approve ? 'approved' : 'rejected' }, '', uid); } catch (e0) {} }
+    return ok;
   }
 
   /* ── Raw value editor ─────────────────────────────────────────────────── */
@@ -1072,6 +1438,12 @@
     if (!sv) return '<h2 class="secTitle">✏️ Per-User Raw Value Editor — ' + esc(unameOf(uid)) + ' (' + esc(uid) + ')</h2><div class="card"><p class="muted">This user has no save yet (they have never synced). Initialize a default save to start editing their money, items and settings — or add an item to them from 🗂️ All Items Explorer, which creates the save automatically.</p><div class="rowBtns"><button class="btn btn-primary" id="btnInitUserSave">🆕 Initialize save (default state, re-auth)</button><button class="btn" id="btnRawBack">← choose another user</button></div></div>';
     var html = '<h2 class="secTitle">✏️ Per-User Raw Value Editor — ' + esc(unameOf(uid)) + ' <span class="muted" style="font-size:12px">(' + esc(uid) + ' · ' + esc(u.email || '') + ' · ' + roleOf(uid) + ')</span></h2>';
     html += '<div class="card"><div class="inline"><label class="chk"><input type="checkbox" id="rawSnapshot" checked> snapshot backup before save (saveSnapshots)</label><span class="muted" style="font-size:12px">Fill a field to change it · choose an operation (Set / Add / Sub / Mult) · preview the Before → After diff, then Save (re-auth required for critical writes).</span></div></div>';
+    // Remote import data card (CLICKER1 code / raw JSON → this user), snapshot archived first, re-auth gated
+    html += '<div class="card" style="margin-top:10px" id="rawRemoteImportCard"><h3 class="subTitle" style="margin-top:0">📥 Remote Import Data · 원격 데이터 가져오기 — <code>saves/' + esc(uid) + '</code></h3>' +
+      '<p class="muted" style="font-size:12px;margin-top:0">Accept a <b>CLICKER1</b> export code (checksum verified) or a raw save JSON object, preview the key fields Before → After, archive the current save into <code>saveSnapshots/' + esc(uid) + '</code> (soft backup), then write the normalized save with a bumped <code>updatedAt</code> (the live game adopts it) and log <code>user.import</code>.</p>' +
+      '<div class="field"><label>Backup code or raw save JSON</label><textarea id="rawRimText" rows="5" placeholder=\'{"fmt":"CLICKER1","at":...,"checksum":"...","data":"..."}  or  {"score":123,"lifetimeScore":123,"owned":{...}}\' style="font-size:11px"></textarea></div>' +
+      '<div class="rowBtns"><button class="btn small btn-primary" id="rawRimPreview">🔍 Preview Before → After</button><button class="btn btn-gold" id="rawRimApply">📥 Import data (re-auth)</button></div>' +
+      '<div id="rawRimDiff" class="muted" style="font-size:12px;margin-top:6px">Paste a backup and press Preview.</div></div>';
     // language (ko / en) — Before → After diff + append-only adminLogs
     var curLang = userLangOf(uid);
     var selLang = A.rawLangSel || curLang;
@@ -1128,6 +1500,8 @@
       '<div class="field"><label>Theme bonus override (economy/themeBonus, global)</label><input type="text" id="rawThemeBonusId" placeholder="theme id" style="width:130px"><input type="text" id="rawThemeBonusVal" placeholder="e.g. 0.25" style="width:100px"></div>' +
       '<button class="btn small" id="btnApplyThemeBonus">Apply bonus override</button></div>' +
       '<div class="inline" style="margin-top:6px"><div class="field"><label>Grant theme to user</label><select id="rawGrantTheme">' + window.THEMES.map(function (th) { return '<option value="' + th.id + '">' + th.icon + ' ' + esc(th.en) + '</option>'; }).join('') + '</select></div><button class="btn small btn-ok" id="btnGrantTheme">Grant theme</button><button class="btn small btn-danger" id="btnRevokeThemes">Soft-revoke all non-default themes</button></div>' +
+      '<div class="inline" style="margin-top:6px" id="rawHeadChefRow"><div class="field"><label>👑 Head Chef theme (<code>admin-gold</code>) — admin-exclusive</label><span class="pill ' + (((sv.themes || {}).owned || {})['admin-gold'] === true ? 'ok' : '') + '" id="rawHeadChefState">' + (((sv.themes || {}).owned || {})['admin-gold'] === true ? '✓ owned (granted)' : 'not granted') + '</span></div>' +
+      '<button class="btn small btn-gold" id="btnGrantHeadChef">👑 Grant Head Chef</button><button class="btn small btn-danger" id="btnRevokeHeadChef">Revoke Head Chef</button></div>' +
       '<h4 class="subSub">Tasks — claim / reset per task</h4><div class="tableWrap" style="max-height:220px"><table class="tbl"><thead><tr><th>Task</th><th class="num">Claimed</th><th>Action</th></tr></thead><tbody>' +
       window.TASKS.map(function (tk) { var s = (sv.tasks || {})[tk.id]; var cl = s ? s.claimed : 0; return '<tr><td>' + tk.icon + ' ' + esc(tk.en) + '</td><td class="num">' + cl + '</td><td><button class="btn small btn-ok" data-raw-task="' + tk.id + '" data-raw-task-op="claim">Force-complete</button> <button class="btn small btn-danger" data-raw-task="' + tk.id + '" data-raw-task-op="reset">Reset</button></td></tr>'; }).join('') +
       '</tbody></table></div>' +
@@ -1821,6 +2195,12 @@
     if (t.id === 'explorerUser') { A.selectedUid = t.value || A.selectedUid; A.allowFocusedRender = true; queueRender(); return; }
     if (t.id === 'modUID') { A.selectedUid = t.value || ''; A.allowFocusedRender = true; queueRender(); return; }
     if (t.id === 'explorerKind') { A.explorerKind = t.value; A.allowFocusedRender = true; queueRender(); return; }
+    if (t.id === 'explorerLookupSel') {
+      var lv = String(t.value || ''); var li = lv.indexOf(':');
+      if (li > 0) { A.explorerLookupKind = lv.slice(0, li); A.explorerLookupId = lv.slice(li + 1); } else { A.explorerLookupId = ''; }
+      A.allowFocusedRender = true; queueRender(); return;
+    }
+    if (t.id === 'chkExplorerShowZero') { A.explorerShowZero = !!t.checked; A.allowFocusedRender = true; queueRender(); return; }
     if (t.id === 'rawLangSelect') { A.rawLangSel = t.value === 'ko' ? 'ko' : 'en'; return; }
     if (t.matches && t.matches('[data-raw-select]')) { scheduleRawDiff(); return; }
     if (t.matches && t.matches('[data-user-lang]')) {
@@ -1902,6 +2282,11 @@
       case 'btnImpersonate': return renderImpersonate();
       case 'btnSandbox': return runSandbox();
       case 'btnRuleHealth': return ruleHealthCheck();
+      case 'rawRimPreview': { var rb = $('rawRimDiff'); if (rb) rb.innerHTML = rimDiffHtml(A.selectedUid, $('rawRimText') ? $('rawRimText').value : ''); return; }
+      case 'rawRimApply': return A.selectedUid ? remoteImportApply(A.selectedUid, 'rawRimText') : null;
+      case 'btnGrantHeadChef': return headChefTheme(true);
+      case 'btnRevokeHeadChef': return headChefTheme(false);
+      case 'btnLookupClose': A.explorerLookupId = ''; A.allowFocusedRender = true; queueRender(); return;
     }
     if ((el = t.closest('[data-interval]'))) { var inp = $('inpSaveInterval'); if (inp) inp.value = el.getAttribute('data-interval'); return; }
     if ((el = t.closest('[data-macro]'))) return applyPresetMacro(el.getAttribute('data-macro'));
@@ -1921,7 +2306,19 @@
     if ((el = t.closest('[data-ci-edit]'))) return openCiEdit(el.getAttribute('data-ci-edit'));
     if ((el = t.closest('[data-ci-mode]'))) return switchCiMode(el.getAttribute('data-ci-id'), el.getAttribute('data-ci-mode'));
     if ((el = t.closest('[data-ci-del]'))) return softDeleteCi(el.getAttribute('data-ci-del'));
+    if ((el = t.closest('[data-ci-restore]'))) return restoreCi(el.getAttribute('data-ci-restore'));
+    if ((el = t.closest('[data-ci-unassign]'))) return unassignCustomItem(el.getAttribute('data-ci-unassign'), el.getAttribute('data-ci-uid'));
     if ((el = t.closest('[data-ci-assign]'))) return openCiAssign(el.getAttribute('data-ci-assign'));
+    if ((el = t.closest('[data-x-who]'))) { A.explorerLookupKind = el.getAttribute('data-x-who-kind') || 'regular'; A.explorerLookupId = el.getAttribute('data-x-who'); A.allowFocusedRender = true; queueRender(); return; }
+    if ((el = t.closest('[data-xl-set-owned]'))) { var xu1 = el.getAttribute('data-xl-set-owned'); return setOwnedCount(xu1, A.explorerLookupId, A.explorerLookupKind, $('xl-owned-' + xu1) ? $('xl-owned-' + xu1).value : ''); }
+    if ((el = t.closest('[data-xl-set-assigned]'))) { var xu2 = el.getAttribute('data-xl-set-assigned'); return setAssignedCount(xu2, A.explorerLookupId, $('xl-assigned-' + xu2) ? $('xl-assigned-' + xu2).value : ''); }
+    if ((el = t.closest('[data-xl-add]'))) return bumpLookupOwned(el.getAttribute('data-xl-add'), 1);
+    if ((el = t.closest('[data-xl-sub]'))) return bumpLookupOwned(el.getAttribute('data-xl-sub'), -1);
+    if ((el = t.closest('[data-xl-unassign]'))) return unassignCustomItem(el.getAttribute('data-xl-id'), el.getAttribute('data-xl-unassign'));
+    if ((el = t.closest('[data-edit-score]'))) return openScoreEdit(el.getAttribute('data-edit-score'));
+    if ((el = t.closest('[data-remote-import]'))) return openRemoteImportModal(el.getAttribute('data-remote-import'));
+    if ((el = t.closest('[data-set-status]'))) return setUserStatus(el.getAttribute('data-set-status'), el.getAttribute('data-status-val'));
+    if ((el = t.closest('[data-approval-tab]'))) { A.approvalFilter = el.getAttribute('data-approval-tab'); A.allowFocusedRender = true; queueRender(); return; }
     if ((el = t.closest('[data-x-add]'))) return explorerAdjust(A.selectedUid, el.getAttribute('data-x-add'), el.getAttribute('data-x-kind'), true);
     if ((el = t.closest('[data-x-remove]'))) return explorerAdjust(A.selectedUid, el.getAttribute('data-x-remove'), el.getAttribute('data-x-kind'), false);
     if ((el = t.closest('[data-raw-task]'))) return rawTaskAction(el.getAttribute('data-raw-task'), el.getAttribute('data-raw-task-op'));

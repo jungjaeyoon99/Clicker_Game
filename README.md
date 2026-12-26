@@ -44,14 +44,16 @@ scripts/              rule engine, mock Firebase, rules builder, rules tests, ba
 * **Tasks & Quests** — Regular / Limited / Repeatable tabs, cooldown treasure tasks, claim-all, badge, admin `customTasks`
   (incl. verified tournament results).
 * **Themes** — Owned / Purchasable / Task Rewards / Admin tabs, **CPS bonus only while equipped**, 22 packs,
-  CSS-variable theming, particles with reduced-motion fallback.
+  CSS-variable theming, particles with reduced-motion fallback. **👑 Head Chef (`admin-gold`)** is admin-exclusive: ADMIN always
+  owns/equips it; other accounts can use it only after an Admin grants `themes/owned/admin-gold = true` (rules forbid self-granting).
 * **Live mini-events** — Golden Spacebar, Boss Pinata (15 s HP bar), Candy Comet (when event flag on), admin Gift Drop,
   Global Fever Time, direct Admin directives (toast / modal / golden / boss / meteor / fever / gift / refresh / sign-out).
 * **Stats / speedrun** — session vs lifetime, SVG sparkline, Speedrun Goals PB splits table (1K → 1Oc incl. 1T/1Qa/1Qi/1Sx/1Sp),
   share card, run log, global benchmark, 12 achievements.
 * **Gifts · Leaderboard** — gift tree (up to 10, % score), RTDB-backed leaderboard (hidden / DQ / flagged excluded, pinned first).
 * **Save protection & Data page** — localStorage autosave (3 s + `beforeunload` + `visibilitychange`), Base64 `CLICKER1`
-  export with checksum, schema-validated import, 1-slot rollback backup, **Reset Code Protection** (hash only, set/enter never
+  export with checksum (available to everyone), schema-validated import + 1-slot rollback backup (**ADMIN-only** — other users see an
+  EN/KO notice and the handlers are guarded; admins can also remote-import into any user from `/admin/`), **Reset Code Protection** (hash only, set/enter never
   erases, 2-second hold to erase, 30-minute forgot-code wait), low-power/Chromebook mode (250 ms tick), i18n 한국어/English,
   changelog, dynamic tab title, `© 2026 Jeong Jae Yun. All rights reserved.`
 * **Periodic RTDB activity sync** — every `settings/saveIntervalSec` seconds (default **60**, clamped 10–3600, admin-set,
@@ -78,14 +80,30 @@ Two-level nested tabs — 6 groups with rolled-up badges:
    (due jobs run automatically while any admin console is open, every 5 s).
 3. **특별 아이템 (dedicated admin space)** — create custom items with name, emoji, description, rarity, manual/auto flat + %
    CPS, cost/scale/maxOwned; three modes **Draft only / For Sale / Assign to users** (UID or email, atomic multi-path);
-   edit, switch mode (sale → draft soft-deletes the public index entry), soft-delete; **All Items Explorer** (regular +
-   custom in one filterable table, +1 / remove any item for any user — a user with no save yet gets a valid default save
-   created atomically on their first add).
-4. **사용자** — Excel-style accounts table (sort, search, UTF-8 BOM CSV with formula-injection guard), signup approval queue,
+   edit, switch mode (sale → draft soft-deletes the public index entry), soft-delete; **🗑️ Deleted custom items (삭제된 아이템 복구)**
+   section listing every `deleted:true` item with a one-click **Restore** (`deleted:false`, customItemIndex entry re-added for
+   sale/assigned, `updatedAt` bump, `customItem.restore` audit log); **Unassign · Assign 취소** per assigned user (in the item row, the
+   Assign… modal and the lookup rows) — soft-revokes `userCustomItems/{uid}/{itemId}` (`deleted:true, revokedAt, revokedBy`), bumps
+   `customItemIndex` + `saves/{uid}/updatedAt` so a live game tab drops the item, leaves purchased `customOwned` untouched, logs
+   `customItem.unassign`; **All Items Explorer** (regular + custom in one filterable table, +1 / remove any item for any user — a user
+   with no save yet gets a valid default save created atomically on their first add) with **🔍 Per-Item Ownership Lookup
+   (아이템별 사용자 보유 현황)**: pick any regular or custom item (row button or select) → table of all users (Name / Email / UID,
+   Owned = `owned` or `customOwned`, Assigned = active `userCustomItems`, Total), summary `Owners: X users · Total owned: Y · Total
+   assigned: Z`, `Show users with 0` toggle, quick **+1 / −1 / Unassign** and **inline number input + Set (저장)** for owned,
+   purchased and assigned counts (0 assigned = soft-remove; clamped non-negative integers; creates a default save when missing;
+   bumps `updatedAt`; logs `useritem.setcount` / `useritem.setassigned` before → after).
+4. **사용자** — Excel-style accounts table (sort, search, UTF-8 BOM CSV with formula-injection guard, per-row **✏️ Edit Score ·
+   점수 변경** modal: Set / Add / Subtract / Multiply with live Before → After preview, auto-raises `lifetimeScore`, re-auth, creates a
+   default save when missing, bumps `updatedAt`, logs `user.score.edit`; per-row **📥 Import**), **Signup Approval & Status Control**
+   (filter tabs All / Pending / Approved / Rejected over every non-admin user, per-row **Approve · 승인 / Set Pending · 대기 / Reject ·
+   거절** — `user.status.set` diff log, live game tab hits the gate instantly; admins are anti-lockout protected),
    `autoApproveSignup`, admin self-approve (`selfApproved: true`), **Per-User Raw Value Editor** (Set/Add/Sub/Mult with
    live Before → After diff preview, re-auth, snapshot backup, inline JSON tree leaf editing): score / currency / clicks /
    multipliers / overrides / items via explorer / epics / Stardust universe / upgrades / prestiges / playtime / splits /
    streak / reset code & lock / themes / tasks / achievements / gifts / restrictions; Copy-Clone state A → B; Soft-Reset save;
+   **📥 Remote Import Data (원격 데이터 가져오기)** card accepting a `CLICKER1` code (checksum verified) or raw save JSON, normalized
+   via `normalizeState`, Before → After preview, archives the target's current save to `saveSnapshots/{uid}` first, re-auth, writes
+   `saves/{uid}` with a bumped `updatedAt` (live tab adopts), logs `user.import`; **👑 Head Chef theme (`admin-gold`) Grant / Revoke**;
    private `adminMemo`; targeted live directives; Bulk actions.
 5. **실시간 · 부정방지** — live sessions table, auto-flag engine & review queue (impossible CPS, burst, robotic,
    clock-skew) with Mark Clean / Strip Flagged Score / Reset PB Split / Exclude Leaderboard / Timeout / Ban,
@@ -110,6 +128,17 @@ Two-level nested tabs — 6 groups with rolled-up badges:
 * **Append-only logs** bound to the real `auth.uid` and the real role from `roles/`.
 * Strict `.validate` (types, ranges, enums, lengths), `$other: false`, admin anti-lockout guards, player save writes blocked
   while `maintenanceMode`, `freezeClicking` (non-increasing score), banned, timed out, or `spectator`.
+* **Real Firebase RTDB strips empty objects `{}` / null before rules run** — `saves/$uid` never requires a map that may legally be
+  empty (`owned`, `epics`, `stardustOwned` are optional; their per-child key-regex / integer / range validation stays harsh when
+  present). `scripts/rule_engine.js` + `scripts/mock_firebase.js` strip `{}` recursively on every write just like RTDB.
+  `freezeClicking` comparisons are guarded (`!data.exists()` + isNumber) so a first save can never hit a null type error.
+* **Data import is ADMIN-only** — the game's Data modal shows export to everyone (unless `lockExport`) and hides import / 1-slot
+  rollback behind an EN/KO notice for user / subadmin / guest (handlers guarded in JS too); only ADMIN can overwrite another user's
+  save (Remote Import in `/admin/`).
+* **Head Chef theme (`admin-gold`)** — ADMIN always owns/equips it; rules refuse any non-admin save that turns
+  `themes/owned/admin-gold` to `true` unless it was already granted (only ADMIN writes can grant it).
+* **Signup status** — ADMIN may move any non-admin user between `pending` / `approved` / `rejected`; a `roles/$uid === 'admin'`
+  account can never be set to pending/rejected (anti-lockout, rules + UI).
 * Leaderboard writes by players can't exceed their own lifetime score and can't touch hidden/DQ/flagged/pinned entries.
 * `data/saves/$uid/owned/$itemId`: integer counts; `customItems/$id` read = ADMIN or (sale and not deleted) or
   (assigned and not deleted and a non-deleted grant exists in `userCustomItems/{uid}/{id}`).
@@ -119,12 +148,14 @@ Two-level nested tabs — 6 groups with rolled-up badges:
 ```bash
 export PATH=/workspace/.local/nodejs/node-v20.18.1-linux-x64/bin:$PATH
 python3 scripts/build_rules.py           # regenerate database.rules.json + js/rules-hash.js
-node scripts/check_rules.js              # 622/622 rules checks (static, unauth, user, subadmin, admin,
-                                         # adminbypass, customitems, multipath, softdelete, interval, offline + ADMIN sweep)
+node scripts/check_rules.js              # 703/703 rules checks (static, unauth, user, subadmin, admin,
+                                         # adminbypass, customitems, multipath, softdelete, interval, language, offline,
+                                         # rtdbstrip, adminv2 + ADMIN sweep)
 node scripts/verify_balance.js           # 24h+ balance simulation (--json for machine output)
-python3 scripts/ui_smoke.py              # Playwright UI smoke: 409 checks across unauth / signup / gate / user-game /
+python3 scripts/ui_smoke.py              # Playwright UI smoke: 574 checks across unauth / signup / gate / user-game /
                                          # mobile / admin (+extra, lang, offline, economy, automation, custom2, raw2,
-                                         # mod2, flags2, bulk2) / game-rules / autosave / bridge / two-tab, rules-enforcing mock
+                                         # mod2, flags2, bulk2) / game-rules / autosave / bridge / two-tab / rtdb-strip /
+                                         # items-persist / admin-v2 / bridge-v2 / admin-game, rules-enforcing mock
 ```
 
 `scripts/ui_smoke.py` serves the repo on `127.0.0.1:<random>`, intercepts the Firebase CDN with

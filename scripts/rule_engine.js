@@ -30,6 +30,29 @@
     return String(p == null ? '' : p).split('/').filter(Boolean).join('/');
   }
 
+  /* ── REAL Firebase RTDB empty-value stripping ─────────────────────────────
+     RTDB never stores null / undefined / EMPTY OBJECTS: every null-valued key and every object
+     that becomes empty is removed from the write BEFORE rules are evaluated and BEFORE storage,
+     recursively. `{ a: 1, b: {} }` is stored as `{ a: 1 }`; `{ b: {} }` is a delete at that path.
+     Scalars (including '' / 0 / false) are kept as-is. Returns null when nothing is left.
+     This is why `newData.hasChildren([...])` can never require a map that may legally be `{}`. */
+  function stripEmptyObjects(v) {
+    if (v === null || v === undefined) return null;
+    if (typeof v !== 'object') return v;
+    if (Array.isArray(v)) {
+      const arr = v.map(stripEmptyObjects).filter(function (x) { return x !== null; });
+      return arr.length ? arr : null;
+    }
+    const out = {};
+    const keys = Object.keys(v);
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      const r = stripEmptyObjects(v[k]);
+      if (r !== null) out[k] = r;
+    }
+    return Object.keys(out).length ? out : null;
+  }
+
   function dataAt(rootObj, path) {
     const segs = normalizePath(path).split('/').filter(Boolean);
     let cur = rootObj;
@@ -43,8 +66,9 @@
   }
 
   function setAtPath(rootObj, path, val) {
+    const clean = stripEmptyObjects(val);
     const segs = normalizePath(path).split('/').filter(Boolean);
-    if (!segs.length) return (val === null || val === undefined) ? {} : clone(val);
+    if (!segs.length) return clean === null ? {} : clone(clean);
     const copy = (rootObj == null || typeof rootObj !== 'object') ? {} : clone(rootObj);
     let cur = copy;
     for (let i = 0; i < segs.length - 1; i++) {
@@ -52,8 +76,8 @@
       cur = cur[segs[i]];
     }
     const leaf = segs[segs.length - 1];
-    if (val === null || val === undefined) delete cur[leaf];
-    else cur[leaf] = clone(val);
+    if (clean === null) delete cur[leaf];
+    else cur[leaf] = clone(clean);
     return copy;
   }
 
@@ -523,13 +547,15 @@
     }
 
     /* ── 쓰기 평가: value 는 TIMESTAMP 치환 완료 값, null 이면 삭제 ──
+       RTDB 처럼 null / undefined / 빈 객체 {} 를 재귀적으로 제거한 뒤 newData 를 만든다.
        ctx.postRoot 가 있으면 멀티패스 업데이트: 모든 경로가 같은 before-root 와
        같은 after-트리(postRoot)로 평가된다 (실제 RTDB 의 원자적 멀티패스 업데이트). */
     function checkWrite(path, value, ctx) {
       const p = normalizePath(path);
       const segs = segsOf(p);
       const preRoot = ctx.root || {};
-      const postRoot = (ctx.postRoot !== undefined && ctx.postRoot !== null) ? ctx.postRoot : setAtPath(preRoot, p, value);
+      const cleanValue = stripEmptyObjects(value === undefined ? null : value);
+      const postRoot = (ctx.postRoot !== undefined && ctx.postRoot !== null) ? ctx.postRoot : setAtPath(preRoot, p, cleanValue);
       const now = ctx.now;
       const nodes = resolveRulePath(p);
 
@@ -563,7 +589,7 @@
       }
 
       /* 3) 쓰여진 노드 + 하위 트리 .validate */
-      if (value !== null && value !== undefined) {
+      if (cleanValue !== null) {
         if (!validateTree(leaf.node, preRoot, postRoot, segs, ctx, leaf.vars)) {
           return { allowed: false, code: 'VALIDATE', path: p };
         }
@@ -587,6 +613,7 @@
     parseRuleExpr: parseRuleExpr,
     dataAt: dataAt,
     setAtPath: setAtPath,
+    stripEmptyObjects: stripEmptyObjects,
     normalizePath: normalizePath,
     clone: clone,
   };
