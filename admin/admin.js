@@ -1,0 +1,1577 @@
+/* ============================================================================
+   Clicker_Game — admin/admin.js
+   Supreme Head-Admin panel. 2-level nested tabs (6 groups → sub tabs).
+   Everything here is gated by database.rules.json: only roles/{uid}==='admin'
+   can read/write these paths. NOTE: feature 10-3 (one-click rollback of an
+   admin action) is intentionally EXCLUDED — adminLogs is append-only and its
+   viewer offers diffs + CSV export only.
+   ========================================================================== */
+(function () {
+  'use strict';
+  var Big = window.Big, M = window.ClickerMath, S = window.ClickerStore, C = window.ClickerCatalog;
+  var $ = function (id) { return document.getElementById(id); };
+  function esc(s) { return String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function f(x) { return Big.fmt(x || 0, 'short'); }
+  function now() { return Date.now(); }
+  function dt(ts) { if (!ts) return '—'; var d = new Date(ts); return d.toLocaleDateString() + ' ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); }
+  function ago(ts) { if (!ts) return '—'; var s = Math.max(0, Math.round((now() - ts) / 1000)); if (s < 60) return s + 's ago'; if (s < 3600) return Math.floor(s / 60) + 'm ago'; if (s < 86400) return Math.floor(s / 3600) + 'h ago'; return Math.floor(s / 86400) + 'd ago'; }
+
+  var PERM_KEYS = ['manageItems', 'editEconomy', 'manageUsers', 'editUserValues', 'viewLive', 'reviewFlags', 'moderateUsers', 'managePermissions', 'viewAuditLogs', 'viewAccessLogs', 'manageTasks', 'viewBackup'];
+  var RARITIES = ['common', 'rare', 'epic', 'legendary', 'mythic'];
+
+  var GROUPS = [
+    { id: 'overview', label: '📊 현황 · Overview', subs: [['overview', '📊 KPI · Kill Switches · RTDB Sync']] },
+    { id: 'economy', label: '💰 경제 · 게임', subs: [['multipliers', '🎚️ Global Multipliers'], ['shopBalance', '🏪 Shop Balance Editor'], ['events', '🎉 Events · Theme Bonus'], ['automation', '⚙️ Macros · Scheduled Jobs'], ['simulator', '🧪 Impact Simulator']] },
+    { id: 'custom', label: '✨ 특별 아이템', subs: [['creator', '✨ Custom Items (Create / Manage)'], ['explorer', '🗂️ All Items Explorer']] },
+    { id: 'users', label: '👥 사용자', subs: [['accounts', '📋 All Accounts (Excel)'], ['approvals', '✅ Signup Approvals'], ['rawEditor', '✏️ Raw Value Editor'], ['bulk', '🧹 Bulk Actions · Directives']] },
+    { id: 'live', label: '📡 실시간 · 부정방지', subs: [['sessions', '📡 Live Sessions'], ['flags', '🚩 Flag Review Queue'], ['fingerprint', '🔗 IP / Device Linker'], ['leaderboard', '🏆 Leaderboard Manager']] },
+    { id: 'mod', label: '🛡️ 제재 · 권한 · 기록', subs: [['moderation', '🚫 UID / IP Bans'], ['permissions', '🔐 Permission Matrix'], ['tasks', '📜 Task & Tournament Manager'], ['audit', '📋 Audit Logs (adminLogs)'], ['access', '📈 Access Logs'], ['backup', '💾 Backup · Config Restore'], ['extras', '👑 Head-Admin Extras']] }
+  ];
+
+  var A = {
+    user: null, role: null, booted: false,
+    data: {}, unsub: [], group: 'overview', sub: 'overview', subMem: {}, selectedUid: null,
+    sortKey: 'email', sortDir: 1, search: '', auditSearch: '', accessSearch: '', explorerKind: 'all', explorerSearch: '',
+    rawDraft: {}, cloneFrom: '', cloneTo: '', sandboxOut: '', impersonateUid: '', ruleHealth: null, configSnap: '',
+    openDiffs: {}, renderQueued: false, modal: null, holdRenderUntil: 0, holdTimer: null
+  };
+
+  /* ── toast / modal ────────────────────────────────────────────────────── */
+  function toast(msg, kind) {
+    var root = $('adminToastRoot'); if (!root) return;
+    var el = document.createElement('div'); el.className = 'toast' + (kind ? ' ' + kind : ''); el.textContent = msg; root.appendChild(el);
+    setTimeout(function () { el.style.opacity = '0'; setTimeout(function () { el.remove(); }, 300); }, 2800);
+  }
+  function openAdminModal(title, html) { $('adminModalTitle').textContent = title; $('adminModalBody').innerHTML = html; $('adminModal').classList.remove('hidden'); A.modal = title; }
+  function closeAdminModal() { $('adminModal').classList.add('hidden'); $('adminModalBody').innerHTML = ''; A.modal = null; }
+
+  /* ── re-authentication gate ───────────────────────────────────────────── */
+  function reauth(purpose) {
+    return new Promise(function (resolve) {
+      openAdminModal('🔐 Re-authentication required', '<p class="muted">Critical action: <b>' + esc(purpose) + '</b>. Confirm your admin password to continue.</p>' +
+        '<div class="field"><label>Admin password</label><input type="password" id="reauthPw" autocomplete="current-password"></div>' +
+        '<div id="reauthErr" class="msg hidden"></div>' +
+        '<div class="rowBtns"><button class="btn btn-primary" id="reauthSubmit">Confirm</button><button class="btn" id="reauthCancel">Cancel</button></div>');
+      var done = false;
+      function finish(ok) { if (done) return; done = true; closeAdminModal(); resolve(ok); }
+      $('reauthCancel').onclick = function () { finish(false); };
+      $('reauthSubmit').onclick = async function () {
+        var pw = $('reauthPw').value; $('reauthPw').value = ''; // password is discarded right after the check
+        try {
+          await S.reauth(pw);
+          finish(true);
+        } catch (e) {
+          $('reauthErr').className = 'msg'; $('reauthErr').textContent = 'Incorrect password. (' + (e && e.code ? e.code : 'error') + ')';
+          $('reauthPw').value = '';
+          try { await S.logAccess(A.user.uid, A.user.email, 'admin', 'admin.reauth_fail', 're-auth failed for ' + purpose); } catch (_) {}
+        }
+      };
+      $('reauthPw').focus();
+    });
+  }
+  async function withReauth(purpose, fn) { var ok = await reauth(purpose); if (!ok) { toast('Re-auth cancelled', 'err'); return false; } return await fn(); }
+
+  /* ── admin log helper ─────────────────────────────────────────────────── */
+  function logRec(action, target, before, after, note, targetUid) {
+    var k = S.pushKey('adminLogs'); var u = A.user;
+    var rec = { id: k, at: now(), action: String(action).slice(0, 80), actorUid: u.uid, actorEmail: u.email || '', actorRole: 'admin',
+      target: String(target || '').slice(0, 200), before: typeof before === 'string' ? before.slice(0, 6000) : JSON.stringify(before === undefined ? null : before).slice(0, 6000),
+      after: typeof after === 'string' ? after.slice(0, 6000) : JSON.stringify(after === undefined ? null : after).slice(0, 6000), deleted: false };
+    if (targetUid) rec.targetUid = String(targetUid).slice(0, 64);
+    if (note) rec.note = String(note).slice(0, 300);
+    return { key: k, rec: rec };
+  }
+  async function logAdmin(action, target, before, after, note, targetUid) {
+    try { var l = logRec(action, target, before, after, note, targetUid); await S.set('adminLogs/' + l.key, l.rec); await S.logAccess(A.user.uid, A.user.email, 'admin', 'admin.' + action, target, '', 'admin-console'); } catch (e) { console.warn('log failed', e); }
+  }
+  async function logAccessAdmin(type, detail) { try { await S.logAccess(A.user.uid, A.user.email, 'admin', 'admin.' + type, detail); } catch (e) {} }
+
+  /* ══════════════════════════════════════════════════════════════════════
+     BOOTSTRAP
+     ══════════════════════════════════════════════════════════════════════ */
+  function boot() {
+    if (A.booted) return; A.booted = true;
+    bindGlobal();
+    if (!S.init()) { $('gateMsg').textContent = 'Firebase not configured correctly (firebase-config.js).'; return; }
+    S.onAuth(onAuth);
+  }
+  async function onAuth(user) {
+    A.unsub.forEach(function (u) { try { u(); } catch (e) {} }); A.unsub = [];
+    if (!user) { A.user = null; showGate('🛡️ Head-Admin access', 'Sign in with an account whose roles/<uid> is "admin".', true); return; }
+    A.user = user;
+    try {
+      var role = await S.get('roles/' + user.uid).catch(function () { return null; });
+      A.role = role;
+      if (role !== 'admin') { showGate('⛔ Not a Head-Admin', 'This account (' + (user.email || user.uid) + ') is not in roles as "admin". Ask the owner to set roles/' + user.uid + ' = "admin" in Firebase Console.', false); return; }
+      $('adminGate').classList.add('hidden'); $('adminApp').classList.remove('hidden');
+      $('adminUserChip').textContent = '🛡️ ' + (user.email || user.uid); $('adminUserChip').classList.remove('hidden');
+      $('btnAdminSignOut').classList.remove('hidden');
+      await loadAll();
+      attachListeners();
+      try { await S.logAccess(user.uid, user.email, 'admin', 'admin.login', 'Head-Admin console opened'); } catch (e) {}
+    } catch (e) { console.error(e); showGate('⚠️ Error', String(e && e.message ? e.message : e), false); }
+  }
+  function showGate(title, msg, showForm) {
+    $('adminGate').classList.remove('hidden'); $('adminApp').classList.add('hidden');
+    $('gateTitle').textContent = title; $('gateMsg').textContent = msg;
+    $('gateForm').classList.toggle('hidden', !showForm);
+    $('gateSignOutWrap').classList.toggle('hidden', showForm);
+    $('adminUserChip').classList.add('hidden'); $('btnAdminSignOut').classList.add('hidden');
+  }
+  async function loadAll() {
+    var paths = ['roles', 'permissions', 'users', 'saves', 'customItems', 'customItemIndex', 'userCustomItems', 'userItems', 'settings', 'economy',
+      'macros', 'scheduledJobs', 'customTasks', 'userModeration', 'ipBans', 'adminMemo', 'saveSnapshots', 'leaderboard', 'userDirectives'];
+    var res = await Promise.all(paths.map(function (p) { return S.get(p).catch(function () { return null; }); }));
+    paths.forEach(function (p, i) { A.data[p] = res[i] || {}; });
+    A.data.adminLogs = await S.get('adminLogs').catch(function () { return {}; }) || {};
+    A.data.accessLogs = await S.get('accessLogs').catch(function () { return {}; }) || {};
+    queueRender();
+  }
+  function attachListeners() {
+    var live = ['roles', 'permissions', 'users', 'saves', 'customItems', 'customItemIndex', 'userCustomItems', 'userItems', 'settings', 'economy',
+      'macros', 'scheduledJobs', 'customTasks', 'userModeration', 'ipBans', 'adminMemo', 'saveSnapshots', 'leaderboard', 'userDirectives'];
+    live.forEach(function (p) {
+      A.unsub.push(S.onValue(p, function (v) { A.data[p] = v || {}; queueRender(); }, function () {}));
+    });
+    A.unsub.push(S.onValueLast('adminLogs', 300, function (v) { A.data.adminLogs = v || {}; queueRender(); }, function () {}));
+    A.unsub.push(S.onValueLast('accessLogs', 300, function (v) { A.data.accessLogs = v || {}; queueRender(); }, function () {}));
+  }
+  function queueRender() {
+    if (A.renderQueued) return; A.renderQueued = true;
+    // never wipe a form while the admin is typing: hold re-renders briefly after the last input
+    if (A.holdRenderUntil && now() < A.holdRenderUntil) {
+      if (!A.holdTimer) A.holdTimer = setTimeout(function () { A.holdTimer = null; A.holdRenderUntil = 0; queueRender(); }, Math.max(60, A.holdRenderUntil - now() + 30));
+      A.renderQueued = false; return;
+    }
+    setTimeout(function () { A.renderQueued = false; renderPanel(); }, 40);
+  }
+  function holdRender(ms) { A.holdRenderUntil = now() + (ms || 1400); }
+
+  /* ── derived collections ──────────────────────────────────────────────── */
+  function usersArr() { return Object.keys(A.data.users || {}).map(function (k) { var u = A.data.users[k]; u.uid = k; return u; }); }
+  function uidOf(x) {
+    x = String(x || '').trim(); if (!x) return '';
+    if (A.data.users && A.data.users[x]) return x;
+    var low = x.toLowerCase();
+    var hit = usersArr().filter(function (u) { return String(u.email || '').toLowerCase() === low; })[0];
+    return hit ? hit.uid : x;
+  }
+  function roleOf(uid) { return (A.data.roles || {})[uid] || 'user'; }
+  function unameOf(uid) { var u = (A.data.users || {})[uid]; return (u && (u.displayName || u.email)) || uid; }
+  function saveOf(uid) { return (A.data.saves || {})[uid] || null; }
+
+  /* ══════════════════════════════════════════════════════════════════════
+     RENDER SHELL
+     ══════════════════════════════════════════════════════════════════════ */
+  function renderPanel() {
+    if (!A.user || A.role !== 'admin') return;
+    // group tabs
+    var gHtml = '';
+    GROUPS.forEach(function (g) {
+      var badge = groupBadge(g.id);
+      gHtml += '<button type="button" data-group="' + g.id + '" class="' + (A.group === g.id ? 'active' : '') + '">' + g.label + (badge ? ' <span class="gBadge">' + badge + '</span>' : '') + '</button>';
+    });
+    $('groupTabs').innerHTML = gHtml;
+    var g = GROUPS.filter(function (x) { return x.id === A.group; })[0];
+    $('subTabs').innerHTML = g.subs.map(function (s) { return '<button type="button" data-sub="' + s[0] + '" class="' + (A.sub === s[0] ? 'active' : '') + '">' + s[1] + '</button>'; }).join('');
+    $('tabContent').innerHTML = renderSub(A.sub);
+  }
+  function groupBadge(gid) {
+    if (gid === 'users') { var p = usersArr().filter(function (u) { return u.status === 'pending'; }).length; return p || ''; }
+    if (gid === 'live') { var fl = computeFlags().length; return fl || ''; }
+    if (gid === 'custom') { var n = Object.keys(A.data.customItems || {}).filter(function (k) { return A.data.customItems[k] && A.data.customItems[k].deleted !== true; }).length; return n || ''; }
+    return '';
+  }
+  function switchGroup(gid) { A.group = gid; var g = GROUPS.filter(function (x) { return x.id === gid; })[0]; A.sub = g.subs[0][0]; renderPanel(); }
+  function switchSub(sid) { A.sub = sid; renderPanel(); }
+
+  function renderSub(sub) {
+    switch (sub) {
+      case 'overview': return renderOverview();
+      case 'multipliers': return renderMultipliers();
+      case 'shopBalance': return renderShopBalance();
+      case 'events': return renderEvents();
+      case 'automation': return renderAutomation();
+      case 'simulator': return renderSimulator();
+      case 'creator': return renderCustomCreator();
+      case 'explorer': return renderExplorer();
+      case 'accounts': return renderAccounts();
+      case 'approvals': return renderApprovals();
+      case 'rawEditor': return renderRawEditor();
+      case 'bulk': return renderBulk();
+      case 'sessions': return renderSessions();
+      case 'flags': return renderFlags();
+      case 'fingerprint': return renderFingerprint();
+      case 'leaderboard': return renderLeaderboard();
+      case 'moderation': return renderModeration();
+      case 'permissions': return renderPermissions();
+      case 'tasks': return renderTaskManager();
+      case 'audit': return renderAudit();
+      case 'access': return renderAccess();
+      case 'backup': return renderBackup();
+      case 'extras': return renderExtras();
+    }
+    return '<p class="muted">Unknown tab.</p>';
+  }
+
+  /* ══════════════════════════════════════════════════════════════════════
+     1) OVERVIEW
+     ══════════════════════════════════════════════════════════════════════ */
+  function renderOverview() {
+    var users = usersArr(); var saves = A.data.saves || {}; var st = A.data.settings || {};
+    var approved = users.filter(function (u) { return u.status === 'approved'; }).length;
+    var pending = users.filter(function (u) { return u.status === 'pending'; }).length;
+    var online = Object.keys(saves).filter(function (k) { return saves[k] && (now() - (saves[k].lastActiveAt || 0)) < 5 * 60000; }).length;
+    var totalLife = 0, totalStardust = 0; Object.keys(saves).forEach(function (k) { totalLife += (saves[k].lifetimeScore || 0); totalStardust += (saves[k].stardust || 0); });
+    var kpi = '<div class="grid cols-4">' +
+      kpiCard('Accounts', users.length, approved + ' approved · ' + pending + ' pending', 'kpiUsers') +
+      kpiCard('Online (5 min)', online, 'active saves', 'kpiOnline') +
+      kpiCard('Total lifetime score', f(totalLife), 'across all players', 'kpiLifetime') +
+      kpiCard('Total Stardust', f(totalStardust), 'second currency', 'kpiStardust') +
+      kpiCard('Save interval', (st.saveIntervalSec || 60) + ' s', 'settings/saveIntervalSec', 'kpiInterval') +
+      kpiCard('Maintenance', st.maintenanceMode ? 'ON' : 'off', st.freezeClicking ? 'clicking FROZEN' : 'clicking live', 'kpiMaint') +
+      '</div>';
+    // 7 day chart (accessLogs per day, Asia/Seoul)
+    var days = []; for (var i = 6; i >= 0; i--) days.push(new Date(now() - i * 86400000));
+    var counts = days.map(function (d) { return 0; });
+    Object.keys(A.data.accessLogs || {}).forEach(function (k) {
+      var l = A.data.accessLogs[k]; if (!l || !l.at) return;
+      for (var j = 0; j < 7; j++) { if (new Date(l.at).toDateString() === days[j].toDateString()) counts[j]++; }
+    });
+    var max = Math.max.apply(null, counts.concat([1]));
+    var chart = '<div class="card"><h3 class="subTitle" style="margin-top:0">7-day activity (accessLogs)</h3><div class="grid cols-2" id="chart7d">' +
+      '<div>' + days.map(function (d, idx) { return '<div class="barRow"><span style="width:46px">' + (d.getMonth() + 1) + '/' + d.getDate() + '</span><div class="barTrack"><div class="barFill" style="width:' + ((counts[idx] / max) * 100).toFixed(1) + '%"></div></div><b style="width:34px;text-align:right">' + counts[idx] + '</b></div>'; }).join('') + '</div>' +
+      '<div class="muted" style="font-size:12.5px">Total events in window: <b>' + counts.reduce(function (a, b) { return a + b; }, 0) + '</b><br>Access log entries loaded: ' + Object.keys(A.data.accessLogs || {}).length + '<br>Admin log entries loaded: ' + Object.keys(A.data.adminLogs || {}).length + '</div></div></div>';
+
+    var ks = '<div class="card"><h3 class="subTitle" style="margin-top:0">⛔ Global Kill Switches <span class="muted" style="font-weight:400;font-size:12px">(re-auth required)</span></h3>' +
+      '<div class="grid cols-2">' +
+      '<label class="chk"><input type="checkbox" id="chkMaintenance"' + (st.maintenanceMode ? ' checked' : '') + '> Global Maintenance Mode (users read-only)</label>' +
+      '<label class="chk"><input type="checkbox" id="chkFreezeClicking"' + (st.freezeClicking ? ' checked' : '') + '> Freeze All Clicking / Scoring (rules-enforced)</label>' +
+      '<label class="chk"><input type="checkbox" id="chkFreezeLeaderboards"' + (st.freezeLeaderboards ? ' checked' : '') + '> Freeze All Leaderboards</label>' +
+      '<label class="chk"><input type="checkbox" id="chkNoticeEnabled"' + (st.noticeBannerEnabled ? ' checked' : '') + '> Global Notice Banner enabled</label>' +
+      '</div>' +
+      '<div class="field" style="margin-top:8px"><label>Maintenance message</label><input type="text" id="inpMaintMsg" maxlength="200" value="' + esc(st.maintenanceMessage || '') + '"></div>' +
+      '<div class="field"><label>Global notice banner text (max 300)</label><input type="text" id="inpNotice" maxlength="300" value="' + esc(st.noticeBanner || '') + '"></div>' +
+      '<div class="rowBtns"><button class="btn btn-primary" id="btnApplyKillSwitches">Apply kill switches</button>' +
+      '<button class="btn btn-ok" id="btnNoticeBroadcast">Enable banner &amp; broadcast</button>' +
+      '<button class="btn" id="btnAllClear">All clear (off)</button></div></div>';
+
+    var interval = '<div class="card"><h3 class="subTitle" style="margin-top:0">⏱️ RTDB Save Interval — <code>settings/saveIntervalSec</code></h3>' +
+      '<p class="muted" style="margin:0 0 8px;font-size:12.5px">Every game client listens live to <code>settings</code> and re-schedules its periodic activity sync. Range 10–3600 seconds (integer).</p>' +
+      '<div class="inline"><div class="field"><label>Interval (seconds)</label><input type="number" id="inpSaveInterval" min="10" max="3600" step="1" value="' + (st.saveIntervalSec || 60) + '"></div>' +
+      '<button class="btn btn-primary" id="btnSaveInterval">Apply interval</button>' +
+      '<span class="muted">Quick:</span>' +
+      '<button class="btn small" data-interval="15">15s</button><button class="btn small" data-interval="30">30s</button><button class="btn small" data-interval="60">60s</button><button class="btn small" data-interval="120">120s</button><button class="btn small" data-interval="300">300s</button></div>' +
+      '<div class="muted" style="font-size:12px;margin-top:8px">Current: <b id="curInterval">' + (st.saveIntervalSec || 60) + ' s</b> · last changed ' + ago(st.updatedAt) + ' by ' + esc(st.updatedBy || '—') + '</div></div>';
+
+    return '<h2 class="secTitle">📊 현황 · Overview</h2>' + kpi + '<div class="grid cols-2" style="margin-top:12px">' + ks + interval + '</div>' + '<div style="margin-top:12px">' + chart + '</div>';
+  }
+  function kpiCard(k, v, s, id) { return '<div class="card kpi"><div class="k">' + esc(k) + '</div><div class="v" id="' + (id || '') + '">' + esc(v) + '</div><div class="s">' + esc(s || '') + '</div></div>'; }
+
+  async function applyKillSwitches(over) {
+    await withReauth('Apply global kill switches', async function () {
+      var before = A.data.settings || {};
+      var next = Object.assign({}, before, {
+        saveIntervalSec: M.clampi(before.saveIntervalSec || 60, 10, 3600, 60),
+        maintenanceMode: over.maintenance, maintenanceMessage: over.maintMsg || '', freezeClicking: over.freezeClicking, freezeLeaderboards: over.freezeLeaderboards,
+        noticeBanner: over.notice || '', noticeBannerEnabled: over.noticeEnabled, autoApproveSignup: before.autoApproveSignup === true,
+        updatedAt: now(), updatedBy: A.user.uid
+      });
+      try { await S.set('settings', next); await logAdmin('settings.killswitch', 'settings', { maintenanceMode: before.maintenanceMode, freezeClicking: before.freezeClicking, freezeLeaderboards: before.freezeLeaderboards, noticeBannerEnabled: before.noticeBannerEnabled }, { maintenanceMode: next.maintenanceMode, freezeClicking: next.freezeClicking, freezeLeaderboards: next.freezeLeaderboards, noticeBannerEnabled: next.noticeBannerEnabled }, ''); toast('Kill switches applied', 'ok'); }
+      catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+    });
+  }
+
+  /* ══════════════════════════════════════════════════════════════════════
+     2) ECONOMY & LIVE
+     ══════════════════════════════════════════════════════════════════════ */
+  function economyBase() {
+    var e = A.data.economy || {};
+    return Object.assign({ globalManualMult: 1, globalAutoMult: 1, globalStardustMult: 1, globalEventMult: 1, multiplierExpiresAt: 0, feverUntil: 0, feverMult: 2, updatedAt: now(), updatedBy: A.user.uid, events: {}, themeBonus: {}, catalogOverrides: {}, tierLocks: {} }, e);
+  }
+  function renderMultipliers() {
+    var e = economyBase(); var exp = e.multiplierExpiresAt ? new Date(e.multiplierExpiresAt).toISOString().slice(0, 16) : '';
+    return '<h2 class="secTitle">💰 Global Multipliers &amp; Live Controls</h2>' +
+      '<div class="grid cols-2"><div class="card"><h3 class="subTitle" style="margin-top:0">Global multiplier overrides</h3>' +
+      '<div class="inline"><div class="field"><label>Manual ×</label><input type="number" id="ecMan" step="0.1" min="0.01" value="' + e.globalManualMult + '"></div>' +
+      '<div class="field"><label>Auto ×</label><input type="number" id="ecAuto" step="0.1" min="0.01" value="' + e.globalAutoMult + '"></div>' +
+      '<div class="field"><label>Stardust ×</label><input type="number" id="ecStar" step="0.1" min="0.01" value="' + e.globalStardustMult + '"></div>' +
+      '<div class="field"><label>Event ×</label><input type="number" id="ecEvent" step="0.1" min="0.01" value="' + e.globalEventMult + '"></div></div>' +
+      '<div class="field" style="margin-top:8px"><label>Expires at (local time, optional — empty = permanent until changed)</label><input type="datetime-local" id="ecExp" value="' + esc(exp) + '"></div>' +
+      '<div class="rowBtns"><button class="btn btn-primary" id="btnSaveMultipliers">Apply multipliers</button><button class="btn" id="btnResetMultipliers">Reset to ×1</button></div></div>' +
+      '<div class="card"><h3 class="subTitle" style="margin-top:0">🔥 Global Fever Time</h3>' +
+      '<div class="inline"><div class="field"><label>Fever multiplier</label><input type="number" id="feverMultIn" step="0.5" min="1" max="100" value="' + (e.feverMult || 2) + '"></div>' +
+      '<div class="field"><label>Minutes from now</label><input type="number" id="feverMin" step="1" min="1" max="240" value="15"></div>' +
+      '<button class="btn btn-gold" id="btnGlobalFever">🔥 One-click Global Fever Time</button></div>' +
+      '<p class="muted" style="font-size:12px">Fever ends: <b id="feverUntilTxt">' + (e.feverUntil ? dt(e.feverUntil) : '—') + '</b></p>' +
+      '<h4 class="subSub">Preset Admin Macros</h4><div class="rowBtns">' +
+      '<button class="btn btn-gold" data-macro="tournament">🏆 Tournament Mode</button><button class="btn btn-gold" data-macro="weekend2x">🎉 Weekend ×2</button><button class="btn btn-gold" data-macro="normal">⚖️ Normal Balance</button></div>' +
+      '<p class="muted" style="font-size:12px">Tournament: freezes leaderboards + notice. Weekend ×2: ×2 global multipliers for 48 h. Normal: resets everything to baseline.</p></div></div>';
+  }
+  async function saveMultipliers(man, auto, star, evt, expMs) {
+    var e = economyBase(); var before = { globalManualMult: e.globalManualMult, globalAutoMult: e.globalAutoMult, globalStardustMult: e.globalStardustMult, globalEventMult: e.globalEventMult, multiplierExpiresAt: e.multiplierExpiresAt };
+    e.globalManualMult = M.clampNum(man, 0.01, 1e6, 1); e.globalAutoMult = M.clampNum(auto, 0.01, 1e6, 1); e.globalStardustMult = M.clampNum(star, 0.01, 1e6, 1); e.globalEventMult = M.clampNum(evt, 0.01, 1e6, 1);
+    e.multiplierExpiresAt = expMs || 0; e.updatedAt = now(); e.updatedBy = A.user.uid;
+    try { await S.set('economy', e); await logAdmin('economy.multipliers', 'economy', before, { globalManualMult: e.globalManualMult, globalAutoMult: e.globalAutoMult, globalStardustMult: e.globalStardustMult, globalEventMult: e.globalEventMult, multiplierExpiresAt: e.multiplierExpiresAt }); toast('Global multipliers applied', 'ok'); }
+    catch (err) { toast('Failed: ' + (err.code || err.message), 'err'); }
+  }
+  async function globalFever(mult, minutes) {
+    var e = economyBase(); var before = { feverUntil: e.feverUntil, feverMult: e.feverMult };
+    e.feverMult = M.clampNum(mult, 1, 100, 2); e.feverUntil = now() + M.clampNum(minutes, 1, 240, 15) * 60000; e.updatedAt = now(); e.updatedBy = A.user.uid;
+    try { await S.set('economy', e); await logAdmin('economy.fever', 'economy/feverUntil', before, { feverUntil: e.feverUntil, feverMult: e.feverMult }); toast('🔥 Global Fever Time started', 'ok'); }
+    catch (err) { toast('Failed: ' + (err.code || err.message), 'err'); }
+  }
+  async function applyPresetMacro(name) {
+    var e = economyBase(), st = Object.assign({}, A.data.settings || {});
+    var beforeE = { globalAutoMult: e.globalAutoMult, globalManualMult: e.globalManualMult, multiplierExpiresAt: e.multiplierExpiresAt, feverUntil: e.feverUntil }, beforeS = { freezeLeaderboards: st.freezeLeaderboards, noticeBannerEnabled: st.noticeBannerEnabled, freezeClicking: st.freezeClicking };
+    if (name === 'tournament') {
+      st.freezeLeaderboards = true; st.noticeBanner = '🏆 Tournament in progress — leaderboards are frozen for verified results.'; st.noticeBannerEnabled = true; e.feverUntil = 0;
+    } else if (name === 'weekend2x') {
+      e.globalAutoMult = 2; e.globalManualMult = 2; e.multiplierExpiresAt = now() + 48 * 3600000; st.noticeBanner = '🎉 Weekend ×2 — all clickers get DOUBLE CPS until ' + new Date(e.multiplierExpiresAt).toLocaleString() + '!'; st.noticeBannerEnabled = true;
+    } else {
+      e.globalAutoMult = 1; e.globalManualMult = 1; e.globalStardustMult = 1; e.globalEventMult = 1; e.multiplierExpiresAt = 0; e.feverUntil = 0; st.freezeLeaderboards = false; st.freezeClicking = false; st.noticeBannerEnabled = false; st.maintenanceMode = false;
+    }
+    st.updatedAt = now(); st.updatedBy = A.user.uid; e.updatedAt = now(); e.updatedBy = A.user.uid;
+    try {
+      var l = logRec('macro.preset.' + name, 'macro:' + name, { economy: beforeE, settings: beforeS }, { economy: { globalAutoMult: e.globalAutoMult, globalManualMult: e.globalManualMult, multiplierExpiresAt: e.multiplierExpiresAt, feverUntil: e.feverUntil }, settings: { freezeLeaderboards: st.freezeLeaderboards, noticeBannerEnabled: st.noticeBannerEnabled } });
+      await S.update({ economy: e, settings: st, ['adminLogs/' + l.key]: l.rec });
+      toast('Preset applied: ' + name, 'ok');
+    } catch (err) { toast('Failed: ' + (err.code || err.message), 'err'); }
+  }
+
+  function renderShopBalance() {
+    var e = economyBase(); var ov = e.catalogOverrides || {}, locks = e.tierLocks || {};
+    var rows = window.CATALOG.map(function (it) {
+      var o = ov[it.id] || {};
+      return '<tr data-bal-item="' + it.id + '"><td>' + it.icon + ' ' + esc(it.en) + '<div class="muted" style="font-size:11px">' + it.id + ' · ' + it.era + '</div></td>' +
+        '<td class="num"><input type="number" data-bal-cost="' + it.id + '" value="' + (o.cost !== undefined ? o.cost : it.cost) + '" style="width:120px"></td>' +
+        '<td class="num"><input type="number" data-bal-scale="' + it.id + '" step="0.01" value="' + (o.scale !== undefined ? o.scale : it.scale) + '" style="width:70px"></td>' +
+        '<td class="num"><input type="number" data-bal-cps="' + it.id + '" step="0.001" value="' + (o.cps !== undefined ? o.cps : it.cps) + '" style="width:110px"' + (it.mult ? ' disabled' : '') + '></td>' +
+        '<td><label class="chk"><input type="checkbox" data-bal-hidden="' + it.id + '"' + (o.hidden ? ' checked' : '') + '> hidden</label> <label class="chk"><input type="checkbox" data-bal-disabled="' + it.id + '"' + (o.disabled ? ' checked' : '') + '> disabled</label></td>' +
+        '<td>' + (it.mult ? '×' + it.mult + ' mult' : '') + '</td></tr>';
+    }).join('');
+    var eraLocks = window.ERAS.map(function (er) { return '<label class="chk" style="margin-right:10px"><input type="checkbox" data-tier-lock="' + er.id + '"' + (locks[er.id] ? ' checked' : '') + '> ' + er.icon + ' ' + esc(er.en) + '</label>'; }).join('');
+    return '<h2 class="secTitle">🏪 Regular Shop Balance Editor</h2>' +
+      '<div class="card"><h3 class="subTitle" style="margin-top:0">Era tier locks (force-lock an era)</h3><div>' + eraLocks + '</div>' +
+      '<div class="rowBtns"><button class="btn btn-primary" id="btnSaveBalance">Save balance overrides</button><button class="btn" id="btnClearBalance">Clear all overrides</button><button class="btn btn-gold" id="btnSaveTierLocks">Save tier locks</button></div></div>' +
+      '<div class="tableWrap" style="margin-top:10px"><table class="tbl"><thead><tr><th>Item</th><th class="num">Cost</th><th class="num">Scale</th><th class="num">CPS</th><th>Flags</th><th>Note</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+  }
+  async function saveShopBalance() {
+    var e = economyBase(); var ov = {}; var base = e.catalogOverrides || {};
+    window.CATALOG.forEach(function (it) {
+      var costEl = document.querySelector('[data-bal-cost="' + it.id + '"]'), scaleEl = document.querySelector('[data-bal-scale="' + it.id + '"]'), cpsEl = document.querySelector('[data-bal-cps="' + it.id + '"]');
+      if (!costEl) return;
+      var cost = Number(costEl.value), scale = Number(scaleEl.value), cps = it.mult ? undefined : Number(cpsEl.value);
+      var hidden = document.querySelector('[data-bal-hidden="' + it.id + '"]').checked, disabled = document.querySelector('[data-bal-disabled="' + it.id + '"]').checked;
+      var changed = (cost !== it.cost) || (scale !== it.scale) || (cps !== undefined && cps !== it.cps) || hidden || disabled;
+      if (changed) { var o = { cost: M.clampNum(cost, 0, 1e300, it.cost), scale: M.clampNum(scale, 1, 100, it.scale), hidden: !!hidden, disabled: !!disabled }; if (cps !== undefined) o.cps = M.clampNum(cps, 0, 1e15, it.cps); ov[it.id] = o; }
+    });
+    e.catalogOverrides = ov; e.updatedAt = now(); e.updatedBy = A.user.uid;
+    try { await S.set('economy', e); await logAdmin('economy.shopbalance', 'economy/catalogOverrides', { count: Object.keys(base).length }, { count: Object.keys(ov).length, items: Object.keys(ov).slice(0, 40) }); toast('Shop balance saved (' + Object.keys(ov).length + ' overridden items)', 'ok'); }
+    catch (err) { toast('Failed: ' + (err.code || err.message), 'err'); }
+  }
+  async function saveTierLocks() {
+    var e = economyBase(); var locks = {};
+    window.ERAS.forEach(function (er) { var el = document.querySelector('[data-tier-lock="' + er.id + '"]'); if (el && el.checked) locks[er.id] = true; });
+    var before = e.tierLocks || {}; e.tierLocks = locks; e.updatedAt = now(); e.updatedBy = A.user.uid;
+    try { await S.set('economy', e); await logAdmin('economy.tierlocks', 'economy/tierLocks', before, locks); toast('Tier locks saved', 'ok'); } catch (err) { toast('Failed: ' + (err.code || err.message), 'err'); }
+  }
+
+  function renderEvents() {
+    var e = economyBase(); var ev = e.events || {}; var tb = e.themeBonus || {};
+    var evHtml = ['candyComet', 'goldenHour', 'bossRush', 'giftDrop'].map(function (k) { return '<label class="chk"><input type="checkbox" data-ev="' + k + '"' + (ev[k] ? ' checked' : '') + '> ' + k + '</label>'; }).join(' ');
+    var tbRows = window.THEMES.map(function (th) {
+      return '<tr><td>' + th.icon + ' ' + esc(th.en) + ' <span class="muted">(' + th.id + ')</span></td><td class="num">' + Math.round((th.bonus || 0) * 100) + '%</td><td class="num"><input type="number" step="0.01" min="0" max="10" data-theme-bonus="' + th.id + '" value="' + (tb[th.id] !== undefined ? tb[th.id] : th.bonus) + '" style="width:90px"></td></tr>';
+    }).join('');
+    return '<h2 class="secTitle">🎉 Seasonal Events · Theme Bonus Editor</h2>' +
+      '<div class="grid cols-2"><div class="card"><h3 class="subTitle" style="margin-top:0">Seasonal event flags</h3>' +
+      '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:8px">' + evHtml + '</div>' +
+      '<div class="inline"><div class="field"><label>UTC start (ISO)</label><input type="text" id="evStart" value="' + esc(ev.eventStartUtc || '2026-12-20T00:00:00Z') + '"></div>' +
+      '<div class="field"><label>UTC end (ISO)</label><input type="text" id="evEnd" value="' + esc(ev.eventEndUtc || '2027-01-05T00:00:00Z') + '"></div></div>' +
+      '<h4 class="subSub">Global Gift Drop</h4><div class="inline"><div class="field"><label>Emoji</label><input type="text" id="gdEmoji" value="' + esc((e.giftDrop && e.giftDrop.emoji) || '🎁') + '" style="width:60px"></div>' +
+      '<div class="field"><label>Value (% of score)</label><input type="number" id="gdValue" min="0" max="1000" value="' + ((e.giftDrop && e.giftDrop.value) || 5) + '"></div>' +
+      '<button class="btn btn-gold" id="btnGiftDrop">🎁 Send Global Gift Drop</button></div>' +
+      (e.giftDrop && e.giftDrop.at ? '<p class="muted" style="font-size:12px">Last drop: ' + esc(e.giftDrop.emoji || '') + ' +' + esc(e.giftDrop.value) + '% at ' + dt(e.giftDrop.at) + '</p>' : '') +
+      '<div class="rowBtns"><button class="btn btn-primary" id="btnSaveEvents">Save event flags</button></div></div>' +
+      '<div class="card"><h3 class="subTitle" style="margin-top:0">Theme CPS bonus editor</h3><p class="muted" style="font-size:12px">Override the equipped CPS bonus (fraction: 0.15 = +15%) — only active while the theme is equipped.</p>' +
+      '<div class="tableWrap" style="max-height:360px"><table class="tbl"><thead><tr><th>Theme</th><th class="num">Default</th><th class="num">Override</th></tr></thead><tbody>' + tbRows + '</tbody></table></div>' +
+      '<div class="rowBtns"><button class="btn btn-primary" id="btnSaveThemeBonus">Save theme bonuses</button></div></div></div>';
+  }
+  async function saveEvents() {
+    var e = economyBase(); var before = e.events || {};
+    var ev = { candyComet: !!document.querySelector('[data-ev="candyComet"]').checked, goldenHour: !!document.querySelector('[data-ev="goldenHour"]').checked, bossRush: !!document.querySelector('[data-ev="bossRush"]').checked, giftDrop: !!document.querySelector('[data-ev="giftDrop"]').checked, eventStartUtc: $('evStart').value.trim().slice(0, 30), eventEndUtc: $('evEnd').value.trim().slice(0, 30) };
+    e.events = ev; e.updatedAt = now(); e.updatedBy = A.user.uid;
+    try { await S.set('economy', e); await logAdmin('economy.events', 'economy/events', before, ev); toast('Event flags saved', 'ok'); } catch (err) { toast('Failed: ' + (err.code || err.message), 'err'); }
+  }
+  async function sendGiftDrop() {
+    var e = economyBase(); var before = e.giftDrop || null;
+    e.giftDrop = { id: 'drop-' + now().toString(36), value: M.clampNum($('gdValue').value, 0, 100000, 5), at: now(), emoji: ($('gdEmoji').value || '🎁').slice(0, 8), from: 'admin' };
+    e.updatedAt = now(); e.updatedBy = A.user.uid;
+    try { await S.set('economy', e); await logAdmin('economy.giftdrop', 'economy/giftDrop', before, e.giftDrop); toast('🎁 Gift drop sent to all players', 'ok'); } catch (err) { toast('Failed: ' + (err.code || err.message), 'err'); }
+  }
+  async function saveThemeBonus() {
+    var e = economyBase(); var tb = {}; var before = e.themeBonus || {};
+    window.THEMES.forEach(function (th) { var el = document.querySelector('[data-theme-bonus="' + th.id + '"]'); var v = Number(el.value); if (isFinite(v) && v !== th.bonus) tb[th.id] = M.clampNum(v, 0, 10, th.bonus); });
+    e.themeBonus = tb; e.updatedAt = now(); e.updatedBy = A.user.uid;
+    try { await S.set('economy', e); await logAdmin('economy.themebonus', 'economy/themeBonus', before, tb); toast('Theme bonuses saved', 'ok'); } catch (err) { toast('Failed: ' + (err.code || err.message), 'err'); }
+  }
+
+  function renderAutomation() {
+    var macros = Object.keys(A.data.macros || {}).map(function (k) { var m = A.data.macros[k]; m._id = k; return m; }).filter(function (m) { return m && m.deleted !== true; });
+    var jobs = Object.keys(A.data.scheduledJobs || {}).map(function (k) { var j = A.data.scheduledJobs[k]; j._id = k; return j; }).filter(function (j) { return j && j.deleted !== true; }).sort(function (a, b) { return (a.at || 0) - (b.at || 0); });
+    var mHtml = macros.length ? macros.map(function (m) { return '<tr><td>' + esc(m.name) + '<div class="muted" style="font-size:11px">' + esc(m.description || '') + '</div></td><td>' + dt(m.createdAt) + '</td><td><button class="btn small" data-apply-macro="' + esc(m._id) + '">Apply</button> <button class="btn small btn-danger" data-del-macro="' + esc(m._id) + '">Delete</button></td></tr>'; }).join('') : '<tr><td colspan="3" class="muted">No saved macros yet.</td></tr>';
+    var jHtml = jobs.length ? jobs.map(function (j) { return '<tr><td>' + esc(j.kind) + '</td><td>' + dt(j.at) + '</td><td><code>' + esc((j.payload || '').slice(0, 80)) + '</code></td><td><span class="pill ' + (j.status === 'pending' ? 'warn' : 'ok') + '">' + esc(j.status) + '</span></td><td>' + (j.status === 'pending' ? '<button class="btn small btn-danger" data-cancel-job="' + esc(j._id) + '">Cancel</button>' : '') + '</td></tr>'; }).join('') : '<tr><td colspan="3" class="muted">No scheduled jobs.</td></tr>';
+    return '<h2 class="secTitle">⚙️ Macros · Scheduled Automation Queue</h2>' +
+      '<div class="grid cols-2"><div class="card"><h3 class="subTitle" style="margin-top:0">Saved Admin Macros</h3>' +
+      '<div class="inline"><div class="field"><label>Name</label><input type="text" id="macroName" maxlength="40" placeholder="e.g. Exam Week ×1.5"></div><div class="field"><label>Description</label><input type="text" id="macroDesc" maxlength="200"></div></div>' +
+      '<div class="field"><label>Payload JSON (economy/settings overrides)</label><textarea id="macroData" rows="3">{"economy":{"globalAutoMult":1.5,"globalManualMult":1.5}}</textarea></div>' +
+      '<div class="rowBtns"><button class="btn btn-primary" id="btnSaveMacro">Save macro</button></div>' +
+      '<div class="tableWrap" style="margin-top:8px"><table class="tbl"><thead><tr><th>Macro</th><th>Created</th><th>Actions</th></tr></thead><tbody>' + mHtml + '</tbody></table></div></div>' +
+      '<div class="card"><h3 class="subTitle" style="margin-top:0">Scheduled automation queue</h3>' +
+      '<div class="inline"><div class="field"><label>Kind</label><select id="jobKind"><option value="fever">fever</option><option value="multiplier">multiplier</option><option value="notice">notice</option><option value="event">event</option><option value="saveInterval">saveInterval</option><option value="resetMultipliers">resetMultipliers</option></select></div>' +
+      '<div class="field"><label>Run at (local time)</label><input type="datetime-local" id="jobAt"></div>' +
+      '<button class="btn btn-primary" id="btnScheduleJob">Schedule</button></div>' +
+      '<div class="field"><label>Payload JSON</label><input type="text" id="jobPayload" placeholder=\'{"minutes":10,"mult":2} or {"value":30}\'></div>' +
+      '<div class="tableWrap" style="margin-top:8px"><table class="tbl"><thead><tr><th>Kind</th><th>When</th><th>Payload</th><th>Status</th><th></th></tr></thead><tbody>' + jHtml + '</tbody></table></div>' +
+      '<p class="muted" style="font-size:12px">Pending jobs run when the due time passes while any admin console is open (or on your next visit).</p></div></div>';
+  }
+  async function saveMacro() {
+    var name = $('macroName').value.trim(); if (!name) { toast('Name required', 'err'); return; }
+    var id = 'm-' + now().toString(36); var data = $('macroData').value.trim() || '{}'; try { JSON.parse(data); } catch (e) { toast('Payload must be valid JSON', 'err'); return; }
+    var rec = { id: id, name: name.slice(0, 40), description: $('macroDesc').value.trim().slice(0, 200), data: data.slice(0, 4000), createdAt: now(), createdBy: A.user.uid, updatedAt: now(), deleted: false };
+    try { await S.set('macros/' + id, rec); await logAdmin('macro.save', 'macros/' + id, null, { name: rec.name }); toast('Macro saved', 'ok'); } catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+  }
+  async function applyMacro(id) {
+    var m = (A.data.macros || {})[id]; if (!m) return;
+    var payload; try { payload = JSON.parse(m.data); } catch (e) { toast('Macro payload invalid', 'err'); return; }
+    var e = economyBase(); var st = Object.assign({}, A.data.settings || {});
+    if (payload.economy) Object.assign(e, payload.economy); if (payload.settings) Object.assign(st, payload.settings);
+    e.updatedAt = now(); e.updatedBy = A.user.uid; st.updatedAt = now(); st.updatedBy = A.user.uid;
+    try { var l = logRec('macro.apply', 'macros/' + id, null, payload); await S.update({ economy: e, settings: st, ['adminLogs/' + l.key]: l.rec }); toast('Macro applied: ' + m.name, 'ok'); } catch (err) { toast('Failed: ' + (err.code || err.message), 'err'); }
+  }
+  async function delMacro(id) { var m = (A.data.macros || {})[id]; if (!m) return; try { await S.set('macros/' + id, Object.assign({}, m, { deleted: true, updatedAt: now() })); await logAdmin('macro.delete', 'macros/' + id, { name: m.name }, { deleted: true }); toast('Macro soft-deleted', 'ok'); } catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); } }
+  async function scheduleJob() {
+    var kind = $('jobKind').value; var atStr = $('jobAt').value; var at = atStr ? new Date(atStr).getTime() : now() + 60000; if (!isFinite(at)) at = now() + 60000;
+    var payload = $('jobPayload').value.trim() || '{}'; try { JSON.parse(payload); } catch (e) { toast('Payload must be valid JSON', 'err'); return; }
+    var id = 'job-' + now().toString(36); var rec = { id: id, kind: kind, at: at, payload: payload.slice(0, 2000), status: 'pending', createdAt: now(), createdBy: A.user.uid, updatedAt: now(), deleted: false };
+    try { await S.set('scheduledJobs/' + id, rec); await logAdmin('job.schedule', 'scheduledJobs/' + id, null, { kind: kind, at: at }); toast('Job scheduled', 'ok'); } catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+  }
+  async function cancelJob(id) { var j = (A.data.scheduledJobs || {})[id]; if (!j) return; try { await S.set('scheduledJobs/' + id, Object.assign({}, j, { status: 'canceled', deleted: true, updatedAt: now() })); await logAdmin('job.cancel', 'scheduledJobs/' + id, { status: j.status }, { status: 'canceled' }); toast('Job canceled', 'ok'); } catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); } }
+  async function processDueJobs() {
+    var jobs = Object.keys(A.data.scheduledJobs || {}).map(function (k) { return A.data.scheduledJobs[k]; }).filter(function (j) { return j && j.status === 'pending' && j.deleted !== true && j.at <= now(); });
+    for (var i = 0; i < jobs.length; i++) {
+      var j = jobs[i]; var payload = {}; try { payload = JSON.parse(j.payload || '{}'); } catch (e) {}
+      try {
+        if (j.kind === 'fever') { await globalFever(payload.mult || 2, payload.minutes || 10); }
+        else if (j.kind === 'multiplier') { var e = economyBase(); if (payload.auto) e.globalAutoMult = payload.auto; if (payload.manual) e.globalManualMult = payload.manual; if (payload.hours) e.multiplierExpiresAt = now() + payload.hours * 3600000; e.updatedAt = now(); e.updatedBy = A.user.uid; await S.set('economy', e); }
+        else if (j.kind === 'notice') { var st = Object.assign({}, A.data.settings || {}); st.noticeBanner = String(payload.text || '').slice(0, 300); st.noticeBannerEnabled = payload.enabled !== false; st.updatedAt = now(); st.updatedBy = A.user.uid; await S.set('settings', st); }
+        else if (j.kind === 'event') { var e2 = economyBase(); Object.keys(payload).forEach(function (k) { if (['candyComet', 'goldenHour', 'bossRush', 'giftDrop'].indexOf(k) >= 0) e2.events[k] = !!payload[k]; }); e2.updatedAt = now(); e2.updatedBy = A.user.uid; await S.set('economy', e2); }
+        else if (j.kind === 'saveInterval') { var st2 = Object.assign({}, A.data.settings || {}); st2.saveIntervalSec = M.clampi(payload.value, 10, 3600, 60); st2.updatedAt = now(); st2.updatedBy = A.user.uid; await S.set('settings', st2); }
+        else if (j.kind === 'resetMultipliers') { await applyPresetMacro('normal'); }
+        await S.set('scheduledJobs/' + j.id, Object.assign({}, j, { status: 'done', updatedAt: now() }));
+        await logAdmin('job.run', 'scheduledJobs/' + j.id, { status: 'pending' }, { status: 'done', kind: j.kind });
+      } catch (err) { console.warn('job failed', j.id, err); }
+    }
+  }
+
+  function renderSimulator() {
+    var e = economyBase();
+    return '<h2 class="secTitle">🧪 Dry-run / Impact Simulator</h2><div class="card"><p class="muted">Preview how a global multiplier or fever change affects a typical player before applying it. Nothing is written.</p>' +
+      '<div class="inline"><div class="field"><label>Base Auto CPS</label><input type="number" id="simAuto" value="1000" step="any"></div>' +
+      '<div class="field"><label>Base Manual CPS</label><input type="number" id="simManual" value="10" step="any"></div>' +
+      '<div class="field"><label>Clicks / s</label><input type="number" id="simClicks" value="2.5" step="0.1"></div>' +
+      '<div class="field"><label>Current Auto ×</label><input type="number" id="simCur" value="' + e.globalAutoMult + '" step="0.1"></div>' +
+      '<div class="field"><label>Proposed Auto ×</label><input type="number" id="simNew" value="' + (e.globalAutoMult * 2) + '" step="0.1"></div>' +
+      '<div class="field"><label>Fever × (new)</label><input type="number" id="simFever" value="' + (e.feverMult || 2) + '" step="0.5"></div>' +
+      '<button class="btn btn-primary" id="btnSimRun">Run simulation</button></div>' +
+      '<div id="simOut" class="card" style="margin-top:10px;background:var(--bg2)"></div></div>';
+  }
+  function runSimulator() {
+    var auto = Number($('simAuto').value) || 0, manual = Number($('simManual').value) || 0, cps = Number($('simClicks').value) || 0, cur = Number($('simCur').value) || 1, nw = Number($('simNew').value) || 1, fev = Number($('simFever').value) || 1;
+    var beforeRate = auto * cur + manual * cur * cps;
+    var afterRate = auto * nw * fev + manual * nw * fev * cps;
+    var h1 = beforeRate * 3600, h24 = beforeRate * 86400;
+    $('simOut').innerHTML = '<div class="grid cols-4">' + kpiCard('Before (pts/s)', f(beforeRate), 'current settings') + kpiCard('After (pts/s)', f(afterRate), 'proposed × fever') +
+      kpiCard('Gain', (beforeRate > 0 ? ((afterRate / beforeRate - 1) * 100).toFixed(1) : '∞') + '%', 'multiplier impact') + kpiCard('24h delta', '+' + f(afterRate * 86400 - h24) + ' pts', 'per player per day') + '</div>' +
+      '<p class="muted" style="font-size:12.5px;margin-top:8px">1h before: ' + f(h1) + ' → after: ' + f(beforeRate ? h1 * (afterRate / beforeRate) : 0) + '. Simulated only — nothing was written.</p>';
+  }
+
+  /* ══════════════════════════════════════════════════════════════════════
+     3) ADMIN CUSTOM ITEMS — dedicated space
+     ══════════════════════════════════════════════════════════════════════ */
+  function customArr() { return Object.keys(A.data.customItems || {}).map(function (k) { var c = A.data.customItems[k]; c._id = k; return c; }).filter(function (c) { return c && c.deleted !== true; }); }
+  function renderCustomCreator() {
+    var list = customArr().sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
+    var rows = list.map(function (c) {
+      var idx = (A.data.customItemIndex || {})[c._id];
+      var grants = Object.keys(((A.data.userCustomItems || {})[c._id]) || {}); // not applicable (uid-keyed) — compute below
+      var granted = []; Object.keys(A.data.userCustomItems || {}).forEach(function (uid) { var rec = (A.data.userCustomItems[uid] || {})[c._id]; if (rec && rec.deleted !== true) granted.push(unameOf(uid) + '(' + uid + ')'); });
+      return '<tr><td><b>' + esc(c.emoji || '✨') + ' ' + esc(c.name) + '</b><div class="muted" style="font-size:11px">' + esc(c.id) + ' · ' + esc(c.rarity) + '</div></td>' +
+        '<td><span class="pill ' + (c.mode === 'sale' ? 'ok' : (c.mode === 'assigned' ? 'info' : 'warn')) + '">' + esc(c.mode) + '</span>' + (idx ? ' <span class="muted" style="font-size:11px">indexed</span>' : ' <span class="muted" style="font-size:11px">not listed</span>') + '</td>' +
+        '<td class="num">M +' + f(c.manualCpsFlat) + (c.manualCpsPct ? ' · +' + c.manualCpsPct + '%' : '') + '<br>A +' + f(c.autoCpsFlat) + '/s' + (c.autoCpsPct ? ' · +' + c.autoCpsPct + '%' : '') + '</td>' +
+        '<td class="num">' + f(c.cost) + '<div class="muted" style="font-size:11px">×' + c.scale + ' · max ' + c.maxOwned + '</div></td>' +
+        '<td>' + (granted.length ? '<span class="muted" style="font-size:11px">' + esc(granted.join(', ').slice(0, 60)) + '</span>' : '—') + '</td>' +
+        '<td><button class="btn small" data-ci-edit="' + esc(c._id) + '">Edit</button> ' +
+        (c.mode === 'draft' ? '<button class="btn small btn-ok" data-ci-mode="sale" data-ci-id="' + esc(c._id) + '">→ Sale</button>' : (c.mode === 'sale' ? '<button class="btn small" data-ci-mode="draft" data-ci-id="' + esc(c._id) + '">→ Draft</button>' : '')) +
+        ' <button class="btn small btn-gold" data-ci-assign="' + esc(c._id) + '">Assign…</button> ' +
+        '<button class="btn small btn-danger" data-ci-del="' + esc(c._id) + '">Soft-delete</button></td></tr>';
+    }).join('');
+    var order = customArr().length;
+    return '<h2 class="secTitle">✨ Admin Custom Items — dedicated space</h2>' +
+      '<p class="muted" style="margin-top:-4px">Custom items appear in the game in a <b>separate “Special · Custom Items” space</b>, apart from the regular shop. Three distribution modes: <b>Draft only</b> (created, not sold, not assigned → invisible to players), <b>For Sale</b> (buyable in the Special space), <b>Assign</b> (granted directly to chosen users).</p>' +
+      '<div class="grid cols-2"><div class="card"><h3 class="subTitle" style="margin-top:0">Create custom item</h3>' +
+      '<div class="inline"><div class="field" style="flex:0 0 64px"><label>Emoji</label><input type="text" id="ciEmoji" maxlength="8" value="🌟" style="width:56px"></div>' +
+      '<div class="field" style="flex:1"><label>Name (≤40)</label><input type="text" id="ciName" maxlength="40" placeholder="e.g. Jaeyun\'s Golden Key"></div>' +
+      '<div class="field"><label>Rarity</label><select id="ciRarity">' + RARITIES.map(function (r) { return '<option value="' + r + '">' + r + '</option>'; }).join('') + '</select></div></div>' +
+      '<div class="field"><label>Description (≤240)</label><textarea id="ciDesc" rows="2" maxlength="240"></textarea></div>' +
+      '<div class="inline"><div class="field"><label>Manual CPS flat</label><input type="number" id="ciManualFlat" value="0" step="any" min="0"></div>' +
+      '<div class="field"><label>Manual CPS +%</label><input type="number" id="ciManualPct" value="0" step="any" min="0"></div>' +
+      '<div class="field"><label>Auto CPS flat/s</label><input type="number" id="ciAutoFlat" value="0" step="any" min="0"></div>' +
+      '<div class="field"><label>Auto CPS +%</label><input type="number" id="ciAutoPct" value="0" step="any" min="0"></div></div>' +
+      '<div class="inline"><div class="field"><label>Cost (if sold)</label><input type="number" id="ciCost" value="10000" step="any" min="0"></div>' +
+      '<div class="field"><label>Price scale</label><input type="number" id="ciScale" value="1.5" step="0.1" min="1" max="100"></div>' +
+      '<div class="field"><label>Max owned</label><input type="number" id="ciMaxOwned" value="10" step="1" min="1" max="100000"></div>' +
+      '<div class="field"><label>Item ID (optional)</label><input type="text" id="ciId" maxlength="40" placeholder="auto: c-xxxx"></div></div>' +
+      '<h4 class="subSub">Distribution mode</h4><div style="display:flex;gap:12px;flex-wrap:wrap">' +
+      '<label class="chk"><input type="radio" name="ciMode" value="draft" checked> 📝 Draft only (create only)</label>' +
+      '<label class="chk"><input type="radio" name="ciMode" value="sale"> 🛒 For Sale (list in Special space)</label>' +
+      '<label class="chk"><input type="radio" name="ciMode" value="assign"> 🎁 Assign to user(s)</label></div>' +
+      '<div class="field" style="margin-top:6px"><label>Assign to (UIDs or emails, comma-separated — used for “Assign”)</label><input type="text" id="ciAssignList" placeholder="uid-user, friend@example.com"></div>' +
+      '<div class="rowBtns"><button class="btn btn-gold" id="btnCreateCustomItem">✨ Create custom item</button></div>' +
+      '<div class="card" id="ciPreview" style="margin-top:10px;background:var(--bg2)"></div></div>' +
+      '<div class="card"><h3 class="subTitle" style="margin-top:0">Custom items (' + order + ')</h3><div class="tableWrap" style="max-height:520px"><table class="tbl" id="customItemsTable"><thead><tr><th>Item</th><th>Mode</th><th class="num">CPS bonus</th><th class="num">Price</th><th>Assigned to</th><th>Actions</th></tr></thead><tbody>' + (rows || '<tr><td colspan="6" class="muted">No custom items yet.</td></tr>') + '</tbody></table></div></div></div>';
+  }
+  function ciFormValues() {
+    var modeEl = document.querySelector('input[name="ciMode"]:checked'); var mode = modeEl ? modeEl.value : 'draft';
+    return {
+      emoji: ($('ciEmoji').value || '✨').slice(0, 8), name: $('ciName').value.trim(), desc: $('ciDesc').value.trim(), rarity: $('ciRarity').value,
+      manualFlat: M.clampNum($('ciManualFlat').value, 0, 1e12, 0), manualPct: M.clampNum($('ciManualPct').value, 0, 1e6, 0), autoFlat: M.clampNum($('ciAutoFlat').value, 0, 1e12, 0), autoPct: M.clampNum($('ciAutoPct').value, 0, 1e6, 0),
+      cost: M.clampNum($('ciCost').value, 0, 1e300, 0), scale: M.clampNum($('ciScale').value, 1, 100, 1.5), maxOwned: M.clampi($('ciMaxOwned').value, 1, 100000, 10),
+      id: $('ciId').value.trim(), mode: mode, assign: $('ciAssignList').value.trim()
+    };
+  }
+  function updateCiPreview() {
+    var el = $('ciPreview'); if (!el) return;
+    var v = ciFormValues();
+    var modeLabel = v.mode === 'draft' ? '📝 Draft only' : (v.mode === 'sale' ? '🛒 For Sale' : '🎁 Assign');
+    el.innerHTML = '<div style="display:flex;gap:8px;align-items:center"><div style="font-size:30px">' + esc(v.emoji) + '</div><div><b>' + esc(v.name || 'Custom item name') + '</b> <span class="pill">' + modeLabel + '</span> <span class="pill">' + esc(v.rarity) + '</span>' +
+      '<div class="muted" style="font-size:12px">' + esc(v.desc || 'description…') + '</div><div style="font-size:12px">Manual +' + f(v.manualFlat) + ' · ' + v.manualPct + '% — Auto +' + f(v.autoFlat) + '/s · ' + v.autoPct + '% · ' + (v.mode === 'draft' ? 'not listed' : f(v.cost) + ' (×' + v.scale + ', max ' + v.maxOwned + ')') + '</div></div></div>';
+  }
+  async function createCustomItem() {
+    var v = ciFormValues();
+    if (!v.name) { toast('Name is required', 'err'); return; }
+    var id = v.id ? v.id.slice(0, 40) : ('c-' + now().toString(36) + Math.random().toString(36).slice(2, 5));
+    if (!/^[A-Za-z0-9_-]{2,40}$/.test(id)) { toast('Item ID must be 2–40 chars [A-Za-z0-9_-]', 'err'); return; }
+    if ((A.data.customItems || {})[id] && A.data.customItems[id].deleted !== true) { toast('That item ID already exists', 'err'); return; }
+    var mode = v.mode === 'assign' ? 'assigned' : v.mode;
+    var item = { id: id, name: v.name.slice(0, 40), emoji: v.emoji || '✨', description: v.desc.slice(0, 240), rarity: v.rarity, mode: mode,
+      manualCpsFlat: v.manualFlat, manualCpsPct: v.manualPct, autoCpsFlat: v.autoFlat, autoCpsPct: v.autoPct,
+      cost: v.cost, scale: v.scale, maxOwned: v.maxOwned, createdAt: now(), createdBy: A.user.uid, updatedAt: now(), deleted: false };
+    var ups = {}; ups['customItems/' + id] = item;
+    var assignedUids = [];
+    if (v.mode === 'sale') ups['customItemIndex/' + id] = { mode: 'sale', at: now(), deleted: false };
+    if (v.mode === 'assign') {
+      var targets = v.assign.split(',').map(uidOf).filter(Boolean);
+      if (!targets.length) { toast('Assign mode needs at least one UID/email', 'err'); return; }
+      ups['customItemIndex/' + id] = { mode: 'assigned', at: now(), deleted: false };
+      targets.forEach(function (uid) { ups['userCustomItems/' + uid + '/' + id] = { itemId: id, count: 1, grantedBy: A.user.uid, grantedAt: now(), source: 'assign', deleted: false }; assignedUids.push(uid); });
+      item.deliveredTo = targets.join(',').slice(0, 300); ups['customItems/' + id] = item;
+    }
+    var l = logRec('customitem.create', 'customItems/' + id, null, { id: id, name: item.name, mode: item.mode, assigned: assignedUids }, '', '');
+    ups['adminLogs/' + l.key] = l.rec;
+    try {
+      await S.update(ups);
+      await S.logAccess(A.user.uid, A.user.email, 'admin', 'admin.customitem.create', id + ' (' + item.mode + ')');
+      toast('✨ Created "' + item.name + '" [' + item.mode + ']', 'ok', 3200);
+      $('ciName').value = ''; $('ciDesc').value = ''; $('ciId').value = ''; $('ciAssignList').value = ''; A.holdRenderUntil = 0; queueRender();
+    } catch (e) { toast('Create failed: ' + (e.code || e.message), 'err', 3600); }
+  }
+  function openCiEdit(id) {
+    var c = (A.data.customItems || {})[id]; if (!c) return;
+    openAdminModal('✏️ Edit custom item — ' + c.name,
+      '<div class="inline"><div class="field"><label>Name</label><input type="text" id="ceName" maxlength="40" value="' + esc(c.name) + '"></div><div class="field"><label>Emoji</label><input type="text" id="ceEmoji" maxlength="8" value="' + esc(c.emoji || '') + '"></div></div>' +
+      '<div class="field"><label>Description</label><textarea id="ceDesc" rows="2" maxlength="240">' + esc(c.description || '') + '</textarea></div>' +
+      '<div class="inline"><div class="field"><label>Manual flat</label><input type="number" id="ceMF" value="' + c.manualCpsFlat + '"></div><div class="field"><label>Manual %</label><input type="number" id="ceMP" value="' + c.manualCpsPct + '"></div>' +
+      '<div class="field"><label>Auto flat</label><input type="number" id="ceAF" value="' + c.autoCpsFlat + '"></div><div class="field"><label>Auto %</label><input type="number" id="ceAP" value="' + c.autoCpsPct + '"></div></div>' +
+      '<div class="inline"><div class="field"><label>Cost</label><input type="number" id="ceCost" value="' + c.cost + '" step="any"></div><div class="field"><label>Scale</label><input type="number" id="ceScale" value="' + c.scale + '" step="0.1"></div><div class="field"><label>Max owned</label><input type="number" id="ceMax" value="' + c.maxOwned + '"></div></div>' +
+      '<div class="rowBtns"><button class="btn btn-primary" id="ceSave">Save changes</button><button class="btn" id="ceCancel">Cancel</button></div>');
+    $('ceCancel').onclick = closeAdminModal;
+    $('ceSave').onclick = async function () {
+      var next = Object.assign({}, c, { name: $('ceName').value.trim().slice(0, 40) || c.name, emoji: $('ceEmoji').value.slice(0, 8) || c.emoji, description: $('ceDesc').value.slice(0, 240),
+        manualCpsFlat: M.clampNum($('ceMF').value, 0, 1e12, 0), manualCpsPct: M.clampNum($('ceMP').value, 0, 1e6, 0), autoCpsFlat: M.clampNum($('ceAF').value, 0, 1e12, 0), autoCpsPct: M.clampNum($('ceAP').value, 0, 1e6, 0),
+        cost: M.clampNum($('ceCost').value, 0, 1e300, c.cost), scale: M.clampNum($('ceScale').value, 1, 100, c.scale), maxOwned: M.clampi($('ceMax').value, 1, 100000, c.maxOwned), updatedAt: now() });
+      delete next._id;
+      try { await S.set('customItems/' + id, next); await logAdmin('customitem.edit', 'customItems/' + id, { name: c.name, manualCpsFlat: c.manualCpsFlat, autoCpsFlat: c.autoCpsFlat, cost: c.cost }, { name: next.name, manualCpsFlat: next.manualCpsFlat, autoCpsFlat: next.autoCpsFlat, cost: next.cost }, '', ''); closeAdminModal(); toast('Custom item updated', 'ok'); }
+      catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+    };
+  }
+  async function switchCiMode(id, to) {
+    var c = (A.data.customItems || {})[id]; if (!c || c.deleted === true) return;
+    var next = Object.assign({}, c, { mode: to, updatedAt: now() }); delete next._id;
+    var ups = {}; ups['customItems/' + id] = next;
+    ups['customItemIndex/' + id] = { mode: to, at: now(), deleted: false };
+    var l = logRec('customitem.mode', 'customItems/' + id, { mode: c.mode }, { mode: to }); ups['adminLogs/' + l.key] = l.rec;
+    try { await S.update(ups); toast('Mode switched: ' + c.mode + ' → ' + to, 'ok'); } catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+  }
+  async function softDeleteCi(id) {
+    var c = (A.data.customItems || {})[id]; if (!c) return;
+    var next = Object.assign({}, c, { deleted: true, deletedAt: now(), deletedBy: A.user.uid }); delete next._id;
+    var ups = {}; ups['customItems/' + id] = next;
+    if ((A.data.customItemIndex || {})[id]) ups['customItemIndex/' + id] = Object.assign({}, A.data.customItemIndex[id], { deleted: true, at: now() });
+    var l = logRec('customitem.delete', 'customItems/' + id, { name: c.name, mode: c.mode }, { deleted: true }); ups['adminLogs/' + l.key] = l.rec;
+    try { await S.update(ups); toast('Soft-deleted "' + c.name + '"', 'ok'); } catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+  }
+  function openCiAssign(id) {
+    var c = (A.data.customItems || {})[id]; if (!c) return;
+    var options = usersArr().map(function (u) { return '<option value="' + esc(u.uid) + '">' + esc((u.displayName || '') + ' · ' + (u.email || '') + ' (' + u.uid + ')') + '</option>'; }).join('');
+    openAdminModal('🎁 Assign "' + c.name + '" to user(s)',
+      '<p class="muted">Grants the item directly to the selected users (writes <code>userCustomItems/&lt;uid&gt;/' + esc(id) + '</code>). They will see it in the Special space with a <b>할당됨 · ASSIGNED</b> badge.</p>' +
+      '<div class="field"><label>Users (Ctrl/Cmd-click for multiple)</label><select id="ciAssignSel" multiple size="8">' + options + '</select></div>' +
+      '<div class="field"><label>Count per user</label><input type="number" id="ciAssignCount" value="1" min="1" max="1000"></div>' +
+      '<div class="rowBtns"><button class="btn btn-gold" id="ciAssignGo">Assign</button><button class="btn" id="ciAssignCancel">Cancel</button></div>');
+    $('ciAssignCancel').onclick = closeAdminModal;
+    $('ciAssignGo').onclick = async function () {
+      var sel = $('ciAssignSel'); var uids = Array.prototype.slice.call(sel.selectedOptions).map(function (o) { return o.value; });
+      if (!uids.length) { toast('Pick at least one user', 'err'); return; }
+      var count = M.clampi($('ciAssignCount').value, 1, 1000, 1);
+      var item = Object.assign({}, c, { mode: 'assigned', updatedAt: now() }); delete item._id;
+      var ups = {}; ups['customItems/' + id] = item; ups['customItemIndex/' + id] = { mode: 'assigned', at: now(), deleted: false };
+      uids.forEach(function (uid) { ups['userCustomItems/' + uid + '/' + id] = { itemId: id, count: count, grantedBy: A.user.uid, grantedAt: now(), source: 'assign', deleted: false }; });
+      var l = logRec('customitem.assign', 'customItems/' + id, { mode: c.mode }, { mode: 'assigned', uids: uids, count: count }); ups['adminLogs/' + l.key] = l.rec;
+      try { await S.update(ups); closeAdminModal(); toast('Assigned to ' + uids.length + ' user(s)', 'ok'); } catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+    };
+  }
+
+  function renderExplorer() {
+    var savedUid = A.selectedUid || '';
+    var rows = [];
+    window.CATALOG.forEach(function (it) {
+      var o = (A.economyNow = A.data.economy || {}).catalogOverrides ? (A.data.economy.catalogOverrides || {})[it.id] : null;
+      rows.push({ kind: 'regular', id: it.id, icon: it.icon, name: it.en, group: it.era, power: it.mult ? ('×' + it.mult) : (f(it.cps) + '/s'), cost: it.cost, status: o ? ((o.disabled ? 'disabled ' : '') + (o.hidden ? 'hidden' : 'override')) : 'active' });
+    });
+    customArr().forEach(function (c) { rows.push({ kind: 'custom', id: c._id, icon: c.emoji || '✨', name: c.name, group: c.rarity, power: 'M+' + f(c.manualCpsFlat) + ' A+' + f(c.autoCpsFlat) + '/s', cost: c.cost, status: c.mode }); });
+    if (A.explorerKind !== 'all') rows = rows.filter(function (r) { return r.kind === A.explorerKind; });
+    if (A.explorerSearch) { var q = A.explorerSearch.toLowerCase(); rows = rows.filter(function (r) { return (r.name + ' ' + r.id + ' ' + r.group).toLowerCase().indexOf(q) >= 0; }); }
+    var userOpts = '<option value="">— select user —</option>' + usersArr().map(function (u) { return '<option value="' + esc(u.uid) + '"' + (u.uid === savedUid ? ' selected' : '') + '>' + esc((u.displayName || '') + ' · ' + (u.email || '') + ' (' + u.uid + ')') + '</option>'; }).join('');
+    var sv = savedUid ? saveOf(savedUid) : null;
+    var body = rows.slice(0, 400).map(function (r) {
+      var has = '';
+      if (sv) { if (r.kind === 'regular') has = String((sv.owned || {})[r.id] || 0); else has = String((sv.customOwned || {})[r.id] || 0); }
+      return '<tr><td><span class="pill ' + (r.kind === 'regular' ? '' : 'info') + '">' + r.kind + '</span></td><td>' + r.icon + ' ' + esc(r.name) + '<div class="muted" style="font-size:11px">' + esc(r.id) + '</div></td><td>' + esc(r.group) + '</td><td>' + esc(r.power) + '</td><td class="num">' + f(r.cost) + '</td><td><span class="pill">' + esc(r.status) + '</span></td>' +
+        '<td class="num">' + (sv ? has : '—') + '</td><td>' + (sv ? '<button class="btn small btn-ok" data-x-add="' + esc(r.id) + '" data-x-kind="' + r.kind + '">+1</button> <button class="btn small btn-danger" data-x-remove="' + esc(r.id) + '" data-x-kind="' + r.kind + '">remove</button>' : '<span class="muted">pick user</span>') + '</td></tr>';
+    }).join('');
+    return '<h2 class="secTitle">🗂️ All Items Explorer — regular catalog + admin custom items</h2>' +
+      '<div class="card"><div class="inline"><div class="field"><label>Search</label><input type="text" id="explorerSearch" value="' + esc(A.explorerSearch) + '" placeholder="name / id / era"></div>' +
+      '<div class="field"><label>Kind</label><select id="explorerKind"><option value="all"' + (A.explorerKind === 'all' ? ' selected' : '') + '>All</option><option value="regular"' + (A.explorerKind === 'regular' ? ' selected' : '') + '>Regular</option><option value="custom"' + (A.explorerKind === 'custom' ? ' selected' : '') + '>Custom (admin)</option></select></div>' +
+      '<div class="field" style="min-width:280px"><label>Per-user add/remove target</label><select id="explorerUser">' + userOpts + '</select></div></div>' +
+      '<p class="muted" style="font-size:12px">Pick a user, then use <b>+1</b> / <b>remove</b> on any item row to add or soft-remove it for that user. Regular items write <code>saves/&lt;uid&gt;/owned/&lt;id&gt;</code> + a <code>userItems</code> record; custom items write <code>userCustomItems/&lt;uid&gt;/&lt;id&gt;</code>. Every change is logged.</p></div>' +
+      '<div class="tableWrap" style="margin-top:10px"><table class="tbl" id="explorerTable"><thead><tr><th>Kind</th><th>Item</th><th>Group</th><th>Power</th><th class="num">Cost</th><th>Status</th><th class="num">Owned by user</th><th>Action</th></tr></thead><tbody>' + (body || '<tr><td colspan="8" class="muted">No items match.</td></tr>') + '</tbody></table></div>';
+  }
+  async function explorerAdjust(uid, itemId, kind, add) {
+    if (!uid) { toast('Pick a user first', 'err'); return; }
+    var sv = saveOf(uid); if (!sv) { toast('That user has no save yet', 'err'); return; }
+    var l = logRec(add ? 'useritem.add' : 'useritem.remove', 'saves/' + uid + '/' + kind + '/' + itemId, null, { itemId: itemId, kind: kind, add: add });
+    var ups = {};
+    if (kind === 'regular') {
+      var cur = Number((sv.owned || {})[itemId] || 0); var next = add ? cur + 1 : Math.max(0, cur - 1);
+      ups['saves/' + uid + '/owned/' + itemId] = next;
+      ups['userItems/' + uid + '/' + itemId] = { itemId: itemId, kind: 'regular', count: next, updatedAt: now(), updatedBy: A.user.uid, deleted: !add && next === 0 };
+    } else {
+      var rec = ((A.data.userCustomItems || {})[uid] || {})[itemId];
+      if (add) {
+        ups['userCustomItems/' + uid + '/' + itemId] = { itemId: itemId, count: (rec && rec.deleted !== true ? (rec.count || 1) : 0) + 1, grantedBy: A.user.uid, grantedAt: now(), source: 'assign', deleted: false };
+        var cdef = (A.data.customItems || {})[itemId];
+        ups['customItems/' + itemId] = Object.assign({}, cdef || { id: itemId }, { mode: 'assigned', updatedAt: now() });
+        ups['customItemIndex/' + itemId] = { mode: 'assigned', at: now(), deleted: false };
+        delete ups['customItems/' + itemId]._id;
+      } else if (rec) {
+        ups['userCustomItems/' + uid + '/' + itemId] = Object.assign({}, rec, { deleted: true, deletedAt: now() });
+      } else {
+        var cc = Number((sv.customOwned || {})[itemId] || 0);
+        ups['saves/' + uid + '/customOwned/' + itemId] = Math.max(0, cc - 1);
+      }
+      ups['userItems/' + uid + '/' + itemId] = { itemId: itemId, kind: 'custom', count: 0, updatedAt: now(), updatedBy: A.user.uid, deleted: !add };
+    }
+    ups['adminLogs/' + l.key] = l.rec;
+    try { await S.update(ups); toast((add ? 'Added ' : 'Removed ') + itemId + (add ? ' → ' : ' ← ') + unameOf(uid), 'ok'); } catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+  }
+
+  /* ══════════════════════════════════════════════════════════════════════
+     4) USERS — Excel-style table, approvals, raw value editor, directives
+     ══════════════════════════════════════════════════════════════════════ */
+  function accountsRows() {
+    var users = usersArr(); var saves = A.data.saves || {};
+    var rows = users.map(function (u) {
+      var s = saves[u.uid] || {};
+      return { uid: u.uid, email: u.email || '', name: u.displayName || '', role: roleOf(u.uid), status: u.status || '', score: s.score || 0, lifetime: s.lifetimeScore || 0,
+        auto: s.autoCPSBase || 0, manual: s.manualCPSBase || 0, stardust: s.stardust || 0, prestiges: s.prestiges || 0, playtime: s.playtimeSeconds || 0,
+        active: s.lastActiveAt || 0, flags: (s.meta && s.meta.flags) || '', mod: (A.data.userModeration || {})[u.uid] || null, created: u.createdAt || 0 };
+    });
+    if (A.search) { var q = A.search.toLowerCase(); rows = rows.filter(function (r) { return (r.email + ' ' + r.name + ' ' + r.uid + ' ' + r.role + ' ' + r.status).toLowerCase().indexOf(q) >= 0; }); }
+    rows.sort(function (a, b) { var k = A.sortKey; var va = a[k], vb = b[k]; if (typeof va === 'string') return va.localeCompare(vb) * A.sortDir; return ((va || 0) - (vb || 0)) * A.sortDir; });
+    return rows;
+  }
+  function renderAccounts() {
+    var rows = accountsRows();
+    var th = function (k, label) { return '<th data-sort="' + k + '" style="cursor:pointer">' + label + (A.sortKey === k ? (A.sortDir > 0 ? ' ▲' : ' ▼') : '') + '</th>'; };
+    var body = rows.map(function (r) {
+      var st = r.mod ? (r.mod.banned ? '<span class="pill danger">banned</span>' : (r.mod.timeoutUntil > now() ? '<span class="pill warn">timeout</span>' : (r.mod.shadowBan ? '<span class="pill warn">shadow</span>' : ''))) : '';
+      return '<tr data-uid="' + esc(r.uid) + '" class="' + (A.selectedUid === r.uid ? 'selected' : '') + '"><td>' + esc(r.email) + '<div class="muted" style="font-size:11px">' + esc(r.uid) + '</div></td><td>' + esc(r.name) + '</td><td><span class="pill ' + (r.role === 'admin' ? 'info' : '') + '">' + esc(r.role) + '</span></td>' +
+        '<td><span class="pill ' + (r.status === 'approved' ? 'ok' : (r.status === 'pending' ? 'warn' : 'danger')) + '">' + esc(r.status) + '</span> ' + st + '</td>' +
+        '<td class="num">' + f(r.score) + '</td><td class="num">' + f(r.lifetime) + '</td><td class="num">' + f(r.auto) + '</td><td class="num">' + f(r.manual) + '</td><td class="num">' + f(r.stardust) + '</td><td class="num">' + r.prestiges + '</td><td>' + ago(r.active) + '</td><td>' + esc(r.flags) + '</td></tr>';
+    }).join('');
+    return '<h2 class="secTitle">📋 All Accounts <span class="muted" style="font-size:13px;font-weight:400">— ' + rows.length + ' accounts · click a row to select (Raw Value Editor / Explorer / Directives)</span></h2>' +
+      '<div class="card"><div class="inline"><div class="field" style="min-width:240px"><label>Search</label><input type="text" id="accountsSearch" value="' + esc(A.search) + '" placeholder="email / name / uid / role / status"></div>' +
+      '<button class="btn" id="btnAccountsCsv">⬇ Export CSV (UTF-8 BOM, formula-safe)</button>' +
+      '<button class="btn" id="btnOpenRawFor">✏️ Open Raw Value Editor' + (A.selectedUid ? ' for ' + esc(unameOf(A.selectedUid)) : '') + '</button>' +
+      '<span class="muted">Selected: <b>' + esc(A.selectedUid || '—') + '</b></span></div></div>' +
+      '<div class="tableWrap" style="margin-top:10px"><table class="tbl" id="accountsTable"><thead><tr>' + th('email', 'Email / UID') + th('name', 'Name') + th('role', 'Role') + th('status', 'Status') + th('score', 'Score') + th('lifetime', 'Lifetime') + th('auto', 'Auto CPS') + th('manual', 'Manual CPS') + th('stardust', 'Stardust') + th('prestiges', 'Prestige') + th('active', 'Last active') + '<th>Flags</th></tr></thead><tbody>' + body + '</tbody></table></div>';
+  }
+  function csvCell(v) { var s = String(v === undefined || v === null ? '' : v); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; }
+  function downloadCsv(name, header, rows) {
+    var csv = '\ufeff' + [header.map(csvCell).join(',')].concat(rows.map(function (r) { return r.map(csvCell).join(','); })).join('\r\n');
+    var blob = new Blob([csv], { type: 'text/csv;charset=utf-8' }); var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    return csv;
+  }
+  function exportAccountsCsv() {
+    var rows = accountsRows();
+    var header = ['uid', 'email', 'name', 'role', 'status', 'score', 'lifetime', 'autoCPS', 'manualCPS', 'stardust', 'prestiges', 'playtimeSec', 'lastActive', 'flags'];
+    var csv = downloadCsv('clicker-accounts.csv', header, rows.map(function (r) { return [r.uid, r.email, r.name, r.role, r.status, r.score, r.lifetime, r.auto, r.manual, r.stardust, r.prestiges, r.playtime, r.active ? new Date(r.active).toISOString() : '', r.flags]; }));
+    logAdmin('users.csv', 'users', null, { count: rows.length });
+    return csv;
+  }
+
+  function renderApprovals() {
+    var pending = usersArr().filter(function (u) { return u.status === 'pending'; });
+    var st = A.data.settings || {};
+    var rows = pending.map(function (u) {
+      return '<tr><td>' + esc(u.email) + '<div class="muted" style="font-size:11px">' + esc(u.uid) + '</div></td><td>' + esc(u.displayName || '') + '</td><td>' + dt(u.createdAt) + '</td>' +
+        '<td><button class="btn small btn-ok" data-approve="' + esc(u.uid) + '">Approve</button> <button class="btn small btn-danger" data-reject="' + esc(u.uid) + '">Reject</button></td></tr>';
+    }).join('');
+    var me = usersArr().filter(function (u) { return u.uid === A.user.uid; })[0];
+    return '<h2 class="secTitle">✅ Signup Approval Queue</h2>' +
+      '<div class="grid cols-2"><div class="card"><h3 class="subTitle" style="margin-top:0">Pending (' + pending.length + ')</h3><div class="tableWrap"><table class="tbl"><thead><tr><th>Email / UID</th><th>Name</th><th>Requested</th><th>Action</th></tr></thead><tbody>' + (rows || '<tr><td colspan="4" class="muted">No pending signups.</td></tr>') + '</tbody></table></div></div>' +
+      '<div class="card"><h3 class="subTitle" style="margin-top:0">Signup settings</h3>' +
+      '<label class="chk"><input type="checkbox" id="chkAutoApprove"' + (st.autoApproveSignup ? ' checked' : '') + '> Auto-approve new signups (status = approved immediately)</label>' +
+      '<div class="rowBtns"><button class="btn btn-primary" id="btnSaveAutoApprove">Save auto-approve setting</button></div>' +
+      '<h4 class="subSub">Admin self-approval</h4>' + (me ? '<p class="muted" style="font-size:12.5px">Your profile status: <b>' + esc(me.status) + '</b>' + (me.status !== 'approved' ? ' — you can self-approve as Head-Admin.' : ' ✓') + '</p>' + (me.status !== 'approved' ? '<button class="btn btn-gold" id="btnAdminSelfApprove">✔ Self-approve my admin account</button>' : '') : '<p class="muted">No profile record for your UID yet — it is created on first sign-in to the game.</p>') +
+      '<h4 class="subSub">Recently handled</h4>' + usersArr().filter(function (u) { return u.status !== 'pending' && u.approvedBy; }).slice(0, 8).map(function (u) { return '<div class="muted" style="font-size:12px">' + esc(u.email) + ' → ' + esc(u.status) + (u.selfApproved ? ' (self)' : '') + '</div>'; }).join('') + '</div></div>';
+  }
+  async function decideSignup(uid, approve) {
+    var u = (A.data.users || {})[uid]; if (!u) return;
+    var next = Object.assign({}, u, { status: approve ? 'approved' : 'rejected', updatedAt: now(), approvedAt: now(), approvedBy: A.user.uid });
+    if (approve) next.selfApproved = false; else { delete next.approvedAt; delete next.approvedBy; delete next.selfApproved; }
+    delete next.uid;
+    try { await S.set('users/' + uid, next); await logAdmin(approve ? 'signup.approve' : 'signup.reject', 'users/' + uid, { status: u.status }, { status: next.status }, '', uid); toast((approve ? 'Approved ' : 'Rejected ') + (u.email || uid), 'ok'); } catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+  }
+
+  /* ── Raw value editor ─────────────────────────────────────────────────── */
+  var RAW_GROUPS = [
+    { key: 'core', label: '💰 Core score / currency', fields: ['score', 'lifetimeScore', 'stardust', 'eventCurrency', 'pendingOfflineScore'] },
+    { key: 'speed', label: '⚡ Clicking / speed', fields: ['manualCPSBase', 'autoCPSBase', 'personalManualMult', 'personalAutoMult', 'personalGlobalMult', 'totalManualClicks', 'peakManualCPS', 'best10sBurstCPS', 'critChanceOverride', 'critMultOverride', 'comboPowerOverride', 'comboDurationOverride', 'feverTimeRemaining'] },
+    { key: 'timer', label: '⏱️ Timers / streak / reset', fields: ['playtimeSeconds', 'dailyStreak', 'prestiges', 'pbScore', 'resetLockUntil'] }
+  ];
+  function getPath(obj, path) { var cur = obj; path.split('.').forEach(function (k) { cur = cur && typeof cur === 'object' ? cur[k] : undefined; }); return cur; }
+  function setPathLocal(obj, path, val) { var segs = path.split('.'); var cur = obj; for (var i = 0; i < segs.length - 1; i++) { if (cur[segs[i]] == null || typeof cur[segs[i]] !== 'object') cur[segs[i]] = {}; cur = cur[segs[i]]; } cur[segs[segs.length - 1]] = val; return obj; }
+  function applyOp(before, op, value) {
+    var b = Number(before) || 0, v = Number(value); if (!isFinite(v)) return before;
+    if (op === 'add') return b + v; if (op === 'sub') return b - v; if (op === 'mult') return b * v;
+    return v;
+  }
+  function renderRawEditor() {
+    if (!A.selectedUid) {
+      var opts = usersArr().map(function (u) { return '<option value="' + esc(u.uid) + '">' + esc((u.displayName || '') + ' · ' + (u.email || '') + ' (' + u.uid + ')') + '</option>'; }).join('');
+      return '<h2 class="secTitle">✏️ Per-User Raw Value Editor</h2><div class="card"><p class="muted">Select a user to edit their raw save values. (You can also click a row in 📋 All Accounts.)</p><div class="inline"><div class="field" style="min-width:300px"><label>User</label><select id="rawUserSelect">' + opts + '</select></div><button class="btn btn-primary" id="btnRawUserGo">Open editor</button></div></div>';
+    }
+    var uid = A.selectedUid; var sv = saveOf(uid); var u = (A.data.users || {})[uid] || {};
+    if (!sv) return '<h2 class="secTitle">✏️ Per-User Raw Value Editor — ' + esc(unameOf(uid)) + ' (' + esc(uid) + ')</h2><div class="card"><p class="muted">This user has no save yet. Use 🧹 Bulk Actions → “Soft-reset / init save” to create one.</p><button class="btn" id="btnRawBack">← choose another user</button></div>';
+    var html = '<h2 class="secTitle">✏️ Per-User Raw Value Editor — ' + esc(unameOf(uid)) + ' <span class="muted" style="font-size:12px">(' + esc(uid) + ' · ' + esc(u.email || '') + ' · ' + roleOf(uid) + ')</span></h2>';
+    html += '<div class="card"><div class="inline"><label class="chk"><input type="checkbox" id="rawSnapshot" checked> snapshot backup before save (saveSnapshots)</label><span class="muted" style="font-size:12px">Fill a field to change it · choose an operation (Set / Add / Sub / Mult) · preview the Before → After diff, then Save (re-auth required for critical writes).</span></div></div>';
+    RAW_GROUPS.forEach(function (g) {
+      html += '<div class="card" style="margin-top:10px"><h3 class="subTitle" style="margin-top:0">' + g.label + '</h3><div class="tableWrap" style="max-height:none"><table class="tbl"><thead><tr><th>Field</th><th class="num">Current</th><th>Op</th><th class="num">New value</th><th class="num">Preview</th></tr></thead><tbody>';
+      g.fields.forEach(function (fld) {
+        var cur = sv[fld]; var draft = A.rawDraft[fld];
+        html += '<tr><td><code>' + fld + '</code></td><td class="num">' + esc(typeof cur === 'number' ? (Math.abs(cur) >= 1e6 ? f(cur) + ' (' + cur + ')' : cur) : cur) + '</td>' +
+          '<td><select data-raw-op="' + fld + '"><option>set</option><option>add</option><option>sub</option><option>mult</option></select></td>' +
+          '<td class="num"><input type="text" data-raw-field="' + fld + '" value="' + (draft !== undefined ? esc(draft) : '') + '" placeholder="(unchanged)" style="width:140px"></td>' +
+          '<td class="num" data-raw-preview="' + fld + '">—</td></tr>';
+      });
+      html += '</tbody></table></div></div>';
+    });
+    // progression: items, epics, stardust, upgrades
+    html += '<div class="card" style="margin-top:10px"><h3 class="subTitle" style="margin-top:0">🎮 Progression — items / epics / Stardust Universe</h3><div class="tableWrap" style="max-height:none"><table class="tbl"><thead><tr><th>Kind</th><th>Id</th><th class="num">Current</th><th>Op</th><th class="num">Value</th></tr></thead><tbody>';
+    ['resonance', 'hyperdrive', 'tap', 'lens', 'forge'].forEach(function (k) {
+      var p = 'upgrades.' + k; var cur = (sv.upgrades || {})[k] || 0;
+      html += rawRow(p, 'upgrade', k, cur, 'set'); });
+    window.EPICS.forEach(function (e) { var cur = (sv.epics || {})[e.id] ? 1 : 0; html += rawRow('epics.' + e.id, 'epic', e.icon + ' ' + e.en, cur, 'set'); });
+    window.STARDUST_GENS.forEach(function (g) { var cur = (sv.stardustOwned || {})[g.id] || 0; html += rawRow('stardustOwned.' + g.id, 'gen', g.icon + ' ' + g.en, cur, 'set'); });
+    html += '</tbody></table></div><p class="muted" style="font-size:12px">Item counts (every regular & custom item) are editable in 🗂️ All Items Explorer; custom price multipliers below.</p>' +
+      '<h4 class="subSub">Custom item price discount / markup (customPricing)</h4><div class="inline">' + customArr().map(function (c) { var cur = (sv.customPricing || {})[c._id]; return '<div class="field"><label>' + esc(c.emoji || '') + ' ' + esc(c.name) + '</label><input type="text" data-raw-field="customPricing.' + esc(c._id) + '" value="' + (cur !== undefined ? cur : '') + '" placeholder="1 = normal" style="width:110px"></div>'; }).join('') + '</div></div>';
+    // themes / tasks / achievements / gifts
+    html += '<div class="card" style="margin-top:10px"><h3 class="subTitle" style="margin-top:0">🎨 Themes · 📜 Tasks · 🎖️ Achievements · 🎁 Gifts</h3>' +
+      '<div class="inline"><div class="field"><label>Force-equip theme</label><select data-raw-select="themes.equipped">' + window.THEMES.map(function (th) { return '<option value="' + th.id + '"' + ((sv.themes || {}).equipped === th.id ? ' selected' : '') + '>' + th.icon + ' ' + esc(th.en) + '</option>'; }).join('') + '</select></div>' +
+      '<div class="field"><label>Theme bonus override (economy/themeBonus, global)</label><input type="text" id="rawThemeBonusId" placeholder="theme id" style="width:130px"><input type="text" id="rawThemeBonusVal" placeholder="e.g. 0.25" style="width:100px"></div>' +
+      '<button class="btn small" id="btnApplyThemeBonus">Apply bonus override</button></div>' +
+      '<div class="inline" style="margin-top:6px"><div class="field"><label>Grant theme to user</label><select id="rawGrantTheme">' + window.THEMES.map(function (th) { return '<option value="' + th.id + '">' + th.icon + ' ' + esc(th.en) + '</option>'; }).join('') + '</select></div><button class="btn small btn-ok" id="btnGrantTheme">Grant theme</button><button class="btn small btn-danger" id="btnRevokeThemes">Soft-revoke all non-default themes</button></div>' +
+      '<h4 class="subSub">Tasks — claim / reset per task</h4><div class="tableWrap" style="max-height:220px"><table class="tbl"><thead><tr><th>Task</th><th class="num">Claimed</th><th>Action</th></tr></thead><tbody>' +
+      window.TASKS.map(function (tk) { var s = (sv.tasks || {})[tk.id]; var cl = s ? s.claimed : 0; return '<tr><td>' + tk.icon + ' ' + esc(tk.en) + '</td><td class="num">' + cl + '</td><td><button class="btn small btn-ok" data-raw-task="' + tk.id + '" data-raw-task-op="claim">Force-complete</button> <button class="btn small btn-danger" data-raw-task="' + tk.id + '" data-raw-task-op="reset">Reset</button></td></tr>'; }).join('') +
+      '</tbody></table></div>' +
+      '<h4 class="subSub">Achievements — grant / revoke</h4><div style="display:flex;gap:6px;flex-wrap:wrap">' + window.ACHIEVEMENTS.map(function (a) { var got = (sv.achievements || {})[a.id]; return '<button class="btn small ' + (got ? 'btn-ok' : '') + '" data-raw-ach="' + a.id + '">' + a.icon + ' ' + esc(a.en) + (got ? ' ✓' : '') + '</button>'; }).join('') + '</div>' +
+      '<h4 class="subSub">Gift Tree</h4><div class="inline"><div class="field"><label>Cap</label><input type="text" data-raw-field="giftTree.cap" value="" placeholder="' + ((sv.giftTree || {}).cap || 10) + '" style="width:80px"></div>' +
+      '<button class="btn small btn-ok" id="btnInjectGift">🎁 Inject gift (+5%)</button><button class="btn small btn-danger" id="btnClearGifts">Soft-clear gifts</button></div>' +
+      '<h4 class="subSub">Speedrun splits & reset code</h4><div style="display:flex;gap:6px;flex-wrap:wrap">' + window.SPEEDRUN_GOALS.map(function (g) { var s = (sv.splits || {})[g.key]; return '<button class="btn small" data-raw-split="' + g.key + '">' + g.key + ': ' + (s ? Big.fmtDuration(s) : '—') + ' ✕ wipe</button>'; }).join('') + '</div>' +
+      '<div class="rowBtns"><button class="btn small btn-danger" id="btnClearResetLock">Clear reset code &amp; 30-min lock</button></div>' +
+      '<h4 class="subSub">Per-user restrictions (userModeration.restrictions)</h4><div style="display:flex;gap:10px;flex-wrap:wrap">' +
+      ['disableAutoSave', 'lockShop', 'lockThemes', 'lockExport', 'spectator'].map(function (k) { var on = ((A.data.userModeration || {})[uid] || {}).restrictions && A.data.userModeration[uid].restrictions[k]; return '<label class="chk"><input type="checkbox" data-restrict="' + k + '"' + (on ? ' checked' : '') + '> ' + k + '</label>'; }).join('') + '</div>' +
+      '<div class="rowBtns"><button class="btn btn-primary" id="btnSaveRestrictions">Save restrictions</button></div></div>';
+    // Raw JSON inspector
+    html += '<div class="card" style="margin-top:10px"><h3 class="subTitle" style="margin-top:0">🧬 Raw JSON Value Inspector</h3><p class="muted" style="font-size:12px">Collapsible tree — edit any leaf inline (numbers / booleans / strings are JSON-validated) then “Apply JSON leaf edits”.</p>' + jsonTreeHtml(sv, '', 0) + '</div>';
+    // diff + save buttons
+    html += '<div class="card" style="margin-top:10px"><h3 class="subTitle" style="margin-top:0">🔍 Before → After diff preview</h3><div id="rawDiffPreview" class="muted">Enter new values and press “Preview diff”.</div>' +
+      '<div class="rowBtns"><button class="btn btn-primary" id="btnPreviewRaw">Preview diff</button><button class="btn btn-gold" id="btnSaveRaw">💾 Save user values (re-auth)</button>' +
+      '<button class="btn btn-danger" id="btnSoftResetUser">🧹 Soft-Reset save (archive snapshot)</button></div>' +
+      '<h4 class="subSub">Copy / Clone user state (A → B, re-auth gated)</h4><div class="inline"><div class="field"><label>From (A)</label><select id="cloneFromUid">' + usersArr().filter(function (x) { return (A.data.saves || {})[x.uid]; }).map(function (x) { return '<option value="' + esc(x.uid) + '"' + (x.uid === uid ? ' selected' : '') + '>' + esc(unameOf(x.uid)) + ' (' + esc(x.uid) + ')</option>'; }).join('') + '</select></div>' +
+      '<div class="field"><label>To (B)</label><select id="cloneToUid">' + usersArr().map(function (x) { return '<option value="' + esc(x.uid) + '">' + esc(unameOf(x.uid)) + ' (' + esc(x.uid) + ')</option>'; }).join('') + '</select></div>' +
+      '<button class="btn" id="btnCloneState">📋 Clone state A → B</button></div></div>';
+    return html;
+  }
+  function rawRow(path, kind, label, cur, op) {
+    return '<tr><td>' + esc(kind) + '</td><td>' + esc(label) + ' <span class="muted">(' + esc(path) + ')</span></td><td class="num">' + cur + '</td><td><select data-raw-op="' + path + '"><option>set</option></select></td><td class="num"><input type="text" data-raw-field="' + path + '" value="" placeholder="(unchanged)" style="width:120px"></td></tr>';
+  }
+  function jsonTreeHtml(obj, prefix, depth) {
+    if (obj === null || typeof obj !== 'object') {
+      var shown = obj === null ? 'null' : JSON.stringify(obj);
+      return '<input class="jsonLeaf" data-json-leaf="' + esc(prefix) + '" value="' + esc(shown) + '">';
+    }
+    var keys = Object.keys(obj);
+    if (!keys.length) return '<span class="muted">{}</span>';
+    if (depth === 0) {
+      return keys.map(function (k) { var val = obj[k]; var p = prefix ? prefix + '.' + k : k;
+        if (val !== null && typeof val === 'object') return '<details class="jsonNode"' + (depth < 1 ? ' open' : '') + '><summary><span class="jsonKey">' + esc(k) + '</span> <span class="muted">(' + Object.keys(val).length + ')</span></summary><div style="padding-left:14px">' + jsonTreeHtml(val, p, depth + 1) + '</div></details>';
+        return '<div class="jsonRow"><span class="jsonKey">' + esc(k) + ':</span> ' + jsonTreeHtml(val, p, depth + 1) + '</div>';
+      }).join('');
+    }
+    return keys.map(function (k) { var val = obj[k]; var p = prefix ? prefix + '.' + k : k;
+      if (val !== null && typeof val === 'object') return '<details class="jsonNode"><summary><span class="jsonKey">' + esc(k) + '</span> <span class="muted">(' + Object.keys(val).length + ')</span></summary><div style="padding-left:14px">' + jsonTreeHtml(val, p, depth + 1) + '</div></details>';
+      return '<div class="jsonRow"><span class="jsonKey">' + esc(k) + ':</span> ' + jsonTreeHtml(val, p, depth + 1) + '</div>';
+    }).join('');
+  }
+  /** collect pending edits from the raw editor: returns [{path, before, after}] */
+  function collectRawEdits() {
+    var uid = A.selectedUid; var sv = saveOf(uid); if (!sv) return { edits: [], errors: [] };
+    var edits = [], errors = [];
+    Array.prototype.forEach.call(document.querySelectorAll('[data-raw-field]'), function (el) {
+      var path = el.getAttribute('data-raw-field'); var raw = String(el.value || '').trim(); if (raw === '') return;
+      var opEl = document.querySelector('[data-raw-op="' + CSS.escape(path) + '"]'); var op = opEl ? opEl.value : 'set';
+      var before = getPath(sv, path); var after;
+      if (path === 'themes.equipped') after = raw;
+      else {
+        var num = Number(raw);
+        if (!isFinite(num)) { errors.push(path + ': not a number'); return; }
+        after = applyOp(op === 'set' && before === undefined ? 0 : before, op, num);
+        if (op === 'set') after = num;
+        if (after < 0 && ['score', 'lifetimeScore', 'stardust', 'eventCurrency', 'pendingOfflineScore', 'playtimeSeconds', 'totalManualClicks', 'dailyStreak', 'prestiges'].indexOf(path) >= 0) after = 0;
+        if (['totalManualClicks', 'dailyStreak', 'prestiges', 'giftTree.cap', 'upgrades.resonance', 'upgrades.hyperdrive', 'upgrades.tap', 'upgrades.lens', 'upgrades.forge', 'stardustOwned', 'epics'].some(function (k) { return path.indexOf(k) === 0; })) after = Math.floor(after);
+      }
+      if (JSON.stringify(before) !== JSON.stringify(after)) edits.push({ path: path, before: before === undefined ? null : before, after: after });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-raw-select]'), function (el) {
+      var path = el.getAttribute('data-raw-select'); var before = getPath(sv, path); if (el.value !== before) edits.push({ path: path, before: before, after: el.value });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-json-leaf]'), function (el) {
+      var path = el.getAttribute('data-json-leaf'); var before = getPath(sv, path); var raw = el.value;
+      var parsed; try { parsed = JSON.parse(raw); } catch (e) { if (typeof before === 'string') parsed = raw; else { errors.push(path + ': invalid JSON value (‘' + raw + '’)'); return; } }
+      if (JSON.stringify(parsed) !== JSON.stringify(before)) edits.push({ path: path, before: before, after: parsed });
+    });
+    return { edits: edits, errors: errors };
+  }
+  function renderRawDiff() {
+    var r = collectRawEdits(); var box = $('rawDiffPreview'); if (!box) return r;
+    if (r.errors.length) { box.innerHTML = '<div class="msg">' + r.errors.map(esc).join('<br>') + '</div>'; return r; }
+    if (!r.edits.length) { box.innerHTML = '<span class="muted">No changes yet.</span>'; return r; }
+    box.innerHTML = '<div class="diffBox"><div class="diffBefore"><b>BEFORE</b>' + r.edits.map(function (e) { return '<div><span class="jsonKey">' + esc(e.path) + '</span>: ' + esc(JSON.stringify(e.before)) + '</div>'; }).join('') + '</div>' +
+      '<div class="diffAfter"><b>AFTER</b>' + r.edits.map(function (e) { return '<div class="diffChanged"><span class="jsonKey">' + esc(e.path) + '</span>: ' + esc(JSON.stringify(e.after)) + '</div>'; }).join('') + '</div></div>' +
+      '<p class="muted" style="font-size:12px">' + r.edits.length + ' field(s) will change. ' + (r.edits.length > 3 ? 'Critical write — password re-auth required.' : 'Password re-auth required.') + '</p>';
+    return r;
+  }
+  async function saveRawEdits() {
+    var uid = A.selectedUid; var sv = saveOf(uid); if (!sv) return;
+    var r = renderRawDiff(); if (r.errors.length) { toast('Fix invalid values first', 'err'); return; }
+    if (!r.edits.length) { toast('Nothing to save', 'err'); return; }
+    await withReauth('Edit raw save values for ' + unameOf(uid) + ' (' + r.edits.length + ' fields)', async function () {
+      var ups = {}; var beforeSnap = {};
+      r.edits.forEach(function (e) { ups['saves/' + uid + '/' + e.path] = e.after; beforeSnap[e.path] = e.before; });
+      ups['saves/' + uid + '/updatedAt'] = now();
+      var snapId = 'snap-' + now().toString(36);
+      if ($('rawSnapshot') && $('rawSnapshot').checked) {
+        ups['saveSnapshots/' + uid + '/' + snapId] = { id: snapId, reason: 'raw-value-edit', createdAt: now(), createdBy: A.user.uid, data: JSON.stringify(sv).slice(0, 60000), deleted: false };
+      }
+      var l = logRec('user.rawvalue.edit', 'saves/' + uid, beforeSnap, r.edits.reduce(function (o, e) { o[e.path] = e.after; return o; }, {}), 'snapshot ' + snapId, uid);
+      ups['adminLogs/' + l.key] = l.rec;
+      if (beforeSnap.lifetimeScore !== undefined || beforeSnap.score !== undefined) {
+        // keep score <= lifetimeScore is a client-side sanity only — admin overrides are intentional
+      }
+      try {
+        await S.update(ups);
+        await S.logAccess(A.user.uid, A.user.email, 'admin', 'admin.user.rawvalue', uid + ' ' + r.edits.map(function (e) { return e.path; }).join(','), '', uid);
+        toast('Saved ' + r.edits.length + ' value(s) for ' + unameOf(uid), 'ok', 3200);
+        A.rawDraft = {};
+      } catch (e) { toast('Save failed: ' + (e.code || e.message) + (e.path ? ' @ ' + e.path : ''), 'err', 4200); }
+    });
+  }
+  async function grantTheme(themeId) {
+    var uid = A.selectedUid; var sv = saveOf(uid); if (!sv) return;
+    try { await S.set('saves/' + uid + '/themes/owned/' + themeId, true); await logAdmin('user.theme.grant', 'saves/' + uid + '/themes/owned/' + themeId, null, true, '', uid); toast('Theme granted', 'ok'); } catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+  }
+  async function revokeThemes() {
+    var uid = A.selectedUid; var sv = saveOf(uid); if (!sv) return;
+    try { await S.update({ ['saves/' + uid + '/themes/owned']: { default: true }, ['saves/' + uid + '/themes/equipped']: 'default' }); await logAdmin('user.theme.revoke', 'saves/' + uid + '/themes', Object.keys(sv.themes && sv.themes.owned || {}), { default: true }, '', uid); toast('Themes soft-revoked (default kept)', 'ok'); } catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+  }
+  async function rawTaskAction(taskId, op) {
+    var uid = A.selectedUid; var sv = saveOf(uid); if (!sv) return;
+    var rec = op === 'claim' ? { count: 1, lastClaimedAt: now(), claimed: 1 } : { count: 0, lastClaimedAt: 0, claimed: 0 };
+    try { var l = logRec('user.task.' + op, 'saves/' + uid + '/tasks/' + taskId, (sv.tasks || {})[taskId] || null, rec, '', uid); var ups = { }; ups['saves/' + uid + '/tasks/' + taskId] = rec; ups['adminLogs/' + l.key] = l.rec; await S.update(ups); toast('Task ' + op + ': ' + taskId, 'ok'); } catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+  }
+  async function rawAchToggle(achId) {
+    var uid = A.selectedUid; var sv = saveOf(uid); if (!sv) return;
+    var got = (sv.achievements || {})[achId];
+    try {
+      if (got) await S.set('saves/' + uid + '/achievements/' + achId, 0); // soft revoke (0)
+      else await S.set('saves/' + uid + '/achievements/' + achId, now());
+      toast('Achievement ' + (got ? 'revoked' : 'granted') + ': ' + achId, 'ok');
+    } catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+  }
+  async function injectGift() {
+    var uid = A.selectedUid; var sv = saveOf(uid); if (!sv) return;
+    var gid = 'adm-' + now().toString(36);
+    try { var l = logRec('user.gift.inject', 'saves/' + uid + '/giftTree/gifts/' + gid, null, { value: 5 }, '', uid); var ups = { }; ups['saves/' + uid + '/giftTree/gifts/' + gid] = { from: A.user.email || 'admin', at: now(), opened: false, value: 5, emoji: '🎁' }; ups['adminLogs/' + l.key] = l.rec; await S.update(ups); toast('Gift injected', 'ok'); } catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+  }
+  async function clearGifts() {
+    var uid = A.selectedUid; var sv = saveOf(uid); if (!sv) return;
+    var gifts = (sv.giftTree && sv.giftTree.gifts) || {}; var n = {};
+    Object.keys(gifts).forEach(function (k) { n[k] = Object.assign({}, gifts[k], { opened: true }); });
+    try { await S.set('saves/' + uid + '/giftTree/gifts', n); toast('Gifts soft-cleared (all marked opened)', 'ok'); } catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+  }
+  async function saveRestrictions() {
+    var uid = A.selectedUid; if (!uid) return;
+    var base = Object.assign({ banned: false, bannedAt: 0, bannedBy: '', banReason: '', banUntil: 0, timeoutUntil: 0, timeoutAt: 0, timeoutBy: '', timeoutReason: '', shadowBan: false, giftLocked: false, socialLocked: false }, (A.data.userModeration || {})[uid] || {});
+    var r = {};
+    ['disableAutoSave', 'lockShop', 'lockThemes', 'lockExport', 'spectator'].forEach(function (k) { var el = document.querySelector('[data-restrict="' + k + '"]'); r[k] = !!(el && el.checked); });
+    base.restrictions = r; base.updatedAt = now(); base.updatedBy = A.user.uid;
+    try { await S.set('userModeration/' + uid, base); await logAdmin('user.restrictions', 'userModeration/' + uid, null, r, '', uid); toast('Restrictions saved', 'ok'); } catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+  }
+  async function saveSelectedUserState(uid, nextSave, action, note, extraUpdates) {
+    var before = saveOf(uid) || {};
+    var ups = Object.assign({}, extraUpdates || {});
+    ups['saves/' + uid] = nextSave;
+    var snapId = 'snap-' + now().toString(36);
+    ups['saveSnapshots/' + uid + '/' + snapId] = { id: snapId, reason: action, createdAt: now(), createdBy: A.user.uid, data: JSON.stringify(before).slice(0, 60000), deleted: false };
+    var l = logRec(action, 'saves/' + uid, { score: before.score, lifetimeScore: before.lifetimeScore, owned: before.owned ? Object.keys(before.owned).length : 0 }, { score: nextSave.score, lifetimeScore: nextSave.lifetimeScore, owned: nextSave.owned ? Object.keys(nextSave.owned).length : 0 }, note || ('snapshot ' + snapId), uid);
+    ups['adminLogs/' + l.key] = l.rec;
+    return S.update(ups);
+  }
+  async function softResetUser(uid) {
+    var sv = saveOf(uid); if (!sv) return;
+    var fresh = M.defaultState();
+    fresh.settings = Object.assign({}, sv.settings || fresh.settings); fresh.device = sv.device || fresh.device; fresh.meta = sv.meta || fresh.meta;
+    fresh.lastLoginDate = sv.lastLoginDate || ''; fresh.dailyStreak = sv.dailyStreak || 0; fresh.epics = sv.epics || {}; fresh.themes = sv.themes || fresh.themes;
+    fresh.achievements = sv.achievements || {}; fresh.tasks = sv.tasks || {}; fresh.runs = sv.runs || {}; fresh.customPricing = sv.customPricing || {}; fresh.giftTree = sv.giftTree || fresh.giftTree;
+    fresh.updatedAt = now(); fresh.lastSavedAt = now(); fresh.lastActiveAt = now(); fresh.ip = sv.ip || ''; fresh.pbScore = sv.pbScore || 0;
+    await withReauth('Soft-reset save for ' + unameOf(uid), async function () {
+      try { await saveSelectedUserState(uid, fresh, 'user.softreset', 'soft reset (snapshot archived)'); toast('Soft-reset save for ' + unameOf(uid), 'ok'); }
+      catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+    });
+  }
+  async function cloneState() {
+    var from = $('cloneFromUid').value, to = $('cloneToUid').value; if (!from || !to || from === to) { toast('Pick two different users', 'err'); return; }
+    var src = saveOf(from); if (!src) { toast('Source has no save', 'err'); return; }
+    await withReauth('Clone user state ' + unameOf(from) + ' → ' + unameOf(to), async function () {
+      var copy = M.normalizeState(JSON.parse(JSON.stringify(src)));
+      copy.updatedAt = now(); copy.lastSavedAt = now(); copy.lastActiveAt = now(); copy.ip = (saveOf(to) || {}).ip || '';
+      try { await saveSelectedUserState(to, copy, 'user.clone', 'cloned from ' + from); toast('Cloned ' + from + ' → ' + to, 'ok'); }
+      catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+    });
+  }
+
+  /* ── Bulk actions & directives ────────────────────────────────────────── */
+  function renderBulk() {
+    var uid = A.selectedUid || '';
+    var userOpts = '<option value="">— select user —</option>' + usersArr().map(function (u) { return '<option value="' + esc(u.uid) + '"' + (u.uid === uid ? ' selected' : '') + '>' + esc((u.displayName || '') + ' · ' + (u.email || '') + ' (' + u.uid + ')') + '</option>'; }).join('');
+    return '<h2 class="secTitle">🧹 Targeted Live Actions · Bulk Actions</h2>' +
+      '<div class="grid cols-2"><div class="card"><h3 class="subTitle" style="margin-top:0">🎯 Targeted live action (one user)</h3>' +
+      '<div class="inline"><div class="field" style="min-width:260px"><label>User</label><select id="dirUID">' + userOpts + '</select></div>' +
+      '<div class="field"><label>Directive</label><select id="dirType"><option value="golden">🌟 Trigger Golden Spacebar</option><option value="boss">🐲 Trigger Boss Pinata</option><option value="meteor">☄️ Meteor shower (stardust)</option><option value="fever">🔥 Trigger Fever Time</option><option value="gift">🎁 Send gift</option><option value="toast">💬 Direct toast message</option><option value="modal">📩 Direct modal message</option><option value="refresh">🔄 Force refresh</option><option value="signout">🚪 Force sign-out</option></select></div></div>' +
+      '<div class="field"><label>Message (optional, ≤200)</label><input type="text" id="dirMsg" maxlength="200"></div>' +
+      '<div class="rowBtns"><button class="btn btn-gold" id="btnSendDirective">Send directive</button></div>' +
+      '<h4 class="subSub">Other live actions</h4><div class="rowBtns"><button class="btn" id="btnForceSaveMsg">💾 Force-Save (toast)</button><button class="btn" id="btnForceRefresh">🔄 Force-Refresh</button><button class="btn btn-danger" id="btnForceSignOut">🚪 Force-Sign-Out</button></div>' +
+      '<h4 class="subSub">Private admin memo (<code>adminMemo/&lt;uid&gt;</code>)</h4><div class="field"><textarea id="memoText" rows="2" maxlength="4000" placeholder="Only admins can read this">' + esc(((A.data.adminMemo || {})[uid] || {}).text || '') + '</textarea></div><div class="rowBtns"><button class="btn btn-primary" id="btnSaveMemo">Save memo</button></div></div>' +
+      '<div class="card"><h3 class="subTitle" style="margin-top:0">⚙️ Bulk user actions</h3>' +
+      '<label class="chk"><input type="checkbox" id="bulkAll" checked> All approved users (else the comma-separated UIDs below)</label>' +
+      '<div class="field" style="margin-top:6px"><label>UIDs (comma-separated, used when “all” unchecked)</label><input type="text" id="bulkUids" placeholder="uid-user, uid-other"></div>' +
+      '<div class="inline"><div class="field"><label>Action</label><select id="bulkAction"><option value="grantScore">Grant score (+)</option><option value="grantStardust">Grant Stardust (+)</option><option value="setMult">Set personalGlobalMult</option><option value="giftDrop">Inject gift (+5%)</option><option value="softReset">Soft-reset save (archive snapshot)</option><option value="clearFlags">Clear anti-cheat flags</option></select></div>' +
+      '<div class="field"><label>Value</label><input type="text" id="bulkValue" placeholder="e.g. 1000000 or 2"></div></div>' +
+      '<div class="rowBtns"><button class="btn btn-primary" id="btnBulkApply">Apply to targets</button></div>' +
+      '<p class="muted" style="font-size:12px">Each target gets an atomic update (save + snapshot + adminLog). Multipliers/score grants are applied on top of the current save.</p></div></div>';
+  }
+  async function sendDirective(type, msg) {
+    var uid = $('dirUID') ? $('dirUID').value : A.selectedUid; if (!uid) { toast('Pick a user', 'err'); return; }
+    if (document.querySelector('#dirType') && type === undefined) type = $('dirType').value;
+    if (msg === undefined) msg = ($('dirMsg') && $('dirMsg').value) || '';
+    var rec = { directive: type, message: String(msg).slice(0, 200), at: now(), issuedBy: A.user.uid, consumed: false };
+    try { await S.set('userDirectives/' + uid, rec); await logAdmin('user.directive.' + type, 'userDirectives/' + uid, null, { directive: type, message: rec.message }, '', uid); toast('Directive "' + type + '" sent to ' + unameOf(uid), 'ok'); } catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+  }
+  async function saveMemo() {
+    var uid = A.selectedUid || ($('dirUID') && $('dirUID').value); if (!uid) { toast('Pick a user', 'err'); return; }
+    try { await S.set('adminMemo/' + uid, { text: $('memoText').value.slice(0, 4000), updatedAt: now(), updatedBy: A.user.uid, deleted: false }); toast('Memo saved', 'ok'); } catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+  }
+  async function bulkApply() {
+    var action = $('bulkAction').value, valueRaw = $('bulkValue').value.trim();
+    var targets;
+    if ($('bulkAll').checked) targets = usersArr().filter(function (u) { return u.status === 'approved'; }).map(function (u) { return u.uid; });
+    else targets = $('bulkUids').value.split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+    targets = targets.filter(function (uid) { return (A.data.saves || {})[uid]; });
+    if (!targets.length) { toast('No target users with saves', 'err'); return; }
+    if (action === 'softReset') { for (var i = 0; i < targets.length; i++) await softResetUser(targets[i]); return; }
+    await withReauth('Bulk action "' + action + '" on ' + targets.length + ' user(s)', async function () {
+      var n = 0, fails = 0;
+      for (var i = 0; i < targets.length; i++) {
+        var uid = targets[i]; var sv = saveOf(uid); if (!sv) continue;
+        try {
+          if (action === 'grantScore') { var v = Number(valueRaw) || 0; await S.update({ ['saves/' + uid + '/score']: Math.min(1e300, (sv.score || 0) + v), ['saves/' + uid + '/lifetimeScore']: Math.min(1e300, (sv.lifetimeScore || 0) + Math.max(0, v)) }); }
+          else if (action === 'grantStardust') { var v2 = Number(valueRaw) || 0; await S.update({ ['saves/' + uid + '/stardust']: Math.max(0, (sv.stardust || 0) + v2), ['saves/' + uid + '/lifetimeStardust']: Math.max(sv.lifetimeStardust || 0, (sv.stardust || 0) + v2) }); }
+          else if (action === 'setMult') { var m = M.clampNum(valueRaw, 0.01, 1e6, 1); await S.set('saves/' + uid + '/personalGlobalMult', m); }
+          else if (action === 'giftDrop') { var gid = 'adm-' + now().toString(36); await S.set('saves/' + uid + '/giftTree/gifts/' + gid, { from: A.user.email || 'admin', at: now(), opened: false, value: 5, emoji: '🎁' }); }
+          else if (action === 'clearFlags') { await S.set('saves/' + uid + '/meta/flags', ''); }
+          n++;
+        } catch (e) { fails++; console.warn('bulk fail', uid, e); }
+      }
+      await logAdmin('bulk.' + action, 'bulk:' + targets.length + ' users', null, { action: action, value: valueRaw, applied: n, failed: fails }, '');
+      toast('Bulk ' + action + ': ' + n + ' applied' + (fails ? ', ' + fails + ' failed' : ''), fails ? 'err' : 'ok', 3600);
+    });
+  }
+
+  /* ══════════════════════════════════════════════════════════════════════
+     5) LIVE WATCH & ANTI-CHEAT
+     ══════════════════════════════════════════════════════════════════════ */
+  function renderSessions() {
+    var saves = A.data.saves || {};
+    var rows = Object.keys(saves).map(function (uid) { var s = saves[uid] || {}; return '<tr><td>' + esc(unameOf(uid)) + '<div class="muted" style="font-size:11px">' + esc(uid) + '</div></td>' +
+      '<td class="num">' + f(s.score) + '</td><td class="num">' + f(s.manualCPSBase) + '</td><td class="num">' + f(s.autoCPSBase) + '</td><td>' + esc(s.currentUniverse || 'home') + '</td><td>' + esc((s.themes && s.themes.equipped) || 'default') + '</td>' +
+      '<td class="num">' + (s.lastClickDelta || 0) + ' ms</td><td>' + esc(s.ip || '—') + '</td><td>' + esc((s.device && s.device.platform) || '—') + '</td><td>' + ago(s.lastSavedAt) + '</td><td>' + ago(s.lastActiveAt) + ' ' + ((now() - (s.lastActiveAt || 0)) < 300000 ? '<span class="pill ok">online</span>' : '') + '</td></tr>'; }).join('');
+    return '<h2 class="secTitle">📡 Live Player Sessions <span class="muted" style="font-size:13px;font-weight:400">— from <code>saves/*</code> (updated every save interval)</span></h2>' +
+      '<div class="tableWrap"><table class="tbl" id="liveTable"><thead><tr><th>Player</th><th class="num">Score</th><th class="num">Manual CPS</th><th class="num">Auto CPS</th><th>Universe</th><th>Theme</th><th class="num">Last click Δ</th><th>IP</th><th>Device</th><th>Last saved</th><th>Active</th></tr></thead><tbody>' + (rows || '<tr><td colspan="11" class="muted">No saves yet.</td></tr>') + '</tbody></table></div>';
+  }
+  function acThresholds() { var ac = (A.data.economy && A.data.economy.anticheat) || {}; return { maxCps: ac.maxCps || 40, maxBurst: ac.maxBurst || 60, autoFlag: ac.autoFlag !== false, autoQuarantine: ac.autoQuarantine === true }; }
+
+  function computeFlags() {
+    var th = acThresholds(); var out = []; var saves = A.data.saves || {};
+    Object.keys(saves).forEach(function (uid) {
+      var s = saves[uid] || {}; if (!s || (A.data.userModeration || {})[uid] && A.data.userModeration[uid].trusted === true) return;
+      var reasons = [];
+      if ((s.peakManualCPS || 0) > th.maxCps) reasons.push('impossible CPS: peak ' + s.peakManualCPS + ' > ' + th.maxCps);
+      if ((s.best10sBurstCPS || 0) > th.maxBurst) reasons.push('burst CPS ' + s.best10sBurstCPS.toFixed(1) + ' > ' + th.maxBurst);
+      if (((s.meta && s.meta.flags) || '').indexOf('robotic') >= 0) reasons.push('robotic interval variance');
+      if ((s.lastActiveAt || 0) > now() + 300000) reasons.push('clock skew: lastActiveAt in the future');
+      if ((s.lastClickDelta || 0) > 0 && s.lastClickDelta < 8) reasons.push('last click delta ' + s.lastClickDelta + ' ms');
+      if (reasons.length) out.push({ uid: uid, name: unameOf(uid), reasons: reasons, save: s });
+    });
+    return out;
+  }
+  function renderFlags() {
+    var th = acThresholds(); var flags = computeFlags();
+    var rows = flags.map(function (fl) { return '<tr><td>' + esc(fl.name) + '<div class="muted" style="font-size:11px">' + esc(fl.uid) + '</div></td><td>' + fl.reasons.map(function (r) { return '<span class="pill danger" style="margin:1px">' + esc(r) + '</span>'; }).join(' ') + '</td><td class="num">' + f(fl.save.score) + '</td>' +
+      '<td><button class="btn small btn-ok" data-flag-clean="' + esc(fl.uid) + '">Mark Clean</button> <button class="btn small btn-danger" data-flag-strip="' + esc(fl.uid) + '">Strip Flagged Score</button> <button class="btn small" data-flag-split="' + esc(fl.uid) + '">Reset PB Split</button> <button class="btn small" data-flag-dq="' + esc(fl.uid) + '">Exclude Leaderboard</button> <button class="btn small" data-flag-to="' + esc(fl.uid) + '">Timeout 1h</button> <button class="btn small btn-danger" data-flag-ban="' + esc(fl.uid) + '">Ban</button></td></tr>'; }).join('');
+    return '<h2 class="secTitle">🚩 Auto-Flag Engine · Review Queue <span class="pill ' + (flags.length ? 'danger' : 'ok') + '">' + flags.length + ' flagged</span></h2>' +
+      '<div class="card"><div class="inline"><div class="field"><label>Max peak manual CPS</label><input type="number" id="acMaxCps" value="' + th.maxCps + '" style="width:110px"></div>' +
+      '<div class="field"><label>Max 10s burst CPS</label><input type="number" id="acMaxBurst" value="' + th.maxBurst + '" style="width:110px"></div>' +
+      '<label class="chk"><input type="checkbox" id="acAutoFlag"' + (th.autoFlag ? ' checked' : '') + '> auto-flag engine</label>' +
+      '<label class="chk"><input type="checkbox" id="acAutoQuarantine"' + (th.autoQuarantine ? ' checked' : '') + '> auto-quarantine (DQ on flag)</label>' +
+      '<button class="btn btn-primary" id="btnSaveAnticheat">Save thresholds</button></div></div>' +
+      '<div class="tableWrap" style="margin-top:10px"><table class="tbl" id="flagQueue"><thead><tr><th>Player</th><th>Reasons</th><th class="num">Score</th><th>Actions</th></tr></thead><tbody>' + (rows || '<tr><td colspan="4" class="muted">Queue is clean. ✅</td></tr>') + '</tbody></table></div>';
+  }
+  async function saveAnticheat() {
+    var e = economyBase(); e.anticheat = { maxCps: M.clampNum($('acMaxCps').value, 1, 1000, 40), maxBurst: M.clampNum($('acMaxBurst').value, 1, 1000, 60), autoFlag: $('acAutoFlag').checked, autoQuarantine: $('acAutoQuarantine').checked }; e.updatedAt = now(); e.updatedBy = A.user.uid;
+    try { await S.set('economy', e); await logAdmin('economy.anticheat', 'economy/anticheat', null, e.anticheat); toast('Anti-cheat thresholds saved', 'ok'); } catch (err) { toast('Failed: ' + (err.code || err.message), 'err'); }
+  }
+  async function flagAction(uid, action) {
+    var sv = saveOf(uid); if (!sv) return;
+    try {
+      if (action === 'clean') { await S.update({ ['saves/' + uid + '/meta/flags']: '', ['saves/' + uid + '/peakManualCPS']: Math.min(sv.peakManualCPS || 0, 15), ['saves/' + uid + '/best10sBurstCPS']: Math.min(sv.best10sBurstCPS || 0, 12) }); await logAdmin('anticheat.clean', 'saves/' + uid, { flags: (sv.meta || {}).flags }, { flags: '' }, '', uid); }
+      else if (action === 'strip') { var cap = M.clampNum(sv.autoCPSBase * 86400 + sv.manualCPSBase * 300, 0, 1e300, 0); var ns = M.normalizeState(JSON.parse(JSON.stringify(sv))); ns.score = Math.min(ns.score, cap); ns.lifetimeScore = Math.min(ns.lifetimeScore, cap); ns.peakManualCPS = 0; ns.best10sBurstCPS = 0; ns.meta.flags = ''; ns.updatedAt = now(); await saveSelectedUserState(uid, ns, 'anticheat.strip', 'stripped flagged score to ' + f(cap)); }
+      else if (action === 'split') { await S.set('saves/' + uid + '/splits', {}); await S.set('saves/' + uid + '/pbScore', 0); await logAdmin('anticheat.resetsplit', 'saves/' + uid + '/splits', sv.splits, {}, '', uid); }
+      else if (action === 'dq') { var b = Object.assign({ uid: uid, name: unameOf(uid).slice(0, 30), score: sv.lifetimeScore || 0, lifetimeScore: sv.lifetimeScore || 0, manualCPS: sv.manualCPSBase || 0, autoCPS: sv.autoCPSBase || 0, stardust: sv.stardust || 0, updatedAt: now(), hidden: false, pinned: false, flagged: false }, (A.data.leaderboard || {})[uid] || {}, { dq: true, reason: 'flagged by anti-cheat' }); await S.set('leaderboard/' + uid, b); await logAdmin('anticheat.dq', 'leaderboard/' + uid, null, { dq: true }, '', uid); }
+      else if (action === 'timeout') { await moderate(uid, { timeoutUntil: now() + 3600000, timeoutReason: 'flagged by anti-cheat' }); }
+      else if (action === 'ban') { await moderate(uid, { banned: true, bannedAt: now(), bannedBy: A.user.uid, banReason: 'flagged by anti-cheat', timeoutUntil: 0 }); }
+      toast('Flag action "' + action + '" applied to ' + unameOf(uid), 'ok');
+    } catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+  }
+  function renderFingerprint() {
+    var saves = A.data.saves || {}; var groups = {};
+    Object.keys(saves).forEach(function (uid) { var s = saves[uid] || {}; var key = (s.ip || 'no-ip') + '|' + ((s.device && s.device.platform) || 'web'); (groups[key] = groups[key] || []).push({ uid: uid, name: unameOf(uid), score: s.lifetimeScore || 0, ip: s.ip || '', ua: (s.device && s.device.ua) || '' }); });
+    var rows = Object.keys(groups).map(function (k) { var parts = k.split('|'); return '<tr><td>' + esc(parts[0]) + '</td><td>' + esc(parts[1]) + '</td><td>' + groups[k].map(function (g) { return '<span class="pill">' + esc(g.name) + ' (' + esc(g.uid) + ')</span>'; }).join(' ') + '</td><td>' + (groups[k].length > 1 ? '<span class="pill danger">shared fingerprint (' + groups[k].length + ')</span>' : '—') + '</td><td>' + esc((groups[k][0].ua || '').slice(0, 80)) + '</td></tr>'; }).join('');
+    var tb = Object.keys(A.data.ipBans || {}).filter(function (k) { return A.data.ipBans[k] && A.data.ipBans[k].deleted !== true; }).map(function (k) { var b = A.data.ipBans[k]; return '<span class="pill danger">' + esc(b.ip) + (b.until ? ' · until ' + dt(b.until) : ' · permanent') + '</span>'; }).join(' ');
+    return '<h2 class="secTitle">🔗 IP / Device Fingerprint Linker</h2><p class="muted">Groups players who share an IP + platform fingerprint (multi-account detection).</p>' +
+      '<div class="tableWrap"><table class="tbl" id="fingerprintTable"><thead><tr><th>IP</th><th>Platform</th><th>Players</th><th>Link</th><th>UA</th></tr></thead><tbody>' + (rows || '<tr><td colspan="5" class="muted">No device data yet.</td></tr>') + '</tbody></table></div>' +
+      '<div class="card" style="margin-top:10px"><b>Active IP bans:</b> ' + (tb || '<span class="muted">none</span>') + '</div>';
+  }
+  function renderLeaderboard() {
+    var lb = A.data.leaderboard || {};
+    var rows = Object.keys(lb).map(function (uid) { var e = lb[uid] || {}; return '<tr><td>' + esc(e.name || unameOf(uid)) + '<div class="muted" style="font-size:11px">' + esc(uid) + '</div></td><td class="num">' + f(e.score) + '</td><td class="num">' + f(e.lifetimeScore) + '</td><td>' + ago(e.updatedAt) + '</td>' +
+      '<td>' + (e.hidden ? '<span class="pill warn">hidden</span> ' : '') + (e.dq ? '<span class="pill danger">DQ</span> ' : '') + (e.pinned ? '<span class="pill info">📌 pinned</span> ' : '') + (e.flagged ? '<span class="pill danger">flagged</span>' : '') + (!e.hidden && !e.dq && !e.flagged && !e.pinned ? '<span class="pill ok">visible</span>' : '') + '</td>' +
+      '<td><button class="btn small" data-lb-hide="' + esc(uid) + '">Hide</button> <button class="btn small" data-lb-restore="' + esc(uid) + '">Restore</button> <button class="btn small btn-danger" data-lb-dq="' + esc(uid) + '">DQ</button> <button class="btn small btn-gold" data-lb-pin="' + esc(uid) + '">Pin official</button></td></tr>'; }).join('');
+    return '<h2 class="secTitle">🏆 Leaderboard Manager</h2><div class="tableWrap"><table class="tbl" id="lbTable"><thead><tr><th>Player</th><th class="num">Score</th><th class="num">Lifetime</th><th>Updated</th><th>State</th><th>Actions</th></tr></thead><tbody>' + (rows || '<tr><td colspan="6" class="muted">Leaderboard is empty.</td></tr>') + '</tbody></table></div>';
+  }
+  async function lbAction(uid, action) {
+    var e = (A.data.leaderboard || {})[uid] || { uid: uid, name: unameOf(uid).slice(0, 30), score: (saveOf(uid) || {}).lifetimeScore || 0, lifetimeScore: (saveOf(uid) || {}).lifetimeScore || 0, manualCPS: 0, autoCPS: 0, stardust: 0, updatedAt: now() };
+    var next = Object.assign({}, e, { updatedAt: now() });
+    if (action === 'hide') next.hidden = true; else if (action === 'restore') { next.hidden = false; next.dq = false; next.flagged = false; next.reason = ''; } else if (action === 'dq') next.dq = true; else if (action === 'pin') { next.pinned = !e.pinned; }
+    try { await S.set('leaderboard/' + uid, next); await logAdmin('leaderboard.' + action, 'leaderboard/' + uid, { hidden: e.hidden, dq: e.dq, pinned: e.pinned }, { hidden: next.hidden, dq: next.dq, pinned: next.pinned }, '', uid); toast('Leaderboard: ' + action + ' → ' + unameOf(uid), 'ok'); } catch (err) { toast('Failed: ' + (err.code || err.message), 'err'); }
+  }
+
+  /* ══════════════════════════════════════════════════════════════════════
+     6) MODERATION / PERMISSIONS / TASKS / LOGS / BACKUP / EXTRAS
+     ══════════════════════════════════════════════════════════════════════ */
+  function modBase(uid) {
+    var m = Object.assign({ banned: false, bannedAt: 0, bannedBy: '', banReason: '', banUntil: 0, timeoutUntil: 0, timeoutAt: 0, timeoutBy: '', timeoutReason: '', shadowBan: false, giftLocked: false, socialLocked: false, slowModeCps: 0, trusted: false, flags: '', restrictions: { disableAutoSave: false, lockShop: false, lockThemes: false, lockExport: false, spectator: false } }, (A.data.userModeration || {})[uid] || {});
+    m.updatedAt = now(); m.updatedBy = A.user.uid; return m;
+  }
+  async function moderate(uid, patch, label) {
+    var before = (A.data.userModeration || {})[uid] || null; var next = Object.assign(modBase(uid), patch);
+    // fill audit fields
+    if (patch.banned === true) { next.bannedAt = now(); next.bannedBy = A.user.uid; }
+    if (patch.timeoutUntil && patch.timeoutUntil > now() && !before || (patch.timeoutUntil > now() && (!before || before.timeoutUntil !== patch.timeoutUntil))) { next.timeoutAt = now(); next.timeoutBy = A.user.uid; }
+    try { await S.set('userModeration/' + uid, next); await logAdmin('moderation.' + (label || 'update'), 'userModeration/' + uid, before ? { banned: before.banned, timeoutUntil: before.timeoutUntil, shadowBan: before.shadowBan, giftLocked: before.giftLocked, socialLocked: before.socialLocked } : null, { banned: next.banned, timeoutUntil: next.timeoutUntil, shadowBan: next.shadowBan, giftLocked: next.giftLocked, socialLocked: next.socialLocked }, '', uid); return true; }
+    catch (e) { toast('Failed: ' + (e.code || e.message), 'err', 3600); return false; }
+  }
+  function renderModeration() {
+    var uid = A.selectedUid || '';
+    var userOpts = '<option value="">— select user —</option>' + usersArr().map(function (u) { return '<option value="' + esc(u.uid) + '"' + (u.uid === uid ? ' selected' : '') + '>' + esc((u.displayName || '') + ' · ' + (u.email || '') + ' (' + u.uid + ')') + '</option>'; }).join('');
+    var mod = uid ? modBase(uid) : {};
+    var isAdminTarget = uid && roleOf(uid) === 'admin';
+    var uidRows = Object.keys(A.data.userModeration || {}).map(function (k) { var m = A.data.userModeration[k]; if (!m) return ''; return '<tr><td>' + esc(unameOf(k)) + '<div class="muted" style="font-size:11px">' + esc(k) + '</div></td><td>' + (m.banned ? '<span class="pill danger">banned</span>' : '') + ' ' + (m.timeoutUntil > now() ? '<span class="pill warn">timeout ' + Big.fmtClock(m.timeoutUntil - now()) + '</span>' : '') + ' ' + (m.shadowBan ? '<span class="pill warn">shadow</span>' : '') + ' ' + (m.giftLocked ? '<span class="pill">gift lock</span>' : '') + ' ' + (m.socialLocked ? '<span class="pill">social lock</span>' : '') + ' ' + (m.trusted ? '<span class="pill ok">trusted</span>' : '') + '</td><td>' + dt(m.updatedAt) + '</td></tr>'; }).join('');
+    var ipRows = Object.keys(A.data.ipBans || {}).map(function (k) { var b = A.data.ipBans[k]; if (!b || b.deleted === true) return ''; return '<tr><td>' + esc(b.ip) + '</td><td>' + (b.banned ? '<span class="pill danger">banned</span>' : '<span class="pill">lifted</span>') + '</td><td>' + (b.until ? dt(b.until) : 'permanent') + '</td><td>' + esc(b.reason || '') + '</td><td><button class="btn small btn-ok" data-ip-lift="' + esc(k) + '">Lift (soft)</button></td></tr>'; }).join('');
+    return '<h2 class="secTitle">🚫 Moderation — UID Bans &amp; IP Bans</h2><div class="grid cols-2">' +
+      '<div class="card"><h3 class="subTitle" style="margin-top:0">UID moderation</h3><div class="field"><label>Target user</label><select id="modUID">' + userOpts + '</select></div>' +
+      (isAdminTarget ? '<p class="msg">🛡️ Anti-lockout guard: this target is an <b>admin</b> — ban / timeout / wipe are blocked by rules and UI.</p>' : '') +
+      '<div class="field"><label>Ban reason</label><input type="text" id="modBanReason" maxlength="200" value="' + esc(mod.banReason || '') + '"></div>' +
+      '<div class="rowBtns"><button class="btn btn-danger" id="btnBanUID"' + (isAdminTarget ? ' disabled' : '') + '>🚫 Ban UID</button><button class="btn btn-ok" id="btnUnbanUID">Unban</button></div>' +
+      '<div class="inline" style="margin-top:8px"><div class="field"><label>Timeout (minutes)</label><input type="number" id="modTimeoutMin" value="60" min="1" max="100000"></div><div class="field"><label>Reason</label><input type="text" id="modTimeoutReason" maxlength="200"></div><button class="btn" id="btnTimeoutUID"' + (isAdminTarget ? ' disabled' : '') + '>⏱️ Timeout</button><button class="btn" id="btnClearTimeout">Clear timeout</button></div>' +
+      '<h4 class="subSub">Modes</h4><div style="display:flex;gap:12px;flex-wrap:wrap"><label class="chk"><input type="checkbox" id="chkShadowBan"' + (mod.shadowBan ? ' checked' : '') + '> Shadow-Ban (excluded from public views)</label>' +
+      '<label class="chk"><input type="checkbox" id="chkGiftLocked"' + (mod.giftLocked ? ' checked' : '') + '> Gift Lock</label><label class="chk"><input type="checkbox" id="chkSocialLocked"' + (mod.socialLocked ? ' checked' : '') + '> Social Lock</label>' +
+      '<label class="chk"><input type="checkbox" id="chkTrusted"' + (mod.trusted ? ' checked' : '') + '> Trusted (whitelist — never flagged)</label></div>' +
+      '<div class="inline" style="margin-top:8px"><div class="field"><label>Silent rate-limit — Slow Mode max CPS cap (0 = off)</label><input type="number" id="modSlowCps" value="' + (mod.slowModeCps || 0) + '" min="0" max="1000"></div><button class="btn" id="btnSaveModFlags">Save moderation flags</button></div></div>' +
+      '<div class="card"><h3 class="subTitle" style="margin-top:0">IP bans</h3><div class="inline"><div class="field"><label>IP address</label><input type="text" id="ipInput" placeholder="203.0.113.7"></div><div class="field"><label>Minutes (0 = permanent)</label><input type="number" id="ipMinutes" value="1440" min="0"></div><div class="field"><label>Reason</label><input type="text" id="ipReason" maxlength="200"></div><button class="btn btn-danger" id="btnBanIP">Ban IP</button></div>' +
+      '<div class="tableWrap" style="margin-top:10px"><table class="tbl"><thead><tr><th>IP</th><th>State</th><th>Until</th><th>Reason</th><th></th></tr></thead><tbody>' + (ipRows || '<tr><td colspan="5" class="muted">No IP bans.</td></tr>') + '</tbody></table></div>' +
+      '<h4 class="subSub">Moderated users</h4><div class="tableWrap" style="max-height:240px"><table class="tbl"><thead><tr><th>User</th><th>State</th><th>Updated</th></tr></thead><tbody>' + (uidRows || '<tr><td colspan="3" class="muted">None.</td></tr>') + '</tbody></table></div></div></div>';
+  }
+  async function banIP() {
+    var ip = ($('ipInput').value || '').trim(); if (!/^[0-9a-fA-F:.]+$/.test(ip)) { toast('Invalid IP', 'err'); return; }
+    var key = ip.replace(/\./g, '-'); var mins = Number($('ipMinutes').value) || 0;
+    var rec = { ip: ip, banned: true, until: mins > 0 ? now() + mins * 60000 : 0, reason: ($('ipReason').value || '').slice(0, 200), at: now(), by: A.user.uid, deleted: false };
+    try { await S.set('ipBans/' + key, rec); await logAdmin('ipban.add', 'ipBans/' + key, null, { ip: ip, until: rec.until }, '', ''); toast('IP banned: ' + ip, 'ok'); } catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+  }
+  async function liftIP(key) {
+    var b = (A.data.ipBans || {})[key]; if (!b) return;
+    try { await S.set('ipBans/' + key, Object.assign({}, b, { banned: false, deleted: true, at: now(), by: A.user.uid })); await logAdmin('ipban.lift', 'ipBans/' + key, { banned: true }, { banned: false, deleted: true }); toast('IP ban lifted', 'ok'); } catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+  }
+  async function saveModFlags() {
+    var uid = $('modUID') ? $('modUID').value : ''; if (!uid) { toast('Pick a user', 'err'); return; }
+    await moderate(uid, { shadowBan: $('chkShadowBan').checked, giftLocked: $('chkGiftLocked').checked, socialLocked: $('chkSocialLocked').checked, trusted: $('chkTrusted').checked, slowModeCps: M.clampNum($('modSlowCps').value, 0, 1000, 0) }, 'flags');
+    toast('Moderation flags saved', 'ok');
+  }
+
+  function renderPermissions() {
+    var p = A.data.permissions || null;
+    var matrix = { admin: {}, subadmin: {}, user: {} };
+    ['admin', 'subadmin', 'user'].forEach(function (r) { PERM_KEYS.forEach(function (k) { matrix[r][k] = p && p[r] ? p[r][k] === true : false; }); });
+    var rows = PERM_KEYS.map(function (k) {
+      return '<tr><td><code>' + k + '</code></td>' + ['admin', 'subadmin', 'user'].map(function (r) { return '<td style="text-align:center"><input type="checkbox" data-perm-role="' + r + '" data-perm-key="' + k + '"' + (matrix[r][k] ? ' checked' : '') + '></td>'; }).join('') + '</tr>';
+    }).join('');
+    return '<h2 class="secTitle">🔐 Permission Matrix <span class="muted" style="font-size:12.5px;font-weight:400">admin &gt; subadmin &gt; user · saving requires re-auth</span></h2>' +
+      '<div class="card"><p class="muted" style="font-size:12.5px">Sub-admin defaults to <b>all false</b>. Note: database rules give <b>zero</b> admin-path access to subadmin / user regardless of these flags (defence in depth) — the matrix documents intent and future delegation.</p>' +
+      '<div class="rowBtns"><button class="btn small" id="btnPermSubOff">Subadmin: all OFF (default)</button><button class="btn small" id="btnPermSubOn">Subadmin: all ON</button><button class="btn small" id="btnPermAdminAll">Admin: all ON</button><button class="btn btn-primary" id="btnSavePermissions">💾 Save permissions (re-auth)</button></div>' +
+      '<div class="tableWrap" style="margin-top:10px"><table class="tbl" id="permTable"><thead><tr><th>Permission key</th><th style="text-align:center">admin</th><th style="text-align:center">subadmin</th><th style="text-align:center">user</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
+  }
+  function setPermChecks(role, val) { Array.prototype.forEach.call(document.querySelectorAll('[data-perm-role="' + role + '"]'), function (el) { el.checked = val; }); }
+  async function savePermissions() {
+    var matrix = { admin: {}, subadmin: {}, user: {} };
+    Array.prototype.forEach.call(document.querySelectorAll('[data-perm-role]'), function (el) { matrix[el.getAttribute('data-perm-role')][el.getAttribute('data-perm-key')] = !!el.checked; });
+    await withReauth('Save permission matrix', async function () {
+      var before = A.data.permissions || null;
+      try { await S.set('permissions', matrix); await logAdmin('permissions.save', 'permissions', before, matrix); toast('Permission matrix saved', 'ok'); } catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+    });
+  }
+
+  function renderTaskManager() {
+    var cts = Object.keys(A.data.customTasks || {}).map(function (k) { var t = A.data.customTasks[k]; t._id = k; return t; }).filter(function (t) { return t && t.deleted !== true; });
+    var rows = cts.map(function (t) {
+      return '<tr><td>' + esc(t.icon || '') + ' ' + esc(t.name) + '<div class="muted" style="font-size:11px">' + esc(t.id) + ' · ' + esc(t.kind) + '</div></td><td class="num">' + f(t.target) + '</td><td>' + esc(t.rewardType) + ' ' + f(t.rewardValue) + '</td>' +
+        '<td>' + (t.active ? '<span class="pill ok">active</span>' : '<span class="pill">inactive</span>') + (t.verifiedUid ? ' <span class="pill info">verified: ' + esc(unameOf(t.verifiedUid)) + ' @ ' + f(t.verifiedScore) + '</span>' : '') + '</td>' +
+        '<td><button class="btn small" data-ct-toggle="' + esc(t._id) + '">' + (t.active ? 'Disable' : 'Enable') + '</button> ' + (t.kind === 'tournament' ? '<button class="btn small btn-gold" data-ct-verify="' + esc(t._id) + '">Verify result…</button> ' : '') + '<button class="btn small btn-danger" data-ct-retire="' + esc(t._id) + '">Retire</button></td></tr>';
+    }).join('');
+    var staticRows = window.TASKS.map(function (tk) { return '<tr><td>' + tk.icon + ' ' + esc(tk.en) + '</td><td>' + esc(tk.category) + '</td><td>' + esc(tk.goalType) + ' ' + f(tk.goalValue) + '</td><td>' + esc(rewardTxt(tk.rewardType, tk.rewardValue)) + '</td></tr>'; }).join('');
+    return '<h2 class="secTitle">📜 Task &amp; Tournament Manager</h2><div class="grid cols-2">' +
+      '<div class="card"><h3 class="subTitle" style="margin-top:0">Create admin task (<code>customTasks</code>)</h3>' +
+      '<div class="inline"><div class="field" style="flex:0 0 60px"><label>Icon</label><input type="text" id="ctIcon" value="🏁" maxlength="8" style="width:52px"></div><div class="field" style="flex:1"><label>Name</label><input type="text" id="ctName" maxlength="60"></div><div class="field"><label>Kind</label><select id="ctKind"><option value="custom">custom</option><option value="tournament">tournament</option></select></div></div>' +
+      '<div class="field"><label>Description</label><input type="text" id="ctDesc" maxlength="200"></div>' +
+      '<div class="inline"><div class="field"><label>Target score</label><input type="text" id="ctTarget" value="1000000"></div><div class="field"><label>Reward type</label><select id="ctRewardType"><option>score</option><option>stardust</option><option>eventCurrency</option><option>cps_bonus</option></select></div><div class="field"><label>Reward value</label><input type="text" id="ctRewardVal" value="10000"></div></div>' +
+      '<div class="rowBtns"><button class="btn btn-primary" id="btnCreateTask">Create task</button></div>' +
+      '<div class="tableWrap" style="margin-top:10px;max-height:260px"><table class="tbl"><thead><tr><th>Task</th><th class="num">Target</th><th>Reward</th><th>State</th><th>Actions</th></tr></thead><tbody>' + (rows || '<tr><td colspan="5" class="muted">No admin tasks yet.</td></tr>') + '</tbody></table></div></div>' +
+      '<div class="card"><h3 class="subTitle" style="margin-top:0">Built-in tasks (code-defined, read-only reference)</h3><div class="tableWrap" style="max-height:420px"><table class="tbl"><thead><tr><th>Task</th><th>Category</th><th>Goal</th><th>Reward</th></tr></thead><tbody>' + staticRows + '</tbody></table></div></div></div>';
+  }
+  function rewardTxt(type, value) { if (type === 'score') return '+' + f(value) + ' pts'; if (type === 'stardust') return '+' + f(value) + ' ✨'; if (type === 'eventCurrency') return '+' + value + ' 🍬'; if (type === 'cps_bonus') return '+' + Math.round(value * 100) + '% CPS'; if (type === 'theme') return 'theme'; return String(value); }
+  async function createCustomTask() {
+    var name = $('ctName').value.trim(); if (!name) { toast('Name required', 'err'); return; }
+    var id = 'task-' + now().toString(36); var kind = $('ctKind').value; var target = M.clampNum($('ctTarget').value, 0, 1e300, 0); var rv = M.clampNum($('ctRewardVal').value, 0, 1e12, 0);
+    if ($('ctRewardType').value === 'cps_bonus') rv = Math.min(rv, 1); // fraction
+    var rec = { id: id, name: name.slice(0, 60), description: ($('ctDesc').value || '').slice(0, 200), icon: ($('ctIcon').value || '🏁').slice(0, 8), kind: kind, target: target, rewardType: $('ctRewardType').value, rewardValue: rv, active: true, updatedAt: now(), updatedBy: A.user.uid, deleted: false };
+    try { await S.set('customTasks/' + id, rec); await logAdmin('task.create', 'customTasks/' + id, null, { name: rec.name, kind: kind, target: target }, '', ''); toast('Task created: ' + rec.name, 'ok'); $('ctName').value = ''; } catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+  }
+  async function ctAction(id, action) {
+    var t = (A.data.customTasks || {})[id]; if (!t) return; var next = Object.assign({}, t, { updatedAt: now(), updatedBy: A.user.uid }); delete next._id;
+    if (action === 'toggle') next.active = !t.active; else if (action === 'retire') { next.active = false; next.deleted = true; }
+    else if (action === 'verify') {
+      var uid = prompt('Verify tournament result for which UID? (verified score will be their lifetime score)'); if (!uid) return;
+      var sv = saveOf(uid) || {}; next.verifiedUid = uid; next.verifiedScore = sv.lifetimeScore || 0; next.verifiedAt = now(); next.kind = 'tournament';
+    }
+    try { await S.set('customTasks/' + id, next); await logAdmin('task.' + action, 'customTasks/' + id, null, { active: next.active, deleted: next.deleted, verifiedUid: next.verifiedUid || '' }, '', ''); toast('Task updated', 'ok'); } catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+  }
+
+  function renderAudit() {
+    var logs = Object.keys(A.data.adminLogs || {}).map(function (k) { var l = A.data.adminLogs[k]; l._key = k; return l; }).filter(Boolean).sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
+    if (A.auditSearch) { var q = A.auditSearch.toLowerCase(); logs = logs.filter(function (l) { return ((l.action || '') + ' ' + (l.actorEmail || '') + ' ' + (l.target || '') + ' ' + (l.note || '')).toLowerCase().indexOf(q) >= 0; }); }
+    var rows = logs.slice(0, 120).map(function (l) {
+      var open = !!A.openDiffs[l._key];
+      return '<div class="auditRow" data-log="' + esc(l._key) + '"><div class="aHead"><span class="pill">' + dt(l.at) + '</span><span class="aAction">' + esc(l.action) + '</span><span class="muted">by ' + esc(l.actorEmail || l.actorUid) + ' (' + esc(l.actorRole) + ')</span><span class="muted">→ ' + esc(l.target || '') + '</span>' +
+        (l.note ? '<span class="pill info">' + esc(l.note) + '</span>' : '') +
+        '<span style="margin-left:auto"><button class="btn small" data-audit-diff="' + esc(l._key) + '">' + (open ? 'Hide diff' : 'View before → after diff') + '</button></span></div>' +
+        (open ? '<div class="aBody"><div class="diffBox"><div class="diffBefore"><b>BEFORE</b>\n' + esc(prettyJson(l.before)) + '</div><div class="diffAfter"><b>AFTER</b>\n' + esc(prettyJson(l.after)) + '</div></div></div>' : '') + '</div>';
+    }).join('');
+    // NOTE: append-only. There is intentionally NO rollback button (feature 10-3 excluded).
+    return '<h2 class="secTitle">📋 Audit Logs — <code>adminLogs</code> <span class="pill ok">append-only</span></h2>' +
+      '<div class="card"><div class="inline"><div class="field" style="min-width:240px"><label>Search</label><input type="text" id="auditSearch" value="' + esc(A.auditSearch) + '" placeholder="action / actor / target / note"></div>' +
+      '<button class="btn" id="btnAuditCsv">⬇ Export CSV</button><span class="muted" style="font-size:12.5px">Sequential before → after diff viewer. Entries are permanent: append-only, never overwritten or deleted.</span></div></div>' +
+      '<div id="auditTable" style="margin-top:10px">' + (rows || '<p class="muted">No audit entries yet.</p>') + '</div>';
+  }
+  function prettyJson(s) { if (s === undefined || s === null || s === '') return '—'; try { return JSON.stringify(JSON.parse(s), null, 1); } catch (e) { return String(s); } }
+  function exportAuditCsv() {
+    var logs = Object.keys(A.data.adminLogs || {}).map(function (k) { return A.data.adminLogs[k]; }).filter(Boolean).sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
+    return downloadCsv('clicker-adminlogs.csv', ['at', 'action', 'actorUid', 'actorEmail', 'actorRole', 'target', 'targetUid', 'before', 'after', 'note'], logs.map(function (l) { return [l.at ? new Date(l.at).toISOString() : '', l.action, l.actorUid, l.actorEmail, l.actorRole, l.target, l.targetUid || '', l.before, l.after, l.note || '']; }));
+  }
+  function renderAccess() {
+    var logs = Object.keys(A.data.accessLogs || {}).map(function (k) { var l = A.data.accessLogs[k]; l._key = k; return l; }).filter(Boolean).sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
+    if (A.accessSearch) { var q = A.accessSearch.toLowerCase(); logs = logs.filter(function (l) { return ((l.type || '') + ' ' + (l.actorEmail || '') + ' ' + (l.detail || '') + ' ' + (l.ip || '')).toLowerCase().indexOf(q) >= 0; }); }
+    var rows = logs.slice(0, 150).map(function (l) { return '<tr><td>' + dt(l.at) + '</td><td>' + esc(l.actorEmail || l.actorUid) + '</td><td>' + esc(l.actorRole) + '</td><td><span class="pill ' + (/fail|denied|ban/.test(l.type) ? 'danger' : '') + '">' + esc(l.type) + '</span></td><td>' + esc(l.detail || '') + '</td><td>' + esc(l.ip || '') + '</td><td>' + esc(l.device || '') + '</td></tr>'; }).join('');
+    return '<h2 class="secTitle">📈 Access &amp; Anti-Cheat Logs — <code>accessLogs</code> <span class="pill ok">append-only</span></h2>' +
+      '<div class="card"><div class="inline"><div class="field" style="min-width:240px"><label>Search</label><input type="text" id="accessSearch" value="' + esc(A.accessSearch) + '" placeholder="type / email / detail / ip"></div><button class="btn" id="btnAccessCsv">⬇ Export CSV</button></div></div>' +
+      '<div class="tableWrap" style="margin-top:10px"><table class="tbl" id="accessTable"><thead><tr><th>When</th><th>User</th><th>Role</th><th>Type</th><th>Detail</th><th>IP</th><th>Device</th></tr></thead><tbody>' + (rows || '<tr><td colspan="7" class="muted">No access log entries.</td></tr>') + '</tbody></table></div>';
+  }
+  function exportAccessCsv() {
+    var logs = Object.keys(A.data.accessLogs || {}).map(function (k) { return A.data.accessLogs[k]; }).filter(Boolean).sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
+    return downloadCsv('clicker-accesslogs.csv', ['at', 'type', 'actorUid', 'actorEmail', 'actorRole', 'detail', 'ip', 'device'], logs.map(function (l) { return [l.at ? new Date(l.at).toISOString() : '', l.type, l.actorUid, l.actorEmail, l.actorRole, l.detail, l.ip || '', l.device || '']; }));
+  }
+
+  function renderBackup() {
+    var macros = Object.keys(A.data.macros || {}).map(function (k) { var m = A.data.macros[k]; m._id = k; return m; }).filter(function (m) { return m && m.deleted !== true; });
+    var snaps = []; Object.keys(A.data.saveSnapshots || {}).forEach(function (uid) { Object.keys(A.data.saveSnapshots[uid] || {}).forEach(function (sid) { var sn = A.data.saveSnapshots[uid][sid]; if (sn && sn.deleted !== true) snaps.push({ uid: uid, sid: sid, reason: sn.reason, createdAt: sn.createdAt, size: (sn.data || '').length }); }); });
+    snaps.sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
+    var cfgOpts = '<option value="">— select config snapshot —</option>' + macros.filter(function (m) { return m.id && m.id.indexOf('cfg-') === 0; }).map(function (m) { return '<option value="' + esc(m._id) + '">' + esc(m.name) + ' · ' + dt(m.createdAt) + '</option>'; }).join('');
+    return '<h2 class="secTitle">💾 Backup · Config Soft-Restore</h2><div class="grid cols-2">' +
+      '<div class="card"><h3 class="subTitle" style="margin-top:0">Full sanitized JSON backup</h3><p class="muted" style="font-size:12.5px">Exports config + catalog + moderation flags + leaderboard (no auth secrets; emails masked).</p>' +
+      '<div class="rowBtns"><button class="btn btn-primary" id="btnExportBackup">Generate backup JSON</button><button class="btn" id="btnDownloadBackup">⬇ Download .json</button></div>' +
+      '<textarea id="backupOut" rows="9" readonly style="margin-top:8px;font-size:11px">' + esc(A.configSnap || '') + '</textarea>' +
+      '<h4 class="subSub">Config snapshot (settings + economy)</h4><div class="rowBtns"><button class="btn btn-ok" id="btnSaveConfigSnapshot">📸 Save config snapshot</button></div>' +
+      '<div class="inline" style="margin-top:8px"><div class="field" style="min-width:240px"><label>Restore config from snapshot</label><select id="restoreConfigSelect">' + cfgOpts + '</select></div><button class="btn btn-danger" id="btnRestoreConfig">Restore (re-auth)</button></div>' +
+      '<p class="muted" style="font-size:12px">Soft-restore: replaces <code>settings</code> + <code>economy</code> with the snapshot values (never deletes records; a snapshot of the current config is taken first).</p></div>' +
+      '<div class="card"><h3 class="subTitle" style="margin-top:0">Save snapshots (' + snaps.length + ')</h3><div class="tableWrap" style="max-height:420px"><table class="tbl"><thead><tr><th>User</th><th>Reason</th><th>When</th><th class="num">Size</th></tr></thead><tbody>' +
+      (snaps.slice(0, 80).map(function (s) { return '<tr><td>' + esc(unameOf(s.uid)) + '</td><td>' + esc(s.reason) + '</td><td>' + dt(s.createdAt) + '</td><td class="num">' + s.size + ' B</td></tr>'; }).join('') || '<tr><td colspan="4" class="muted">No snapshots yet.</td></tr>') + '</tbody></table></div></div></div>';
+  }
+  function sanitizeBackup() {
+    var d = A.data; var emails = {}; Object.keys(d.saves || {}).forEach(function (uid) { emails[uid] = 'user-' + uid.slice(-4); });
+    var usersSan = usersArr().map(function (u) { return { uid: u.uid, name: u.displayName || '', role: roleOf(u.uid), status: u.status, createdAt: u.createdAt }; });
+    return JSON.stringify({ fmt: 'CLICKER_ADMIN_BACKUP', at: now(), settings: d.settings || {}, economy: d.economy || {}, permissions: d.permissions || null, roles: d.roles || {}, users: usersSan, customItems: d.customItems || {}, customTasks: d.customTasks || {}, macros: d.macros || {}, scheduledJobs: d.scheduledJobs || {}, userModeration: d.userModeration || {}, ipBans: d.ipBans || {}, leaderboard: d.leaderboard || {}, adminMemo: d.adminMemo || {} }, null, 1);
+  }
+  async function saveConfigSnapshot() {
+    var id = 'cfg-' + now().toString(36);
+    var rec = { id: id, name: 'Config snapshot ' + new Date().toLocaleString(), description: 'settings + economy', data: JSON.stringify({ settings: A.data.settings || {}, economy: A.data.economy || {} }).slice(0, 4000), createdAt: now(), createdBy: A.user.uid, updatedAt: now(), deleted: false };
+    try { await S.set('macros/' + id, rec); await logAdmin('config.snapshot', 'macros/' + id, null, { name: rec.name }); toast('Config snapshot saved', 'ok'); } catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+  }
+  async function restoreConfig() {
+    var id = $('restoreConfigSelect').value; var m = (A.data.macros || {})[id]; if (!m) { toast('Pick a config snapshot', 'err'); return; }
+    var data; try { data = JSON.parse(m.data); } catch (e) { toast('Snapshot corrupt', 'err'); return; }
+    await withReauth('Restore settings + economy from ' + m.name, async function () {
+      var st = Object.assign({}, data.settings || A.data.settings || {}); var ec = Object.assign({}, data.economy || A.data.economy || {});
+      st.updatedAt = now(); st.updatedBy = A.user.uid; ec.updatedAt = now(); ec.updatedBy = A.user.uid;
+      var l = logRec('config.restore', 'macros/' + id, { settings: A.data.settings || {}, economy: A.data.economy || {} }, { settings: st, economy: ec });
+      try { await S.update({ settings: st, economy: ec, ['adminLogs/' + l.key]: l.rec }); toast('Config soft-restored from snapshot', 'ok'); } catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+    });
+  }
+
+  function renderExtras() {
+    var opts = usersArr().map(function (u) { return '<option value="' + esc(u.uid) + '">' + esc((u.displayName || '') + ' · ' + (u.email || '') + ' (' + u.uid + ')') + '</option>'; }).join('');
+    var imp = A.impersonateUid ? saveOf(A.impersonateUid) : null;
+    var impHtml = '';
+    if (A.impersonateUid) {
+      if (!imp) impHtml = '<p class="muted">No save for this user.</p>';
+      else impHtml = '<div class="grid cols-4">' + kpiCard('Score', f(imp.score), 'lifetime ' + f(imp.lifetimeScore)) + kpiCard('Auto CPS', f(imp.autoCPSBase), 'manual ' + f(imp.manualCPSBase)) + kpiCard('Stardust', f(imp.stardust), 'prestiges ' + (imp.prestiges || 0)) + kpiCard('Owned items', String(Object.keys(imp.owned || {}).length), 'epics ' + Object.keys(imp.epics || {}).length + '/9') + '</div>' +
+        '<p class="muted" style="font-size:12px;margin-top:8px">READ-ONLY preview as ' + esc(unameOf(A.impersonateUid)) + ' — nothing can be changed from this view.</p>';
+    }
+    var rh = A.ruleHealth;
+    var rhHtml = rh ? ('<div class="card" style="background:var(--bg2);margin-top:8px"><div class="kv">File: <code>database.rules.json</code><br>Size: <b>' + rh.size + '</b> bytes (limit 262,144)<br>SHA-256 (fetched): <code style="word-break:break-all">' + esc(rh.actual) + '</code><br>SHA-256 (expected in rules-hash.js): <code style="word-break:break-all">' + esc(rh.expected) + '</code><br>Match: <b style="color:' + (rh.match ? 'var(--ok)' : 'var(--danger)') + '">' + (rh.match ? '✓ MATCH' : '✗ MISMATCH — published rules differ from this build') + '</b>' +
+      '<ul style="margin:6px 0 0 18px">' + rh.checks.map(function (c) { return '<li>' + (c.ok ? '✅' : '❌') + ' ' + esc(c.name) + '</li>'; }).join('') + '</ul></div>' +
+      (rh.match ? '' : '<p class="muted" style="font-size:12px">If this site is served from GitHub Pages, the file in the repo matches <code>rules-hash.js</code>. A mismatch means the build and the rules file are out of sync — re-run <code>scripts/build_rules.py</code> and redeploy.</p>') + '</div>') : '<p class="muted">Run the check to fetch database.rules.json and compare its SHA-256 against rules-hash.js.</p>';
+    return '<h2 class="secTitle">👑 Head-Admin Exclusive Extras</h2><div class="grid cols-2">' +
+      '<div class="card"><h3 class="subTitle" style="margin-top:0">👁️ Impersonate / Preview-as-User <span class="pill">read-only</span></h3>' +
+      '<div class="inline"><div class="field" style="min-width:280px"><label>Preview which user?</label><select id="impersonateUid">' + opts + '</select></div><button class="btn btn-primary" id="btnImpersonate">Preview (read-only)</button></div>' + impHtml + '</div>' +
+      '<div class="card"><h3 class="subTitle" style="margin-top:0">🧪 Custom Test Sandbox <span class="pill">no DB writes</span></h3>' +
+      '<div class="inline"><div class="field"><label>Base manual CPS</label><input type="number" id="sbManual" value="10"></div><div class="field"><label>Base auto CPS</label><input type="number" id="sbAuto" value="1000"></div><div class="field"><label>Theme +%</label><input type="number" id="sbTheme" value="20"></div><div class="field"><label>Epics unlocked</label><input type="number" id="sbEpics" value="0" min="0" max="9"></div><div class="field"><label>Prestiges</label><input type="number" id="sbPrestige" value="0" min="0"></div><button class="btn btn-gold" id="btnSandbox">Simulate</button></div>' +
+      '<div id="sandboxOut" class="muted" style="margin-top:8px;font-size:12.5px">' + (A.sandboxOut || 'Nothing yet.') + '</div></div>' +
+      '<div class="card" style="grid-column:1/-1"><h3 class="subTitle" style="margin-top:0">🩺 Rule Health Check (SHA-256)</h3>' + rhHtml +
+      '<div class="rowBtns"><button class="btn btn-primary" id="btnRuleHealth">Run rule health check</button></div></div></div>';
+  }
+  async function ruleHealthCheck() {
+    try {
+      var res = await fetch('../database.rules.json?ts=' + now(), { cache: 'no-store' });
+      var text = await res.text(); var bytes = new TextEncoder().encode(text);
+      var buf = await crypto.subtle.digest('SHA-256', bytes);
+      var hex = Array.prototype.map.call(new Uint8Array(buf), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+      var expected = window.CLICKER_RULES_SHA256 || '';
+      var rules; try { rules = JSON.parse(text).rules; } catch (e) { rules = null; }
+      var plain = JSON.stringify(rules || {});
+      var checks = [
+        { name: 'rules object parses, size ' + bytes.length + ' B < 256 KiB', ok: !!rules && bytes.length < 262144 },
+        { name: 'roles/{uid}.write === false (Console only)', ok: !!(rules && rules.roles && rules.roles.$uid && rules.roles.$uid['.write'] === false) },
+        { name: 'no literal .write: true anywhere', ok: plain.indexOf('".write":true') < 0 },
+        { name: 'root .read is ADMIN-only', ok: !!(rules && typeof rules['.read'] === 'string' && rules['.read'].indexOf("'admin'") >= 0) },
+        { name: 'admin bypass expression present', ok: plain.indexOf("root.child('roles').child(auth.uid).val() === 'admin'") >= 0 },
+        { name: 'saves/$uid write requires newData.exists() (soft-delete only)', ok: !!(rules && rules.saves && rules.saves.$uid && String(rules.saves.$uid['.write']).indexOf('newData.exists()') >= 0) },
+        { name: 'adminLogs append-only (!data.exists())', ok: !!(rules && rules.adminLogs && rules.adminLogs.$logId && String(rules.adminLogs.$logId['.write']).indexOf('!data.exists()') >= 0) },
+        { name: 'settings/saveIntervalSec bounds 10..3600', ok: />= 10\)\).*<= 3600/s.test(String(rules && rules.settings && rules.settings.saveIntervalSec && rules.settings.saveIntervalSec['.validate'])) },
+        { name: 'customItems read hides draft (mode === sale/assigned)', ok: !!(rules && rules.customItems && rules.customItems.$customId && String(rules.customItems.$customId['.read']).indexOf("'sale'") >= 0) },
+        { name: 'rules-hash.js SHA-256 matches fetched file', ok: expected === hex }
+      ];
+      A.ruleHealth = { size: bytes.length, actual: hex, expected: expected, match: expected === hex, checks: checks };
+      A.holdRenderUntil = 0; queueRender();
+    } catch (e) { toast('Rule health check failed: ' + e.message, 'err'); }
+  }
+  function runSandbox() {
+    var st = M.defaultState(); var n = M.clampi($('sbEpics').value, 0, 9, 0);
+    window.EPICS.slice(0, n).forEach(function (e) { st.epics[e.id] = 1; });
+    st.prestiges = M.clampi($('sbPrestige').value, 0, 100000, 0);
+    var manual = M.clampNum($('sbManual').value, 0, 1e15, 10), auto = M.clampNum($('sbAuto').value, 0, 1e15, 1000), themePct = M.clampNum($('sbTheme').value, 0, 1000, 0);
+    st.themes.owned['admin-gold'] = true; st.themes.equipped = 'admin-gold';
+    var ctx = { economy: { themeBonus: { 'admin-gold': themePct / 100 } }, custom: [], customTasks: null, now: now(), feverActive: false };
+    // synthetic: emulate base cps via one owned item? computeDerived needs items; use personalGlobalMult path instead: just compose multipliers
+    st.owned = {}; // no items — compute factors via derived
+    var d = M.computeDerived(st, ctx);
+    st.personalManualMult = 1; st.personalGlobalMult = 1;
+    var finalManual = manual * d.itemMult * d.epicMult * d.themeMult * d.taskMult * d.prestigeMult * d.resonance;
+    var finalAuto = auto * d.itemMult * d.epicMult * d.themeMult * d.taskMult * d.prestigeMult * d.resonance;
+    A.sandboxOut = '<div class="grid cols-4">' + kpiCard('Effective manual CPS', f(finalManual), 'base ' + f(manual)) + kpiCard('Effective auto CPS', f(finalAuto), 'base ' + f(auto)) + kpiCard('Multiplier stack', '×' + f(d.epicMult * d.themeMult * d.taskMult * d.prestigeMult * d.resonance), 'epic × theme × task × prestige × resonance') + kpiCard('1h idle total', f(finalAuto * 3600), 'sandbox only') + '</div>';
+    A.holdRenderUntil = 0; queueRender();
+  }
+  function renderImpersonate() {
+    A.impersonateUid = $('impersonateUid').value; A.holdRenderUntil = 0; queueRender();
+  }
+
+  /* ══════════════════════════════════════════════════════════════════════
+     WIRING
+     ══════════════════════════════════════════════════════════════════════ */
+  function bindGlobal() {
+    $('gateSignIn').onclick = async function () {
+      var e = $('gateEmail').value.trim(), p = $('gatePassword').value; if (!e || !p) return;
+      $('gateError').classList.add('hidden');
+      try { await S.signIn(e, p); } catch (err) { $('gateError').classList.remove('hidden'); $('gateError').textContent = 'Sign-in failed: ' + (err.code || err.message); }
+    };
+    $('gateSignOut').onclick = function () { S.signOut(); };
+    $('gateSignOutWrap').querySelector('button').onclick = function () { S.signOut(); };
+    $('btnAdminSignOut').onclick = function () { S.signOut(); };
+    $('adminModalClose').onclick = closeAdminModal;
+    $('adminModal').addEventListener('click', function (ev) { if (ev.target === $('adminModal') && A.modal !== '🔐 Re-authentication required') closeAdminModal(); });
+
+    $('groupTabs').addEventListener('click', function (ev) { var b = ev.target.closest('[data-group]'); if (b) switchGroup(b.getAttribute('data-group')); });
+    $('subTabs').addEventListener('click', function (ev) { var b = ev.target.closest('[data-sub]'); if (b) switchSub(b.getAttribute('data-sub')); });
+
+    $('tabContent').addEventListener('click', onContentClick);
+    $('tabContent').addEventListener('change', onContentChange);
+    $('tabContent').addEventListener('input', onContentInput);
+  }
+  function byId(id, fn) { var el = $(id); if (el) el.onclick = fn; }
+
+  function onContentInput(ev) {
+    var t = ev.target;
+    holdRender(1400);
+    if (t.id === 'accountsSearch') { A.search = t.value; queueRender(); }
+    if (t.id === 'auditSearch') { A.auditSearch = t.value; queueRender(); }
+    if (t.id === 'accessSearch') { A.accessSearch = t.value; queueRender(); }
+    if (t.id === 'explorerSearch') { A.explorerSearch = t.value; queueRender(); }
+    if (t.matches && t.matches('[data-raw-field]')) { A.rawDraft[t.getAttribute('data-raw-field')] = t.value; }
+  }
+  function onContentChange(ev) {
+    var t = ev.target;
+    holdRender(1400);
+    if (t.id === 'explorerUser') { A.selectedUid = t.value || A.selectedUid; queueRender(); }
+    if (t.id === 'explorerKind') { A.explorerKind = t.value; queueRender(); }
+    if (t.id === 'impersonateUid') { /* preview uses button */ }
+    if (t.matches && t.matches('[data-raw-select]')) { /* handled on preview */ }
+    if (t.matches && (t.matches('[data-raw-field]') || t.matches('[data-raw-op]'))) { renderRawDiff(); }
+  }
+  function onContentClick(ev) {
+    var t = ev.target; if (!t.closest) return; var el;
+    if (t.closest('button')) { // a button press ends any typing hold → listener-driven re-renders can proceed
+      if (A.holdTimer) { clearTimeout(A.holdTimer); A.holdTimer = null; }
+      A.holdRenderUntil = 0;
+    }
+    // generic hooked buttons
+    switch (t.id) {
+      case 'btnApplyKillSwitches': return applyKillSwitches({ maintenance: $('chkMaintenance').checked, maintMsg: $('inpMaintMsg').value, freezeClicking: $('chkFreezeClicking').checked, freezeLeaderboards: $('chkFreezeLeaderboards').checked, notice: $('inpNotice').value, noticeEnabled: $('chkNoticeEnabled').checked });
+      case 'btnNoticeBroadcast': return applyKillSwitches({ maintenance: $('chkMaintenance').checked, maintMsg: $('inpMaintMsg').value, freezeClicking: $('chkFreezeClicking').checked, freezeLeaderboards: $('chkFreezeLeaderboards').checked, notice: $('inpNotice').value, noticeEnabled: true });
+      case 'btnAllClear': return applyKillSwitches({ maintenance: false, maintMsg: '', freezeClicking: false, freezeLeaderboards: false, notice: '', noticeEnabled: false });
+      case 'btnSaveInterval': return saveInterval();
+      case 'btnSaveMultipliers': return saveMultipliers($('ecMan').value, $('ecAuto').value, $('ecStar').value, $('ecEvent').value, $('ecExp').value ? new Date($('ecExp').value).getTime() : 0);
+      case 'btnResetMultipliers': return saveMultipliers(1, 1, 1, 1, 0);
+      case 'btnGlobalFever': return globalFever($('feverMultIn').value, $('feverMin').value);
+      case 'btnSaveBalance': return saveShopBalance();
+      case 'btnClearBalance': return clearBalance();
+      case 'btnSaveTierLocks': return saveTierLocks();
+      case 'btnSaveEvents': return saveEvents();
+      case 'btnGiftDrop': return sendGiftDrop();
+      case 'btnSaveThemeBonus': return saveThemeBonus();
+      case 'btnSaveMacro': return saveMacro();
+      case 'btnScheduleJob': return scheduleJob();
+      case 'btnSimRun': return runSimulator();
+      case 'btnCreateCustomItem': return createCustomItem();
+      case 'btnAccountsCsv': return exportAccountsCsv();
+      case 'btnOpenRawFor': if (!A.selectedUid) { toast('Select an account row first', 'err'); return; } return switchSub('rawEditor');
+      case 'btnRawUserGo': A.selectedUid = $('rawUserSelect').value || A.selectedUid; return queueRender();
+      case 'btnRawBack': A.selectedUid = null; return queueRender();
+      case 'btnPreviewRaw': return renderRawDiff();
+      case 'btnSaveRaw': return saveRawEdits();
+      case 'btnSoftResetUser': return A.selectedUid ? softResetUser(A.selectedUid) : null;
+      case 'btnCloneState': return cloneState();
+      case 'btnGrantTheme': return grantTheme($('rawGrantTheme').value);
+      case 'btnRevokeThemes': return revokeThemes();
+      case 'btnApplyThemeBonus': return applyThemeBonusOverride();
+      case 'btnInjectGift': return injectGift();
+      case 'btnClearGifts': return clearGifts();
+      case 'btnSaveRestrictions': return saveRestrictions();
+      case 'btnClearResetLock': return clearResetLock();
+      case 'btnSendDirective': return sendDirective();
+      case 'btnForceSaveMsg': return sendDirective('toast', '💾 Admin triggered a force-save.');
+      case 'btnForceRefresh': return sendDirective('refresh', '');
+      case 'btnForceSignOut': return sendDirective('signout', '');
+      case 'btnSaveMemo': return saveMemo();
+      case 'btnBulkApply': return bulkApply();
+      case 'btnSaveAnticheat': return saveAnticheat();
+      case 'btnBanIP': return banIP();
+      case 'btnBanUID': return A.selectedUid || ($('modUID') && $('modUID').value) ? (async function () { var uid = $('modUID').value; if (!uid) { toast('Pick a user', 'err'); return; } await moderate(uid, { banned: true, bannedAt: now(), bannedBy: A.user.uid, banReason: $('modBanReason').value.slice(0, 200), banUntil: 0 }, 'ban'); toast('UID banned (rules block banning admins)', 'ok'); })() : null;
+      case 'btnUnbanUID': return (async function () { var uid = $('modUID').value; if (!uid) return; await moderate(uid, { banned: false, banReason: '', banUntil: 0 }, 'unban'); toast('Unbanned', 'ok'); })();
+      case 'btnTimeoutUID': return (async function () { var uid = $('modUID').value; if (!uid) return; var mins = M.clampi($('modTimeoutMin').value, 1, 100000, 60); await moderate(uid, { timeoutUntil: now() + mins * 60000, timeoutReason: $('modTimeoutReason').value.slice(0, 200) }, 'timeout'); toast('Timed out for ' + mins + ' min', 'ok'); })();
+      case 'btnClearTimeout': return (async function () { var uid = $('modUID').value; if (!uid) return; await moderate(uid, { timeoutUntil: 0, timeoutReason: '' }, 'untimeout'); toast('Timeout cleared', 'ok'); })();
+      case 'btnSaveModFlags': return saveModFlags();
+      case 'btnPermSubOff': setPermChecks('subadmin', false); return;
+      case 'btnPermSubOn': setPermChecks('subadmin', true); return;
+      case 'btnPermAdminAll': setPermChecks('admin', true); return;
+      case 'btnSavePermissions': return savePermissions();
+      case 'btnCreateTask': return createCustomTask();
+      case 'btnAuditCsv': return exportAuditCsv();
+      case 'btnAccessCsv': return exportAccessCsv();
+      case 'btnExportBackup': A.configSnap = sanitizeBackup(); var bo = $('backupOut'); if (bo) bo.value = A.configSnap; return;
+      case 'btnDownloadBackup': var s = A.configSnap || sanitizeBackup(); var blob = new Blob([s], { type: 'application/json' }); var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'clicker-admin-backup.json'; document.body.appendChild(a); a.click(); a.remove(); return;
+      case 'btnSaveConfigSnapshot': return saveConfigSnapshot();
+      case 'btnRestoreConfig': return restoreConfig();
+      case 'btnImpersonate': return renderImpersonate();
+      case 'btnSandbox': return runSandbox();
+      case 'btnRuleHealth': return ruleHealthCheck();
+    }
+    if ((el = t.closest('[data-interval]'))) { var inp = $('inpSaveInterval'); if (inp) inp.value = el.getAttribute('data-interval'); return; }
+    if ((el = t.closest('[data-macro]'))) return applyPresetMacro(el.getAttribute('data-macro'));
+    if ((el = t.closest('[data-sort]'))) { var k = el.getAttribute('data-sort'); if (A.sortKey === k) A.sortDir *= -1; else { A.sortKey = k; A.sortDir = 1; } return queueRender(); }
+    if ((el = t.closest('#accountsTable tr[data-uid]'))) { A.selectedUid = el.getAttribute('data-uid'); return queueRender(); }
+    if ((el = t.closest('[data-approve]'))) return decideSignup(el.getAttribute('data-approve'), true);
+    if ((el = t.closest('[data-reject]'))) return decideSignup(el.getAttribute('data-reject'), false);
+    if (t.id === 'btnSaveAutoApprove') return saveAutoApprove();
+    if (t.id === 'btnAdminSelfApprove') return adminSelfApprove();
+    if ((el = t.closest('[data-apply-macro]'))) return applyMacro(el.getAttribute('data-apply-macro'));
+    if ((el = t.closest('[data-del-macro]'))) return delMacro(el.getAttribute('data-del-macro'));
+    if ((el = t.closest('[data-cancel-job]'))) return cancelJob(el.getAttribute('data-cancel-job'));
+    if ((el = t.closest('[data-ci-edit]'))) return openCiEdit(el.getAttribute('data-ci-edit'));
+    if ((el = t.closest('[data-ci-mode]'))) return switchCiMode(el.getAttribute('data-ci-id'), el.getAttribute('data-ci-mode'));
+    if ((el = t.closest('[data-ci-del]'))) return softDeleteCi(el.getAttribute('data-ci-del'));
+    if ((el = t.closest('[data-ci-assign]'))) return openCiAssign(el.getAttribute('data-ci-assign'));
+    if ((el = t.closest('[data-x-add]'))) return explorerAdjust(A.selectedUid, el.getAttribute('data-x-add'), el.getAttribute('data-x-kind'), true);
+    if ((el = t.closest('[data-x-remove]'))) return explorerAdjust(A.selectedUid, el.getAttribute('data-x-remove'), el.getAttribute('data-x-kind'), false);
+    if ((el = t.closest('[data-raw-task]'))) return rawTaskAction(el.getAttribute('data-raw-task'), el.getAttribute('data-raw-task-op'));
+    if ((el = t.closest('[data-raw-ach]'))) return rawAchToggle(el.getAttribute('data-raw-ach'));
+    if ((el = t.closest('[data-raw-split]'))) return wipeSplit(el.getAttribute('data-raw-split'));
+    if ((el = t.closest('[data-flag-clean]'))) return flagAction(el.getAttribute('data-flag-clean'), 'clean');
+    if ((el = t.closest('[data-flag-strip]'))) return flagAction(el.getAttribute('data-flag-strip'), 'strip');
+    if ((el = t.closest('[data-flag-split]'))) return flagAction(el.getAttribute('data-flag-split'), 'split');
+    if ((el = t.closest('[data-flag-dq]'))) return flagAction(el.getAttribute('data-flag-dq'), 'dq');
+    if ((el = t.closest('[data-flag-to]'))) return flagAction(el.getAttribute('data-flag-to'), 'timeout');
+    if ((el = t.closest('[data-flag-ban]'))) return flagAction(el.getAttribute('data-flag-ban'), 'ban');
+    if ((el = t.closest('[data-lb-hide]'))) return lbAction(el.getAttribute('data-lb-hide'), 'hide');
+    if ((el = t.closest('[data-lb-restore]'))) return lbAction(el.getAttribute('data-lb-restore'), 'restore');
+    if ((el = t.closest('[data-lb-dq]'))) return lbAction(el.getAttribute('data-lb-dq'), 'dq');
+    if ((el = t.closest('[data-lb-pin]'))) return lbAction(el.getAttribute('data-lb-pin'), 'pin');
+    if ((el = t.closest('[data-ip-lift]'))) return liftIP(el.getAttribute('data-ip-lift'));
+    if ((el = t.closest('[data-ct-toggle]'))) return ctAction(el.getAttribute('data-ct-toggle'), 'toggle');
+    if ((el = t.closest('[data-ct-retire]'))) return ctAction(el.getAttribute('data-ct-retire'), 'retire');
+    if ((el = t.closest('[data-ct-verify]'))) return ctAction(el.getAttribute('data-ct-verify'), 'verify');
+    if ((el = t.closest('[data-audit-diff]'))) { var key = el.getAttribute('data-audit-diff'); A.openDiffs[key] = !A.openDiffs[key]; return queueRender(); }
+    if (t.id === 'modUID') return;
+  }
+
+  async function saveInterval() {
+    var v = Number($('inpSaveInterval').value);
+    if (!isFinite(v) || v % 1 !== 0 || v < 10 || v > 3600) { toast('Interval must be an integer between 10 and 3600 seconds', 'err'); return; }
+    await withReauth('Change RTDB save interval to ' + v + ' s', async function () {
+      var before = A.data.settings || {}; var next = Object.assign({}, before, { saveIntervalSec: v, updatedAt: now(), updatedBy: A.user.uid });
+      try { await S.set('settings', next); await logAdmin('settings.save_interval', 'settings/saveIntervalSec', before.saveIntervalSec, v); toast('Save interval set to ' + v + ' s — live-updating all clients', 'ok'); } catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+    });
+  }
+  async function clearBalance() {
+    var e = economyBase(); var before = Object.keys(e.catalogOverrides || {}).length; e.catalogOverrides = {}; e.updatedAt = now(); e.updatedBy = A.user.uid;
+    try { await S.set('economy', e); await logAdmin('economy.shopbalance.clear', 'economy/catalogOverrides', { count: before }, { count: 0 }); toast('Balance overrides cleared', 'ok'); } catch (err) { toast('Failed: ' + (err.code || err.message), 'err'); }
+  }
+  async function saveAutoApprove() {
+    var st = Object.assign({}, A.data.settings || {}); var before = st.autoApproveSignup === true; st.autoApproveSignup = $('chkAutoApprove').checked; st.updatedAt = now(); st.updatedBy = A.user.uid;
+    try { await S.set('settings', st); await logAdmin('settings.autoapprove', 'settings/autoApproveSignup', before, st.autoApproveSignup); toast('Auto-approve ' + (st.autoApproveSignup ? 'ON' : 'OFF'), 'ok'); } catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+  }
+  async function adminSelfApprove() {
+    var u = (A.data.users || {})[A.user.uid] || { email: A.user.email || '', displayName: (A.user.email || 'admin').split('@')[0], createdAt: now(), updatedAt: now(), status: 'pending' };
+    var next = Object.assign({}, u, { status: 'approved', approvedBy: A.user.uid, selfApproved: true, approvedAt: now(), updatedAt: now() }); delete next.uid;
+    try { await S.set('users/' + A.user.uid, next); await logAdmin('signup.selfapprove', 'users/' + A.user.uid, { status: u.status || null }, { status: 'approved', selfApproved: true }, '', A.user.uid); toast('Self-approved as Head-Admin', 'ok'); } catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+  }
+  async function applyThemeBonusOverride() {
+    var id = ($('rawThemeBonusId').value || '').trim(); var v = Number($('rawThemeBonusVal').value);
+    if (!/^[a-z0-9_-]{1,32}$/.test(id) || !isFinite(v)) { toast('Enter a theme id and numeric bonus', 'err'); return; }
+    var e = economyBase(); var before = (e.themeBonus || {})[id]; e.themeBonus = Object.assign({}, e.themeBonus || {}, { [id]: M.clampNum(v, 0, 10, 0) }); e.updatedAt = now(); e.updatedBy = A.user.uid;
+    try { await S.set('economy', e); await logAdmin('economy.themebonus.override', 'economy/themeBonus/' + id, before, e.themeBonus[id]); toast('Theme bonus override set for ' + id, 'ok'); } catch (err) { toast('Failed: ' + (err.code || err.message), 'err'); }
+  }
+  async function wipeSplit(key) {
+    var uid = A.selectedUid; var sv = saveOf(uid); if (!sv) return;
+    try { await S.set('saves/' + uid + '/splits/' + key, 0); await logAdmin('user.split.wipe', 'saves/' + uid + '/splits/' + key, (sv.splits || {})[key] || null, null, '', uid); toast('Split ' + key + ' wiped', 'ok'); } catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+  }
+  async function clearResetLock() {
+    var uid = A.selectedUid; var sv = saveOf(uid); if (!sv) return;
+    try { await S.update({ ['saves/' + uid + '/resetCodeHash']: '', ['saves/' + uid + '/resetLockUntil']: 0 }); await logAdmin('user.resetcode.clear', 'saves/' + uid, { resetLockUntil: sv.resetLockUntil || 0 }, { resetCodeHash: '', resetLockUntil: 0 }, '', uid); toast('Reset code & lock cleared', 'ok'); } catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+  }
+
+  /* hooks for other handlers outside the delegated switch */
+  document.addEventListener('click', function (ev) {
+    var t = ev.target; if (!t || !t.closest) return;
+    if (t.id === 'btnSaveAutoApprove') { /* handled in onContentClick via switch? no — it's a case; fine */ }
+  });
+
+  /* wire dynamic fields after each render */
+  const _origRender = renderPanel;
+  renderPanel = function () { _origRender(); wireAfterRender(); };
+  function wireAfterRender() {
+    if (A.sub === 'creator') { ['ciEmoji', 'ciName', 'ciDesc', 'ciRarity', 'ciManualFlat', 'ciManualPct', 'ciAutoFlat', 'ciAutoPct', 'ciCost', 'ciScale', 'ciMaxOwned', 'ciId'].forEach(function (id) { var el = $(id); if (el) el.addEventListener('input', updateCiPreview); }); Array.prototype.forEach.call(document.querySelectorAll('input[name="ciMode"]'), function (r) { r.addEventListener('change', updateCiPreview); }); updateCiPreview(); }
+    if (A.sub === 'rawEditor' && A.selectedUid) { Array.prototype.forEach.call(document.querySelectorAll('[data-raw-field], [data-raw-op], [data-json-leaf]'), function (el) { el.addEventListener('change', function () { A.rawDraft[el.getAttribute('data-raw-field') || el.getAttribute('data-json-leaf')] = el.value; renderRawDiff(); }); el.addEventListener('input', function () { if (el.matches('[data-json-leaf]')) renderRawDiff(); }); }); }
+  }
+
+  // messages that arrive from the game (e.g. reauth) are logged; nothing else pending.
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+})();

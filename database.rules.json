@@ -1,0 +1,1322 @@
+{
+  "rules": {
+    ".read": "(auth != null && root.child('roles').child(auth.uid).val() === 'admin')",
+    "roles": {
+      "$uid": {
+        ".read": "(((auth != null && root.child('roles').child(auth.uid).val() === 'admin')) || ((auth != null && auth.uid === $uid)))",
+        ".write": false,
+        ".validate": "newData.isString() && newData.matches(/^(admin|subadmin|user)$/) && $uid.matches(/^[A-Za-z0-9_-]{1,64}$/)"
+      }
+    },
+    "permissions": {
+      ".read": "(auth != null && root.child('roles').child(auth.uid).val() === 'admin')",
+      ".write": "(((auth != null && root.child('roles').child(auth.uid).val() === 'admin')) && (newData.exists()))",
+      ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.hasChildren(['admin','subadmin','user'])))",
+      "admin": {
+        ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.hasChildren(['manageItems','editEconomy','manageUsers','editUserValues','viewLive','reviewFlags','moderateUsers','managePermissions','viewAuditLogs','viewAccessLogs','manageTasks','viewBackup'])))",
+        "manageItems": {
+          ".validate": "newData.isBoolean()"
+        },
+        "editEconomy": {
+          ".validate": "newData.isBoolean()"
+        },
+        "manageUsers": {
+          ".validate": "newData.isBoolean()"
+        },
+        "editUserValues": {
+          ".validate": "newData.isBoolean()"
+        },
+        "viewLive": {
+          ".validate": "newData.isBoolean()"
+        },
+        "reviewFlags": {
+          ".validate": "newData.isBoolean()"
+        },
+        "moderateUsers": {
+          ".validate": "newData.isBoolean()"
+        },
+        "managePermissions": {
+          ".validate": "newData.isBoolean()"
+        },
+        "viewAuditLogs": {
+          ".validate": "newData.isBoolean()"
+        },
+        "viewAccessLogs": {
+          ".validate": "newData.isBoolean()"
+        },
+        "manageTasks": {
+          ".validate": "newData.isBoolean()"
+        },
+        "viewBackup": {
+          ".validate": "newData.isBoolean()"
+        },
+        "$other": {
+          ".validate": false
+        }
+      },
+      "subadmin": {
+        ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.hasChildren(['manageItems','editEconomy','manageUsers','editUserValues','viewLive','reviewFlags','moderateUsers','managePermissions','viewAuditLogs','viewAccessLogs','manageTasks','viewBackup'])))",
+        "manageItems": {
+          ".validate": "newData.isBoolean()"
+        },
+        "editEconomy": {
+          ".validate": "newData.isBoolean()"
+        },
+        "manageUsers": {
+          ".validate": "newData.isBoolean()"
+        },
+        "editUserValues": {
+          ".validate": "newData.isBoolean()"
+        },
+        "viewLive": {
+          ".validate": "newData.isBoolean()"
+        },
+        "reviewFlags": {
+          ".validate": "newData.isBoolean()"
+        },
+        "moderateUsers": {
+          ".validate": "newData.isBoolean()"
+        },
+        "managePermissions": {
+          ".validate": "newData.isBoolean()"
+        },
+        "viewAuditLogs": {
+          ".validate": "newData.isBoolean()"
+        },
+        "viewAccessLogs": {
+          ".validate": "newData.isBoolean()"
+        },
+        "manageTasks": {
+          ".validate": "newData.isBoolean()"
+        },
+        "viewBackup": {
+          ".validate": "newData.isBoolean()"
+        },
+        "$other": {
+          ".validate": false
+        }
+      },
+      "user": {
+        ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.hasChildren(['manageItems','editEconomy','manageUsers','editUserValues','viewLive','reviewFlags','moderateUsers','managePermissions','viewAuditLogs','viewAccessLogs','manageTasks','viewBackup'])))",
+        "manageItems": {
+          ".validate": "newData.isBoolean()"
+        },
+        "editEconomy": {
+          ".validate": "newData.isBoolean()"
+        },
+        "manageUsers": {
+          ".validate": "newData.isBoolean()"
+        },
+        "editUserValues": {
+          ".validate": "newData.isBoolean()"
+        },
+        "viewLive": {
+          ".validate": "newData.isBoolean()"
+        },
+        "reviewFlags": {
+          ".validate": "newData.isBoolean()"
+        },
+        "moderateUsers": {
+          ".validate": "newData.isBoolean()"
+        },
+        "managePermissions": {
+          ".validate": "newData.isBoolean()"
+        },
+        "viewAuditLogs": {
+          ".validate": "newData.isBoolean()"
+        },
+        "viewAccessLogs": {
+          ".validate": "newData.isBoolean()"
+        },
+        "manageTasks": {
+          ".validate": "newData.isBoolean()"
+        },
+        "viewBackup": {
+          ".validate": "newData.isBoolean()"
+        },
+        "$other": {
+          ".validate": false
+        }
+      },
+      "$other": {
+        ".validate": false
+      }
+    },
+    "users": {
+      "$uid": {
+        ".read": "(((auth != null && root.child('roles').child(auth.uid).val() === 'admin')) || ((auth != null && auth.uid === $uid)))",
+        ".write": "(((((auth != null && root.child('roles').child(auth.uid).val() === 'admin')) && (newData.exists()))) || ((((auth != null && auth.uid === $uid)) && (newData.exists()) && (newData.child('email').val() === auth.token.email) && (((((!data.exists()) && (newData.child('status').val() === 'pending' || (root.child('settings').child('autoApproveSignup').val() === true && newData.child('status').val() === 'approved')) && (newData.child('deleted').val() !== true))) || (((data.exists()) && (newData.child('status').val() === data.child('status').val()) && (newData.child('email').val() === data.child('email').val()) && (newData.child('createdAt').val() === data.child('createdAt').val()) && (newData.child('deleted').val() !== true))))))))",
+        ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.hasChildren(['email','displayName','status','createdAt','updatedAt'])) && ($uid.matches(/^[A-Za-z0-9_-]{1,64}$/)))",
+        "email": {
+          ".validate": "newData.isString() && newData.val().length <= 120 && newData.matches(/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/)"
+        },
+        "displayName": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 30) && (newData.val().length >= 1))"
+        },
+        "status": {
+          ".validate": "newData.isString() && newData.matches(/^(pending|approved|rejected)$/)"
+        },
+        "createdAt": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "updatedAt": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "approvedAt": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "approvedBy": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 64))"
+        },
+        "selfApproved": {
+          ".validate": "newData.isBoolean()"
+        },
+        "lastLoginAt": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "deleted": {
+          ".validate": "newData.isBoolean()"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "emailIndex": {
+      "$emailKey": {
+        ".read": "(auth != null && root.child('roles').child(auth.uid).val() === 'admin')",
+        ".write": "(((((auth != null && root.child('roles').child(auth.uid).val() === 'admin')) && (newData.exists()))) || (((auth != null) && (newData.exists()) && (!data.exists()) && ($emailKey === auth.token.email.toLowerCase().replace('.', ',')) && (newData.child('uid').val() === auth.uid))))",
+        ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.hasChildren(['uid','email','createdAt'])) && (newData.child('email').val().toLowerCase().replace('.', ',') === $emailKey))",
+        "uid": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 64))"
+        },
+        "email": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 120))"
+        },
+        "createdAt": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "settings": {
+      ".read": "auth != null",
+      ".write": "(((auth != null && root.child('roles').child(auth.uid).val() === 'admin')) && (newData.exists()))",
+      ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.hasChildren(['saveIntervalSec','maintenanceMode','freezeClicking','freezeLeaderboards','autoApproveSignup'])))",
+      "saveIntervalSec": {
+        ".validate": "((newData.isNumber()) && (newData.val() >= 10) && (newData.val() <= 3600) && (newData.val() % 1 === 0))"
+      },
+      "maintenanceMode": {
+        ".validate": "newData.isBoolean()"
+      },
+      "maintenanceMessage": {
+        ".validate": "((newData.isString()) && (newData.val().length <= 200))"
+      },
+      "freezeClicking": {
+        ".validate": "newData.isBoolean()"
+      },
+      "freezeLeaderboards": {
+        ".validate": "newData.isBoolean()"
+      },
+      "noticeBanner": {
+        ".validate": "((newData.isString()) && (newData.val().length <= 300))"
+      },
+      "noticeBannerEnabled": {
+        ".validate": "newData.isBoolean()"
+      },
+      "autoApproveSignup": {
+        ".validate": "newData.isBoolean()"
+      },
+      "lowPowerDefault": {
+        ".validate": "newData.isBoolean()"
+      },
+      "version": {
+        ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000))"
+      },
+      "updatedAt": {
+        ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+      },
+      "updatedBy": {
+        ".validate": "((newData.isString()) && (newData.val().length <= 64))"
+      },
+      "$other": {
+        ".validate": false
+      }
+    },
+    "economy": {
+      ".read": "auth != null",
+      ".write": "(((auth != null && root.child('roles').child(auth.uid).val() === 'admin')) && (newData.exists()))",
+      ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.hasChildren(['globalManualMult','globalAutoMult','globalStardustMult','globalEventMult'])))",
+      "globalManualMult": {
+        ".validate": "((newData.isNumber()) && (newData.val() >= 0.01) && (newData.val() <= 1000000))"
+      },
+      "globalAutoMult": {
+        ".validate": "((newData.isNumber()) && (newData.val() >= 0.01) && (newData.val() <= 1000000))"
+      },
+      "globalStardustMult": {
+        ".validate": "((newData.isNumber()) && (newData.val() >= 0.01) && (newData.val() <= 1000000))"
+      },
+      "globalEventMult": {
+        ".validate": "((newData.isNumber()) && (newData.val() >= 0.01) && (newData.val() <= 1000000))"
+      },
+      "multiplierExpiresAt": {
+        ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+      },
+      "feverUntil": {
+        ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+      },
+      "feverMult": {
+        ".validate": "((newData.isNumber()) && (newData.val() >= 1) && (newData.val() <= 100))"
+      },
+      "updatedAt": {
+        ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+      },
+      "updatedBy": {
+        ".validate": "((newData.isString()) && (newData.val().length <= 64))"
+      },
+      "events": {
+        ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.numChildren() <= 12))",
+        "candyComet": {
+          ".validate": "newData.isBoolean()"
+        },
+        "goldenHour": {
+          ".validate": "newData.isBoolean()"
+        },
+        "bossRush": {
+          ".validate": "newData.isBoolean()"
+        },
+        "giftDrop": {
+          ".validate": "newData.isBoolean()"
+        },
+        "eventStartUtc": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 30))"
+        },
+        "eventEndUtc": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 30))"
+        },
+        "$other": {
+          ".validate": false
+        }
+      },
+      "themeBonus": {
+        ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.numChildren() <= 60))",
+        "$themeId": {
+          ".validate": "(($themeId.matches(/^[a-z0-9_-]{1,32}$/)) && (((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 10))))"
+        }
+      },
+      "catalogOverrides": {
+        ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.numChildren() <= 200))",
+        "$itemId": {
+          ".validate": "(newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)",
+          "cost": {
+            ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000))"
+          },
+          "scale": {
+            ".validate": "((newData.isNumber()) && (newData.val() >= 1) && (newData.val() <= 100))"
+          },
+          "cps": {
+            ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+          },
+          "hidden": {
+            ".validate": "newData.isBoolean()"
+          },
+          "disabled": {
+            ".validate": "newData.isBoolean()"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      },
+      "tierLocks": {
+        ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.numChildren() <= 60))",
+        "$eraId": {
+          ".validate": "(($eraId.matches(/^[a-z0-9_-]{1,32}$/)) && (newData.isBoolean()))"
+        }
+      },
+      "giftDrop": {
+        ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.numChildren() <= 6))",
+        "id": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 40))"
+        },
+        "value": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 100000))"
+        },
+        "at": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "emoji": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 8))"
+        },
+        "from": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 40))"
+        },
+        "$other": {
+          ".validate": false
+        }
+      },
+      "anticheat": {
+        ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.numChildren() <= 12))",
+        "maxCps": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 1) && (newData.val() <= 1000))"
+        },
+        "maxBurst": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 1) && (newData.val() <= 1000))"
+        },
+        "autoFlag": {
+          ".validate": "newData.isBoolean()"
+        },
+        "autoQuarantine": {
+          ".validate": "newData.isBoolean()"
+        },
+        "$other": {
+          ".validate": false
+        }
+      },
+      "$other": {
+        ".validate": false
+      }
+    },
+    "macros": {
+      "$macroId": {
+        ".read": "(auth != null && root.child('roles').child(auth.uid).val() === 'admin')",
+        ".write": "(((auth != null && root.child('roles').child(auth.uid).val() === 'admin')) && (newData.exists()))",
+        ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.hasChildren(['id','name','description','data','createdAt','createdBy','updatedAt','deleted'])) && ($macroId.matches(/^[A-Za-z0-9_-]{1,40}$/)) && (newData.child('id').val() === $macroId))",
+        "id": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 40))"
+        },
+        "name": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 40) && (newData.val().length >= 1))"
+        },
+        "description": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 200))"
+        },
+        "data": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 4000))"
+        },
+        "createdAt": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "createdBy": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 64))"
+        },
+        "updatedAt": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "deleted": {
+          ".validate": "newData.isBoolean()"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "scheduledJobs": {
+      "$jobId": {
+        ".read": "(auth != null && root.child('roles').child(auth.uid).val() === 'admin')",
+        ".write": "(((auth != null && root.child('roles').child(auth.uid).val() === 'admin')) && (newData.exists()))",
+        ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.hasChildren(['id','kind','at','payload','status','createdAt','createdBy','updatedAt','deleted'])) && ($jobId.matches(/^[A-Za-z0-9_-]{1,64}$/)) && (newData.child('id').val() === $jobId))",
+        "id": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 64))"
+        },
+        "kind": {
+          ".validate": "newData.isString() && newData.matches(/^(fever|multiplier|notice|macro|event|saveInterval|resetMultipliers)$/)"
+        },
+        "at": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "payload": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 2000))"
+        },
+        "status": {
+          ".validate": "newData.isString() && newData.matches(/^(pending|done|canceled)$/)"
+        },
+        "createdAt": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "createdBy": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 64))"
+        },
+        "updatedAt": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "deleted": {
+          ".validate": "newData.isBoolean()"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "customTasks": {
+      ".read": "auth != null",
+      "$taskId": {
+        ".read": "auth != null",
+        ".write": "(((auth != null && root.child('roles').child(auth.uid).val() === 'admin')) && (newData.exists()))",
+        ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.hasChildren(['id','name','description','icon','kind','target','rewardType','rewardValue','active','updatedAt','updatedBy','deleted'])) && ($taskId.matches(/^[A-Za-z0-9_-]{2,40}$/)) && (newData.child('id').val() === $taskId))",
+        "id": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 40))"
+        },
+        "name": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 60) && (newData.val().length >= 1))"
+        },
+        "description": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 200))"
+        },
+        "icon": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 8))"
+        },
+        "kind": {
+          ".validate": "newData.isString() && newData.matches(/^(custom|tournament)$/)"
+        },
+        "target": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000))"
+        },
+        "rewardType": {
+          ".validate": "newData.isString() && newData.matches(/^(score|stardust|eventCurrency|cps_bonus)$/)"
+        },
+        "rewardValue": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000))"
+        },
+        "active": {
+          ".validate": "newData.isBoolean()"
+        },
+        "verifiedUid": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 64))"
+        },
+        "verifiedScore": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000))"
+        },
+        "verifiedAt": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "updatedAt": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "updatedBy": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 64))"
+        },
+        "deleted": {
+          ".validate": "newData.isBoolean()"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "userDirectives": {
+      "$uid": {
+        ".read": "(((auth != null && root.child('roles').child(auth.uid).val() === 'admin')) || ((auth != null && auth.uid === $uid)))",
+        ".write": "(((((auth != null && root.child('roles').child(auth.uid).val() === 'admin')) && (newData.exists()))) || ((((auth != null && auth.uid === $uid)) && (newData.exists()) && (data.exists()) && (newData.child('consumed').val() === true) && (newData.child('at').val() === data.child('at').val()) && (newData.child('directive').val() === data.child('directive').val()) && (newData.child('issuedBy').val() === data.child('issuedBy').val()) && (newData.child('message').val() === data.child('message').val()))))",
+        ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.hasChildren(['directive','message','at','issuedBy','consumed'])) && ($uid.matches(/^[A-Za-z0-9_-]{1,64}$/)))",
+        "directive": {
+          ".validate": "newData.isString() && newData.matches(/^(golden|boss|meteor|fever|toast|modal|refresh|signout|gift)$/)"
+        },
+        "message": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 200))"
+        },
+        "at": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "issuedBy": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 64))"
+        },
+        "consumed": {
+          ".validate": "newData.isBoolean()"
+        },
+        "deleted": {
+          ".validate": "newData.isBoolean()"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "adminLogs": {
+      "$logId": {
+        ".read": "(auth != null && root.child('roles').child(auth.uid).val() === 'admin')",
+        ".write": "(((auth != null && root.child('roles').child(auth.uid).val() === 'admin')) && (!data.exists()) && (newData.exists()) && (newData.child('actorUid').val() === auth.uid) && (newData.child('actorRole').val() === root.child('roles').child(auth.uid).val()))",
+        ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.hasChildren(['id','at','action','actorUid','actorEmail','actorRole','target','before','after','deleted'])) && ($logId.matches(/^[A-Za-z0-9_-]{1,64}$/)) && (newData.child('id').val() === $logId))",
+        "id": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 64))"
+        },
+        "at": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "action": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 80) && (newData.val().length >= 1))"
+        },
+        "actorUid": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 64))"
+        },
+        "actorEmail": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 120))"
+        },
+        "actorRole": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 16))"
+        },
+        "target": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 200))"
+        },
+        "targetUid": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 64))"
+        },
+        "before": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 6000))"
+        },
+        "after": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 6000))"
+        },
+        "note": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 300))"
+        },
+        "deleted": {
+          ".validate": "newData.val() === false"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "accessLogs": {
+      "$logId": {
+        ".read": "(auth != null && root.child('roles').child(auth.uid).val() === 'admin')",
+        ".write": "((!data.exists()) && (newData.exists()) && (auth != null) && (newData.child('actorUid').val() === auth.uid) && ((((auth != null && root.child('roles').child(auth.uid).val() === 'admin')) || (((newData.child('actorRole').val() !== 'admin') && (((newData.child('actorRole').val() === root.child('roles').child(auth.uid).val()) || (((root.child('roles').child(auth.uid).val() === null) && (newData.child('actorRole').val() === 'user'))))) && (!newData.child('type').matches(/^(admin|perm|ban|ipban|mod|macro|customitem|economy|settings|job)/)))))))",
+        ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.hasChildren(['id','at','type','actorUid','actorEmail','actorRole','detail','deleted'])) && ($logId.matches(/^[A-Za-z0-9_-]{1,64}$/)) && (newData.child('id').val() === $logId))",
+        "id": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 64))"
+        },
+        "at": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "type": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 40) && (newData.val().length >= 1))"
+        },
+        "actorUid": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 64))"
+        },
+        "actorEmail": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 120))"
+        },
+        "actorRole": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 16))"
+        },
+        "detail": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 400))"
+        },
+        "ip": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 64))"
+        },
+        "device": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 200))"
+        },
+        "deleted": {
+          ".validate": "newData.val() === false"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "userModeration": {
+      "$uid": {
+        ".read": "(((auth != null && root.child('roles').child(auth.uid).val() === 'admin')) || ((auth != null && auth.uid === $uid)))",
+        ".write": "(((auth != null && root.child('roles').child(auth.uid).val() === 'admin')) && (newData.exists()) && (((root.child('roles').child($uid).val() !== 'admin') || (((newData.child('banned').val() !== true) && (!newData.child('timeoutUntil').exists() || newData.child('timeoutUntil').val() === 0))))))",
+        ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.hasChildren(['banned','timeoutUntil','shadowBan','giftLocked','socialLocked','updatedAt','updatedBy'])) && ($uid.matches(/^[A-Za-z0-9_-]{1,64}$/)))",
+        "banned": {
+          ".validate": "newData.isBoolean()"
+        },
+        "bannedAt": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "bannedBy": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 64))"
+        },
+        "banReason": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 200))"
+        },
+        "banUntil": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "timeoutUntil": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "timeoutAt": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "timeoutBy": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 64))"
+        },
+        "timeoutReason": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 200))"
+        },
+        "shadowBan": {
+          ".validate": "newData.isBoolean()"
+        },
+        "giftLocked": {
+          ".validate": "newData.isBoolean()"
+        },
+        "socialLocked": {
+          ".validate": "newData.isBoolean()"
+        },
+        "trusted": {
+          ".validate": "newData.isBoolean()"
+        },
+        "slowModeCps": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000))"
+        },
+        "flags": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 200))"
+        },
+        "restrictions": {
+          ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.numChildren() <= 6))",
+          "disableAutoSave": {
+            ".validate": "newData.isBoolean()"
+          },
+          "lockShop": {
+            ".validate": "newData.isBoolean()"
+          },
+          "lockThemes": {
+            ".validate": "newData.isBoolean()"
+          },
+          "lockExport": {
+            ".validate": "newData.isBoolean()"
+          },
+          "spectator": {
+            ".validate": "newData.isBoolean()"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "updatedAt": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "updatedBy": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 64))"
+        },
+        "deleted": {
+          ".validate": "newData.isBoolean()"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "ipBans": {
+      "$ipKey": {
+        ".read": "(auth != null && root.child('roles').child(auth.uid).val() === 'admin')",
+        ".write": "(((auth != null && root.child('roles').child(auth.uid).val() === 'admin')) && (newData.exists()))",
+        ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.hasChildren(['ip','banned','until','at','by','deleted'])) && ($ipKey === newData.child('ip').val().replace('.', '-')) && ($ipKey.matches(/^[0-9a-fA-F:-]{3,45}$/)))",
+        "ip": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 45))"
+        },
+        "banned": {
+          ".validate": "newData.isBoolean()"
+        },
+        "until": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "reason": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 200))"
+        },
+        "at": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "by": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 64))"
+        },
+        "deleted": {
+          ".validate": "newData.isBoolean()"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "adminMemo": {
+      "$uid": {
+        ".read": "(auth != null && root.child('roles').child(auth.uid).val() === 'admin')",
+        ".write": "(((auth != null && root.child('roles').child(auth.uid).val() === 'admin')) && (newData.exists()))",
+        ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.hasChildren(['text','updatedAt','updatedBy','deleted'])) && ($uid.matches(/^[A-Za-z0-9_-]{1,64}$/)))",
+        "text": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 4000))"
+        },
+        "updatedAt": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "updatedBy": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 64))"
+        },
+        "deleted": {
+          ".validate": "newData.isBoolean()"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "saveSnapshots": {
+      "$uid": {
+        "$snapId": {
+          ".read": "(auth != null && root.child('roles').child(auth.uid).val() === 'admin')",
+          ".write": "(((auth != null && root.child('roles').child(auth.uid).val() === 'admin')) && (newData.exists()))",
+          ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.hasChildren(['id','reason','createdAt','createdBy','data','deleted'])) && ($snapId.matches(/^[A-Za-z0-9_-]{1,64}$/)) && ($uid.matches(/^[A-Za-z0-9_-]{1,64}$/)) && (newData.child('id').val() === $snapId))",
+          "id": {
+            ".validate": "((newData.isString()) && (newData.val().length <= 64))"
+          },
+          "reason": {
+            ".validate": "((newData.isString()) && (newData.val().length <= 60))"
+          },
+          "createdAt": {
+            ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+          },
+          "createdBy": {
+            ".validate": "((newData.isString()) && (newData.val().length <= 64))"
+          },
+          "data": {
+            ".validate": "((newData.isString()) && (newData.val().length <= 60000))"
+          },
+          "deleted": {
+            ".validate": "newData.isBoolean()"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      }
+    },
+    "leaderboard": {
+      ".read": "auth != null",
+      "$uid": {
+        ".read": "auth != null",
+        ".write": "(((((auth != null && root.child('roles').child(auth.uid).val() === 'admin')) && (newData.exists()))) || ((((auth != null && auth.uid === $uid)) && (newData.exists()) && (root.child('users').child(auth.uid).child('status').val() === 'approved') && (root.child('userModeration').child(auth.uid).child('banned').val() !== true) && (!(root.child('userModeration').child(auth.uid).child('timeoutUntil').exists() && root.child('userModeration').child(auth.uid).child('timeoutUntil').val() > now)) && (root.child('settings').child('freezeLeaderboards').val() !== true) && (newData.child('uid').val() === auth.uid) && (newData.child('hidden').val() !== true) && (newData.child('dq').val() !== true) && (newData.child('pinned').val() !== true) && (newData.child('flagged').val() !== true) && (newData.child('score').val() <= root.child('saves').child(auth.uid).child('lifetimeScore').val()) && (newData.child('lifetimeScore').val() <= root.child('saves').child(auth.uid).child('lifetimeScore').val()))))",
+        ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.hasChildren(['uid','name','score','lifetimeScore','manualCPS','autoCPS','stardust','updatedAt'])) && ($uid.matches(/^[A-Za-z0-9_-]{1,64}$/)) && (newData.child('uid').val() === $uid))",
+        "uid": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 64))"
+        },
+        "name": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 30) && (newData.val().length >= 1))"
+        },
+        "score": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000))"
+        },
+        "lifetimeScore": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000))"
+        },
+        "manualCPS": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "autoCPS": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "stardust": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000))"
+        },
+        "updatedAt": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "hidden": {
+          ".validate": "newData.isBoolean()"
+        },
+        "dq": {
+          ".validate": "newData.isBoolean()"
+        },
+        "pinned": {
+          ".validate": "newData.isBoolean()"
+        },
+        "flagged": {
+          ".validate": "newData.isBoolean()"
+        },
+        "reason": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 200))"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "customItems": {
+      "$customId": {
+        ".read": "(((auth != null && root.child('roles').child(auth.uid).val() === 'admin')) || (((auth != null) && (((((data.child('mode').val() === 'sale') && (data.child('deleted').val() !== true))) || (((data.child('mode').val() === 'assigned') && (data.child('deleted').val() !== true) && (root.child('userCustomItems').child(auth.uid).child($customId).exists()) && (root.child('userCustomItems').child(auth.uid).child($customId).child('deleted').val() !== true))))))))",
+        ".write": "(((auth != null && root.child('roles').child(auth.uid).val() === 'admin')) && (newData.exists()))",
+        ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.hasChildren(['id','name','emoji','description','rarity','mode','manualCpsFlat','manualCpsPct','autoCpsFlat','autoCpsPct','cost','scale','maxOwned','createdAt','createdBy','updatedAt','deleted'])) && (newData.child('id').val() === $customId))",
+        "id": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 40))"
+        },
+        "name": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 40) && (newData.val().length >= 1))"
+        },
+        "emoji": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 8))"
+        },
+        "description": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 240))"
+        },
+        "rarity": {
+          ".validate": "newData.isString() && newData.matches(/^(common|rare|epic|legendary|mythic)$/)"
+        },
+        "mode": {
+          ".validate": "newData.isString() && newData.matches(/^(draft|sale|assigned)$/)"
+        },
+        "manualCpsFlat": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000))"
+        },
+        "manualCpsPct": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000))"
+        },
+        "autoCpsFlat": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000))"
+        },
+        "autoCpsPct": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000))"
+        },
+        "cost": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000))"
+        },
+        "scale": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 1) && (newData.val() <= 100))"
+        },
+        "maxOwned": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 1) && (newData.val() <= 100000) && (newData.val() % 1 === 0))"
+        },
+        "createdAt": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "createdBy": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 64))"
+        },
+        "updatedAt": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "deleted": {
+          ".validate": "newData.isBoolean()"
+        },
+        "deletedAt": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "deletedBy": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 64))"
+        },
+        "note": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 200))"
+        },
+        "deliveredTo": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 300))"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "customItemIndex": {
+      ".read": "auth != null",
+      "$customId": {
+        ".read": "auth != null",
+        ".write": "(((auth != null && root.child('roles').child(auth.uid).val() === 'admin')) && (newData.exists()))",
+        ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.hasChildren(['mode','at','deleted'])) && ($customId.matches(/^[A-Za-z0-9_-]{2,40}$/)))",
+        "mode": {
+          ".validate": "newData.isString() && newData.matches(/^(sale|assigned)$/)"
+        },
+        "at": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "deleted": {
+          ".validate": "newData.isBoolean()"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "userCustomItems": {
+      "$uid": {
+        ".read": "(((auth != null && root.child('roles').child(auth.uid).val() === 'admin')) || ((auth != null && auth.uid === $uid)))",
+        "$customId": {
+          ".write": "(((auth != null && root.child('roles').child(auth.uid).val() === 'admin')) && (newData.exists()))",
+          ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.hasChildren(['itemId','count','grantedBy','grantedAt','source','deleted'])) && ($customId.matches(/^[A-Za-z0-9_-]{2,40}$/)) && (newData.child('itemId').val() === $customId))",
+          "itemId": {
+            ".validate": "((newData.isString()) && (newData.val().length <= 40))"
+          },
+          "count": {
+            ".validate": "((newData.isNumber()) && (newData.val() >= 1) && (newData.val() <= 1000000) && (newData.val() % 1 === 0))"
+          },
+          "grantedBy": {
+            ".validate": "((newData.isString()) && (newData.val().length <= 64))"
+          },
+          "grantedAt": {
+            ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+          },
+          "source": {
+            ".validate": "newData.isString() && newData.matches(/^(assign|admin)$/)"
+          },
+          "deleted": {
+            ".validate": "newData.isBoolean()"
+          },
+          "deletedAt": {
+            ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+          },
+          "note": {
+            ".validate": "((newData.isString()) && (newData.val().length <= 200))"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      }
+    },
+    "userItems": {
+      "$uid": {
+        ".read": "(((auth != null && root.child('roles').child(auth.uid).val() === 'admin')) || ((auth != null && auth.uid === $uid)))",
+        "$itemId": {
+          ".write": "(((auth != null && root.child('roles').child(auth.uid).val() === 'admin')) && (newData.exists()))",
+          ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.hasChildren(['itemId','kind','count','updatedAt','updatedBy','deleted'])) && ($itemId.matches(/^[A-Za-z0-9_-]{2,40}$/)) && (newData.child('itemId').val() === $itemId))",
+          "itemId": {
+            ".validate": "((newData.isString()) && (newData.val().length <= 40))"
+          },
+          "kind": {
+            ".validate": "newData.isString() && newData.matches(/^(regular|custom)$/)"
+          },
+          "count": {
+            ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000) && (newData.val() % 1 === 0))"
+          },
+          "updatedAt": {
+            ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+          },
+          "updatedBy": {
+            ".validate": "((newData.isString()) && (newData.val().length <= 64))"
+          },
+          "deleted": {
+            ".validate": "newData.isBoolean()"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      }
+    },
+    "saves": {
+      "$uid": {
+        ".read": "(((((auth != null && root.child('roles').child(auth.uid).val() === 'admin')) || ((auth != null && auth.uid === $uid)))))",
+        ".write": "(((((auth != null && root.child('roles').child(auth.uid).val() === 'admin')) && (newData.exists()) && (((auth.uid === $uid) || (root.child('roles').child($uid).val() !== 'admin'))))) || ((((auth != null && auth.uid === $uid)) && ((((auth != null && auth.uid === $uid)) && (newData.exists()) && (root.child('users').child(auth.uid).child('status').val() === 'approved') && (root.child('userModeration').child(auth.uid).child('banned').val() !== true) && (!(root.child('userModeration').child(auth.uid).child('timeoutUntil').exists() && root.child('userModeration').child(auth.uid).child('timeoutUntil').val() > now)) && (root.child('settings').child('maintenanceMode').val() !== true) && (root.child('userModeration').child(auth.uid).child('restrictions').child('spectator').val() !== true) && (((root.child('settings').child('freezeClicking').val() !== true) || (((newData.child('lifetimeScore').val() <= data.child('lifetimeScore').val()) && (newData.child('score').val() <= data.child('score').val()) && (newData.child('stardust').val() <= data.child('stardust').val()) && (newData.child('totalManualClicks').val() <= data.child('totalManualClicks').val()))))))))))",
+        ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.hasChildren(['version','score','lifetimeScore','totalManualClicks','manualCPSBase','autoCPSBase','peakManualCPS','peakCPS','best10sBurstCPS','stardust','lifetimeStardust','eventCurrency','currentUniverse','playtimeSeconds','dailyStreak','prestiges','owned','epics','stardustOwned','upgrades','themes','settings','device','meta','pbScore','lastActiveAt','lastSavedAt','updatedAt'])))",
+        "version": {
+          ".validate": "newData.isNumber() && newData.val() === 1"
+        },
+        "score": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000))"
+        },
+        "lifetimeScore": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000))"
+        },
+        "totalManualClicks": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000) && (newData.val() % 1 === 0))"
+        },
+        "manualCPSBase": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "autoCPSBase": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "personalManualMult": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0.01) && (newData.val() <= 1000000))"
+        },
+        "personalAutoMult": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0.01) && (newData.val() <= 1000000))"
+        },
+        "personalGlobalMult": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0.01) && (newData.val() <= 1000000))"
+        },
+        "peakManualCPS": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "peakCPS": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "best10sBurstCPS": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "critChanceOverride": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1))"
+        },
+        "critMultOverride": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000))"
+        },
+        "comboPowerOverride": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000))"
+        },
+        "comboDurationOverride": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 3600))"
+        },
+        "feverTimeRemaining": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 86400))"
+        },
+        "pendingOfflineScore": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000))"
+        },
+        "stardust": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000))"
+        },
+        "lifetimeStardust": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000))"
+        },
+        "eventCurrency": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000))"
+        },
+        "currentUniverse": {
+          ".validate": "newData.isString() && newData.matches(/^(home|stardust)$/)"
+        },
+        "playtimeSeconds": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 10000000000000))"
+        },
+        "dailyStreak": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 100000) && (newData.val() % 1 === 0))"
+        },
+        "lastLoginDate": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 10))"
+        },
+        "prestiges": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 100000) && (newData.val() % 1 === 0))"
+        },
+        "pbScore": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000))"
+        },
+        "lastActiveAt": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "lastSavedAt": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "updatedAt": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "lastClickDelta": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000))"
+        },
+        "ip": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 64))"
+        },
+        "owned": {
+          ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.numChildren() <= 140))",
+          "$itemId": {
+            ".validate": "(($itemId.matches(/^[a-z0-9_-]{1,32}$/)) && (((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000) && (newData.val() % 1 === 0))))"
+          }
+        },
+        "customOwned": {
+          ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.numChildren() <= 300))",
+          "$customId": {
+            ".validate": "(($customId.matches(/^[A-Za-z0-9_-]{2,40}$/)) && (((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000) && (newData.val() % 1 === 0))))"
+          }
+        },
+        "epics": {
+          ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.numChildren() <= 60))",
+          "$epicId": {
+            ".validate": "(($epicId.matches(/^[a-z0-9_-]{1,32}$/)) && (((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000) && (newData.val() % 1 === 0))))"
+          }
+        },
+        "stardustOwned": {
+          ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.numChildren() <= 40))",
+          "$genId": {
+            ".validate": "(($genId.matches(/^[a-z0-9_-]{1,32}$/)) && (((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000) && (newData.val() % 1 === 0))))"
+          }
+        },
+        "upgrades": {
+          ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.numChildren() <= 5))",
+          "resonance": {
+            ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 20) && (newData.val() % 1 === 0))"
+          },
+          "hyperdrive": {
+            ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 10) && (newData.val() % 1 === 0))"
+          },
+          "tap": {
+            ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 30) && (newData.val() % 1 === 0))"
+          },
+          "lens": {
+            ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 20) && (newData.val() % 1 === 0))"
+          },
+          "forge": {
+            ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 20) && (newData.val() % 1 === 0))"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "themes": {
+          ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.numChildren() <= 2))",
+          "equipped": {
+            ".validate": "((newData.isString()) && (newData.val().length <= 40))"
+          },
+          "owned": {
+            ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.numChildren() <= 80))",
+            "$themeId": {
+              ".validate": "(($themeId.matches(/^[a-z0-9_-]{1,32}$/)) && (((newData.isBoolean()) || (newData.isNumber()))))"
+            }
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "tasks": {
+          ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.numChildren() <= 120))",
+          "$taskId": {
+            ".validate": "(newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)",
+            "count": {
+              ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000) && (newData.val() % 1 === 0))"
+            },
+            "lastClaimedAt": {
+              ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+            },
+            "claimed": {
+              ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 100) && (newData.val() % 1 === 0))"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "achievements": {
+          ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.numChildren() <= 120))",
+          "$achId": {
+            ".validate": "(($achId.matches(/^[a-z0-9_-]{1,32}$/)) && (((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))))"
+          }
+        },
+        "splits": {
+          ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.numChildren() <= 20))",
+          "$splitKey": {
+            ".validate": "(($splitKey.matches(/^[0-9A-Za-z]{1,10}$/)) && (((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))))"
+          }
+        },
+        "runs": {
+          ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.numChildren() <= 30))",
+          "$runId": {
+            ".validate": "(newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)",
+            "at": {
+              ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+            },
+            "score": {
+              ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000))"
+            },
+            "cps": {
+              ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000))"
+            },
+            "mode": {
+              ".validate": "((newData.isString()) && (newData.val().length <= 16))"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "giftTree": {
+          ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.numChildren() <= 2))",
+          "cap": {
+            ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 100) && (newData.val() % 1 === 0))"
+          },
+          "gifts": {
+            ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.numChildren() <= 100))",
+            "$giftId": {
+              ".validate": "(newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)",
+              "from": {
+                ".validate": "((newData.isString()) && (newData.val().length <= 40))"
+              },
+              "at": {
+                ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+              },
+              "opened": {
+                ".validate": "newData.isBoolean()"
+              },
+              "value": {
+                ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 100000))"
+              },
+              "emoji": {
+                ".validate": "((newData.isString()) && (newData.val().length <= 8))"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "customPricing": {
+          ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.numChildren() <= 300))",
+          "$priceId": {
+            ".validate": "(($priceId.matches(/^[A-Za-z0-9_-]{2,40}$/)) && (((newData.isNumber()) && (newData.val() >= 0.01) && (newData.val() <= 10))))"
+          }
+        },
+        "resetCodeHash": {
+          ".validate": "((newData.isString()) && (newData.val().length <= 128))"
+        },
+        "resetLockUntil": {
+          ".validate": "((newData.isNumber()) && (newData.val() >= 0) && (newData.val() <= 1000000000000000))"
+        },
+        "settings": {
+          ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.numChildren() <= 10))",
+          "notation": {
+            ".validate": "newData.isString() && newData.matches(/^(short|sci|full)$/)"
+          },
+          "lowPower": {
+            ".validate": "newData.isBoolean()"
+          },
+          "sound": {
+            ".validate": "newData.isString() && newData.matches(/^(thock|click|retro|silent)$/)"
+          },
+          "i18n": {
+            ".validate": "newData.isString() && newData.matches(/^(en|ko)$/)"
+          },
+          "keybind": {
+            ".validate": "((newData.isString()) && (newData.val().length <= 20))"
+          },
+          "particles": {
+            ".validate": "newData.isBoolean()"
+          },
+          "haptics": {
+            ".validate": "newData.isBoolean()"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "device": {
+          ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.hasChildren(['ua','platform','touch'])))",
+          "ua": {
+            ".validate": "((newData.isString()) && (newData.val().length <= 200))"
+          },
+          "platform": {
+            ".validate": "((newData.isString()) && (newData.val().length <= 40))"
+          },
+          "touch": {
+            ".validate": "newData.isBoolean()"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "meta": {
+          ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)) && (newData.hasChildren(['flags','clientBuild'])))",
+          "flags": {
+            ".validate": "((newData.isString()) && (newData.val().length <= 200))"
+          },
+          "clientBuild": {
+            ".validate": "((newData.isString()) && (newData.val().length <= 16))"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "$other": {
+      ".validate": false,
+      ".read": false,
+      ".write": false
+    }
+  }
+}

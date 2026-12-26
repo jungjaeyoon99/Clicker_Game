@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>🛡️ Head-Admin — Clicker_Game</title>
+<link rel="stylesheet" href="../css/admin.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🛡️</text></svg>">
+</head>
+<body>
+<header id="adminTop">
+  <div class="brand">🛡️ <b>Clicker_Game</b> · <span>Supreme Head-Admin</span></div>
+  <div class="topRight">
+    <span id="adminUserChip" class="chip hidden"></span>
+    <a class="btn small" href="../index.html">🎮 Game</a>
+    <button id="btnAdminSignOut" class="btn small hidden">Sign out</button>
+  </div>
+</header>
+
+<!-- Gate: sign-in / not-admin message -->
+<section id="adminGate" class="gate">
+  <div class="gateCard">
+    <h2 id="gateTitle">🛡️ Head-Admin access</h2>
+    <p id="gateMsg" class="muted">Sign in with your admin account (roles/&lt;uid&gt; = "admin", set in Firebase Console).</p>
+    <div id="gateForm">
+      <input id="gateEmail" type="email" placeholder="Admin email" autocomplete="email">
+      <input id="gatePassword" type="password" placeholder="Password" autocomplete="current-password">
+      <button id="gateSignIn" class="btn btn-primary btn-block">Sign in</button>
+    </div>
+    <div id="gateError" class="msg hidden"></div>
+    <div id="gateSignOutWrap" class="hidden"><button id="gateSignOut" class="btn btn-block">Sign out & use another account</button></div>
+  </div>
+</section>
+
+<!-- Admin app -->
+<div id="adminApp" class="hidden">
+  <nav id="groupTabs" class="groupTabs"></nav>
+  <nav id="subTabs" class="subTabs"></nav>
+  <main id="tabContent" class="tabContent"></main>
+  <footer class="adminFoot">
+    <span>Clicker_Game Head-Admin console · every write is logged to <code>adminLogs</code> (append-only).</span>
+    <span class="copyright">© 2026 Jeong Jae Yun. All rights reserved.</span>
+  </footer>
+</div>
+
+<!-- Generic admin modal (re-auth, editors, diff) -->
+<div id="adminModal" class="modalOverlay hidden">
+  <div class="modalCard">
+    <div class="modalHead"><h3 id="adminModalTitle">Title</h3><button id="adminModalClose" class="modalClose">✕</button></div>
+    <div id="adminModalBody" class="modalBody"></div>
+  </div>
+</div>
+
+<div id="adminToastRoot" class="toastRoot"></div>
+
+<script src="../js/big.js"></script>
+<script src="../js/catalog.js"></script>
+<script src="../js/math.js"></script>
+<script src="../js/firebase-config.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script src="../js/store.js"></script>
+<script src="../js/rules-hash.js"></script>
+<script src="admin.js"></script>
+</body>
+</html>

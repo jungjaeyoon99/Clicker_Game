@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>SPACEBAR CLICKER ⚡ Clicker_Game</title>
+<meta name="description" content="Spacebar Clicker — the biggest clicker game. Hit Space, build an empire from Stone Age to Deep Sea, open the Stardust Universe, and collect admin-made special items.">
+<link rel="stylesheet" href="css/styles.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⌨️</text></svg>">
+</head>
+<body data-theme="default">
+<div id="app">
+
+  <!-- ── Top bar ─────────────────────────────────────────────────────────── -->
+  <header id="topbar">
+    <div class="brand">⌨️ <span class="brandText" data-i18n="title">SPACEBAR CLICKER</span></div>
+    <div class="topActions">
+      <button id="btnLang" class="btn-ghost" title="Language / 언어">한국어</button>
+      <button id="btnLowPower" class="btn-ghost" title="Low-power / Chromebook mode">🔋</button>
+      <span id="userChip" class="userChip hidden"></span>
+      <a id="btnAdmin" class="btn btn-admin hidden" href="admin/">🛡️ <span data-i18n="admin">Admin Panel</span></a>
+      <button id="btnSignOut" class="btn-ghost hidden"><span data-i18n="signOut">Sign out</span></button>
+    </div>
+  </header>
+
+  <div id="noticeBanner" class="banner hidden"></div>
+  <div id="maintBanner" class="banner banner-warn hidden"></div>
+  <div id="timeoutBanner" class="banner banner-warn hidden"></div>
+  <div id="spectatorBanner" class="banner banner-warn hidden"></div>
+
+  <main>
+    <!-- ── Auth view ─────────────────────────────────────────────────────── -->
+    <section id="authView" class="view hidden">
+      <div class="authCard glass">
+        <h1>⌨️ <span data-i18n="title">SPACEBAR CLICKER</span></h1>
+        <p class="tagline" data-i18n="tagline">Hit your Spacebar to score! Try to score 100M in one hour!</p>
+        <p class="muted" data-i18n="noticeLogin">Sign in to sync your score, leaderboard and special items.</p>
+        <form id="authForm" autocomplete="on">
+          <input id="authEmail" type="email" placeholder="Email" required autocomplete="email">
+          <input id="authPassword" type="password" placeholder="Password (6+ chars)" required minlength="6" autocomplete="current-password">
+          <input id="authName" type="text" placeholder="Display name" maxlength="20" class="hidden">
+          <button type="submit" id="authSubmit" class="btn btn-primary"><span data-i18n="signIn">Sign in</span></button>
+        </form>
+        <div class="authSwitch">
+          <span id="authSwitchText">New here?</span>
+          <button type="button" id="btnToggleSignup" class="btn-link">Create an account</button>
+        </div>
+        <div id="authMsg" class="msg hidden"></div>
+        <div id="authLocalOnly" class="hidden">
+          <button type="button" id="btnPlayLocal" class="btn btn-primary">▶ Play offline (not synced)</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── Status view (pending / rejected / banned) ─────────────────────── -->
+    <section id="statusView" class="view hidden">
+      <div class="authCard glass">
+        <h2 id="statusIcon">⏳</h2>
+        <h3 id="statusTitle">Waiting for approval</h3>
+        <p id="statusMsg" class="muted"></p>
+        <div id="statusActions">
+          <button id="btnStatusCheck" class="btn btn-primary">Check again</button>
+          <button id="btnStatusSignOut" class="btn-ghost">Sign out</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── Game view ─────────────────────────────────────────────────────── -->
+    <section id="gameView" class="view hidden">
+
+      <div id="statsRow" class="statsRow">
+        <div class="statCard statScore">
+          <div class="statLabel">SCORE</div>
+          <div id="bigScore" class="bigScore">0</div>
+          <div class="statSub"><span data-i18n="lifetime">Lifetime</span>: <b id="lifeScore">0</b></div>
+        </div>
+        <div class="statCard"><div class="statLabel"><span data-i18n="cpsAuto">CPS Auto</span></div><div id="statAuto" class="statVal">0</div></div>
+        <div class="statCard"><div class="statLabel"><span data-i18n="cpsManual">CPS Manual</span></div><div id="statManual" class="statVal">0</div></div>
+        <div class="statCard statStardust"><div class="statLabel">✨ STARDUST</div><div id="statStardust" class="statVal">0</div><div class="statSub"><span id="statStardustRate">+0/s</span></div></div>
+        <div class="statCard"><div class="statLabel"><span data-i18n="playtime">Playtime</span></div><div id="statPlaytime" class="statVal">0s</div><div class="statSub"><span data-i18n="streak">Streak</span> <b id="statStreak">0</b></div></div>
+      </div>
+
+      <div id="universeSwitch" class="universeSwitch">
+        <button id="btnUniHome" class="uniBtn active">🌍 <span data-i18n="homeUniverse">Home Universe</span></button>
+        <button id="btnUniStardust" class="uniBtn">🌌 <span data-i18n="stardustUniverse">Stardust Universe</span> <span id="wormholeLock">🔒</span></button>
+      </div>
+
+      <div id="hero">
+        <div id="cpsPills">
+          <span class="cpsPill" id="cpsAutoPill">🚀 CPS Auto <b id="cpsAutoVal">0.000</b></span>
+          <span class="cpsPill" id="cpsManualPill">🚀 CPS Manual <b id="cpsManualVal">1.000</b></span>
+          <span class="cpsPill cpsFever hidden" id="feverPill">🔥 FEVER ×<b id="feverMultVal">2</b> <span id="feverClock"></span></span>
+        </div>
+        <div id="comboWrap" title="Click combo heat — builds with rapid taps, decays over time">
+          <div id="comboBar"><div id="comboFill"></div></div>
+          <span id="comboText">COMBO ×1.00</span>
+        </div>
+        <div id="heroInner">
+          <button id="spacebar" type="button" aria-label="Spacebar"><span id="spacebarText">SPACEBAR</span></button>
+          <div id="popupLayer" aria-hidden="true"></div>
+          <div id="eventLayer" aria-hidden="true"></div>
+        </div>
+        <div id="bossBar" class="bossBar hidden">
+          <span id="bossEmoji">🐲</span>
+          <div class="bossTrack"><div id="bossFill"></div></div>
+          <span id="bossLabel">BOSS 100%</span>
+        </div>
+        <div id="feverBar" class="feverBar hidden">🔥 FEVER TIME <span id="feverTimeClock"></span></div>
+      </div>
+
+      <div id="toolRow" class="toolRow">
+        <button id="btnTasks" class="toolBtn">📜 <span data-i18n="tasks">Tasks</span> <span id="taskBadge" class="badge hidden">0</span></button>
+        <button id="btnThemes" class="toolBtn">🎨 <span data-i18n="themes">Themes</span></button>
+        <button id="btnEpics" class="toolBtn">🏆 <span data-i18n="epics">Epic Trophy Shelf</span></button>
+        <button id="btnStats" class="toolBtn">📊 <span data-i18n="stats">Stats</span></button>
+        <button id="btnData" class="toolBtn">🛡️ <span data-i18n="data">Data</span></button>
+        <button id="btnBoard" class="toolBtn">🏆 <span data-i18n="leaderboard">Leaderboard</span></button>
+        <button id="btnGifts" class="toolBtn">🎁 <span data-i18n="giftTree">Gift Tree</span> <span id="giftBadge" class="badge hidden">0</span></button>
+        <button id="btnChangelog" class="toolBtn">📝 v1.0</button>
+      </div>
+
+      <div id="syncBar" class="syncBar">
+        <span class="dot" id="syncDot"></span>
+        <span id="syncStatus">Not synced yet</span>
+        <button id="btnSyncNow" class="btn small">⟳ <span data-i18n="syncNow">Sync now</span></button>
+        <span class="syncHint" id="syncHint"></span>
+      </div>
+
+      <!-- ── Regular shop ────────────────────────────────────────────────── -->
+      <section id="shopSection" class="shopSection">
+        <div class="sectionHead">
+          <h2>🛒 <span data-i18n="shop">Shop</span> <span id="earaProgress" class="sectionSub"></span></h2>
+          <div class="shopControls">
+            <div id="buyAmounts" class="amountGroup">
+              <button data-amt="1" class="active">x1</button><button data-amt="10">x10</button><button data-amt="100">x100</button><button data-amt="max">MAX</button>
+            </div>
+            <label class="chk"><input type="checkbox" id="chkAffordable"> Affordable only</label>
+            <label class="chk"><input type="checkbox" id="chkHideMax"> Hide maxed</label>
+          </div>
+        </div>
+        <nav id="eraTabs" class="eraTabs"></nav>
+        <div id="shopList" class="shopList"></div>
+        <div id="shopEmpty" class="hidden muted pad">Nothing here. Try a different filter.</div>
+      </section>
+
+      <!-- ── Admin Special / Custom Items — SEPARATE dedicated space ─────── -->
+      <section id="customSection" class="shopSection specialSpace">
+        <div class="sectionHead">
+          <h2>✨ <span data-i18n="special">Special · Custom Items</span></h2>
+          <span class="pill pill-gold">ADMIN-MADE</span>
+        </div>
+        <p class="specialNote">A separate space for items created by the Head-Admin in the admin panel. <b>판매 중</b> items can be bought here; <b>할당됨</b> items are already in your collection. Draft items never appear here.</p>
+        <div id="customList" class="shopList"></div>
+        <div id="customEmpty" class="muted pad">No special items yet. The Head-Admin can create them in 🛡️ Admin Panel → 특별 아이템.</div>
+      </section>
+
+      <!-- ── Stardust Universe shop ──────────────────────────────────────── -->
+      <section id="stardustSection" class="shopSection stardustSpace hidden">
+        <div class="sectionHead">
+          <h2>🌌 Stardust Universe — <span data-i18n="stardustTab">Stardust</span> Shop</h2>
+          <span class="pill">✨ <b id="stardustBank">0</b></span>
+        </div>
+        <p class="specialNote">Stardust is a second currency. Generators collect it in both universes. <b>Resonance</b> boosts Home CPS (max 20, ×3). <b>Hyperdrive</b> boosts generators (max 10, ×2).</p>
+        <div id="stardustUpgrades" class="shopList"></div>
+        <h3 class="subHead">Generators</h3>
+        <div id="stardustGens" class="shopList"></div>
+        <div class="ascendBox">
+          <div><b>♾️ Prestige Reset</b> — reset Home progress for a permanent <b>+25%</b> bonus per prestige level. Keeps Epics, Themes, Achievements, Stardust upgrades and Admin-assigned custom items.</div>
+          <button id="btnPrestige" class="btn btn-gold">⊕ Prestige Preview</button>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <footer>
+    <div class="footLinks">
+      <a href="https://www.arealme.com/spacebar-clicker/en/" target="_blank" rel="noopener">Inspired by A Real Me's Spacebar Clicker</a>
+      <span>·</span><span id="footVersion">Clicker_Game v1.0.0</span>
+    </div>
+    <div class="copyright">© 2026 Jeong Jae Yun. All rights reserved.</div>
+  </footer>
+</div>
+
+<!-- ── Generic modal ──────────────────────────────────────────────────────── -->
+<div id="modalOverlay" class="modalOverlay hidden">
+  <div class="modalCard" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modalHead">
+      <h3 id="modalTitle">Title</h3>
+      <button id="modalClose" class="modalClose" aria-label="Close">✕</button>
+    </div>
+    <div id="modalBody" class="modalBody"></div>
+  </div>
+</div>
+
+<div id="toastRoot" class="toastRoot"></div>
+<div id="fxBurst" class="fxBurst hidden"></div>
+
+<script src="js/firebase-config.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script src="js/big.js"></script>
+<script src="js/catalog.js"></script>
+<script src="js/math.js"></script>
+<script src="js/store.js"></script>
+<script src="js/rules-hash.js"></script>
+<script src="js/game.js"></script>
+</body>
+</html>

@@ -1,0 +1,424 @@
+/* ============================================================================
+   Clicker_Game — js/catalog.js
+   Static game content: eras, regular shop catalog, epic milestones, themes,
+   tasks, achievements, Stardust Universe generators & upgrades, speedrun goals,
+   changelog, i18n dictionary.
+   ========================================================================== */
+(function (global) {
+  'use strict';
+
+  /* ── Balance scale (24h+ tuning, #14205) ────────────────────────────────────
+     RAW holds the classic long-form cost ladder (Stone 10 → Hadal Engine 6.4e48).
+     To land the 24h+ play-time target AND keep the suffix goals (1T · 1Qa · 1Qi ·
+     1Sx · 1Sp+) meaningful during the late game, costs / CPS above 1e3 are
+     log-compressed:   newLog = 3 + (log10(x) - 3) * K   with K = 0.524
+     so 6.4e48 → ~1.1e27 (final epic), while ≤ 1e3 stays untouched.
+     scripts/verify_balance.js simulates a greedy active player on the FINAL
+     catalog and prints time-to-milestone for every era / epic / goal. */
+  var BALANCE_K = 0.524;
+  function sc(x) {
+    if (!x || x <= 1000) return x;
+    var nl = 3 + (Math.log10(x) - 3) * BALANCE_K;
+    var v = Math.pow(10, nl);
+    var mag = Math.pow(10, Math.floor(nl) - 2);
+    return Math.max(1, Math.round(v / mag) * mag) || v;
+  }
+
+  /* ── Payback curve (seconds for level-0 cost to repay itself) ─────────────
+     This is the real balance dial for the 24h+ target (#14205). Each era has a
+     base payback; items inside an era fan out 0.75× → 1.30× of it.  CPS is
+     DERIVED from cost ÷ payback so the curve never drifts out of shape. */
+  var PAYBACK_MULT = 2.3;  // global dial (see scripts/verify_balance.js)
+  var ERA_PAYBACK = { stone: 30, tools: 45, school: 60, nature: 95, animals: 170, food: 330, sports: 520, land: 760,
+    water: 1150, air: 1450, energy: 1850, computing: 2250, spaceflight: 2700, spaceships: 3300, quantum: 4000,
+    cosmic: 6800, deepsea: 9000 };
+
+  /* Prestige requirement (cumulative lifetime score) — first loop opens at the
+     Deep Sea frontier (1e25); each further prestige needs 1000× more. */
+  function prestigeReq(p) { return 1e26 * Math.pow(1000, p || 0); }
+
+  /* ── Eras (17 progression stages) ───────────────────────────────────────── */
+  var ERAS = [
+    { id: 'stone', icon: '🪨', en: 'Stone Age', ko: '돌 시대', unlockAt: 0 },
+    { id: 'tools', icon: '🔪', en: 'Tools & Ammo', ko: '도구 · 탄약', unlockAt: 120 },
+    { id: 'school', icon: '✏️', en: 'Everyday & School', ko: '일상 · 학교', unlockAt: 15e3 },
+    { id: 'nature', icon: '🌩️', en: 'Nature & Weather', ko: '자연 · 날씨', unlockAt: 4e5 },
+    { id: 'animals', icon: '🐾', en: 'Animals', ko: '동물', unlockAt: 5e6 },
+    { id: 'food', icon: '🍔', en: 'Food & Energy', ko: '음식 · 에너지', unlockAt: 6e7 },
+    { id: 'sports', icon: '⚽', en: 'Sports', ko: '스포츠', unlockAt: 6e8 },
+    { id: 'land', icon: '🚗', en: 'Land Vehicles', ko: '육상 교통수단', unlockAt: 5e9 },
+    { id: 'water', icon: '🚢', en: 'Watercraft', ko: '선박', unlockAt: 5e10 },
+    { id: 'air', icon: '✈️', en: 'Aircraft', ko: '항공기', unlockAt: 5e11 },
+    { id: 'energy', icon: '⚡', en: 'Renewable & Industrial Energy', ko: '에너지 산업', unlockAt: 5e12 },
+    { id: 'computing', icon: '💻', en: 'Computing & AI', ko: '컴퓨팅 · AI', unlockAt: 5e13 },
+    { id: 'spaceflight', icon: '🛰️', en: 'Spaceflight & Satellites', ko: '우주비행 · 위성', unlockAt: 5e14 },
+    { id: 'spaceships', icon: '🚀', en: 'Spaceship Series', ko: '우주선 시리즈', unlockAt: 5e15 },
+    { id: 'quantum', icon: '⚛️', en: 'Quantum & Theoretical Tech', ko: '양자 · 이론 기술', unlockAt: 5e16 },
+    { id: 'cosmic', icon: '🌌', en: 'Cosmic Phenomena', ko: '우주 현상', unlockAt: 5e17 },
+    { id: 'deepsea', icon: '🌊', en: 'Deep Sea Expedition', ko: '심해 탐사', unlockAt: 5e18 }
+  ];
+
+  /* ── Regular catalog ────────────────────────────────────────────────────── */
+  /* [id, era, icon, en, ko, cost, scale, cps, opts?] */
+  var RAW = [
+    /* 1 Stone Age */
+    ['stone', 'stone', '🪨', 'Stone', '돌멩이', 10, 1.1, 0.1],
+    ['pebble', 'stone', '🔘', 'Pebble', '조약돌', 45, 1.12, 0.5],
+    ['sharp-rock', 'stone', '🪨', 'Sharp Rock', '뾰족한 돌', 260, 1.15, 2],
+    ['wooden-club', 'stone', '🏏', 'Wooden Club', '나무 몽둥이', 1500, 1.18, 10],
+    /* 2 Tools & Ammo */
+    ['knife', 'tools', '🔪', 'Knife', '칼', 30, 1.1, 0.2],
+    ['revolver', 'tools', '🔫', 'Revolver', '리볼버', 120, 1.3, 2],
+    ['rifle', 'tools', '🎯', 'Rifle', '소총', 500, 1.4, 5],
+    ['bullet', 'tools', '💥', 'Bullet', '총알', 6000, 4, 0, { mult: 2, maxOwned: 1, desc: 'A messenger of fate at deadly speed. x2 ALL clicks!' }],
+    ['axe', 'tools', '🪓', 'Axe', '도끼', 8000, 1.25, 45],
+    ['hammer', 'tools', '🔨', 'Hammer', '망치', 30000, 1.25, 160],
+    ['pickaxe', 'tools', '⛏️', 'Pickaxe', '곡괭이', 120000, 1.28, 600],
+    /* 3 Everyday & School */
+    ['pencil', 'school', '✏️', 'Pencil', '연필', 180000, 1.3, 750],
+    ['eraser', 'school', '🧽', 'Eraser', '지우개', 900000, 1.3, 3600],
+    ['notebook', 'school', '📒', 'Notebook', '공책', 4.5e6, 1.32, 16000],
+    ['calculator', 'school', '🧮', 'Calculator', '계산기', 2.2e7, 1.35, 75000],
+    ['mini-launcher', 'school', '🧨', 'Mini Launcher', '미니 런처', 2.4e7, 1.5, 60000],
+    ['bullet-storm', 'school', '🔫', 'Bullets', '총탄 세례', 99999, 4, 0, { mult: 2, maxOwned: 1, desc: 'Heralds of war. x2 ALL clicks!' }],
+    ['machine-gun', 'school', '🔫', 'Machine Gun', '기관총', 4e7, 1.4, 1.1e5],
+    ['laptop', 'school', '💻', 'Laptop', '노트북', 9e7, 1.38, 4.2e5],
+    /* 4 Nature & Weather */
+    ['grenade', 'nature', '💣', 'Grenade', '수류탄', 1.6e8, 1.4, 6.5e5],
+    ['sniper-rifle', 'nature', '🎯', 'Sniper Rifle', '저격총', 3e8, 1.4, 1.2e6],
+    ['uzi', 'nature', '🔫', 'Uzi', '우지', 7e8, 1.4, 2.6e6],
+    ['raindrop', 'nature', '💧', 'Raindrop', '빗방울', 1.4e9, 1.4, 5e6],
+    ['snowflake', 'nature', '❄️', 'Snowflake', '눈송이', 5e9, 1.42, 1.6e7],
+    ['wind-gust', 'nature', '🌬️', 'Wind Gust', '돌풍', 1.8e10, 1.42, 5.2e7],
+    ['thunderbolt', 'nature', '⚡', 'Thunderbolt', '번개', 6e10, 1.45, 1.6e8],
+    ['volcano', 'nature', '🌋', 'Volcano', '화산', 2e11, 1.45, 4.8e8],
+    /* 5 Animals */
+    ['heavy-tank', 'animals', '🚛', 'Heavy Tank', '중전차', 5e6, 1.4, 1.5e5],
+    ['mouse', 'animals', '🐭', 'Mouse', '생쥐', 1e12, 1.45, 2.2e9],
+    ['cat', 'animals', '🐱', 'Cat', '고양이', 4e12, 1.45, 8e9],
+    ['dog', 'animals', '🐶', 'Dog', '강아지', 1.6e13, 1.46, 3e10],
+    ['horse', 'animals', '🐴', 'Horse', '말', 6e13, 1.46, 1e11],
+    ['dolphin', 'animals', '🐬', 'Dolphin', '돌고래', 2.4e14, 1.48, 3.6e11],
+    ['eagle', 'animals', '🦅', 'Eagle', '독수리', 9e14, 1.48, 1.25e12],
+    /* 6 Food & Energy */
+    ['apple', 'food', '🍎', 'Apple', '사과', 3.4e15, 1.48, 4.2e12],
+    ['pizza', 'food', '🍕', 'Pizza', '피자', 1.3e16, 1.5, 1.5e13],
+    ['coffee', 'food', '☕', 'Coffee', '커피', 5e16, 1.5, 5.2e13],
+    ['energy-drink', 'food', '🥤', 'Energy Drink', '에너지 드링크', 2e17, 1.5, 1.9e14],
+    ['sushi', 'food', '🍣', 'Sushi', '초밥', 8e17, 1.52, 7e14],
+    /* 7 Sports */
+    ['soccer-ball', 'sports', '⚽', 'Soccer Ball', '축구공', 3e18, 1.52, 2.4e15],
+    ['basketball', 'sports', '🏀', 'Basketball', '농구공', 1.2e19, 1.52, 8.8e15],
+    ['tennis-racket', 'sports', '🎾', 'Tennis Racket', '테니스 라켓', 5e19, 1.53, 3.4e16],
+    ['skateboard', 'sports', '🛹', 'Skateboard', '스케이트보드', 2e20, 1.53, 1.25e17],
+    ['dumbbell', 'sports', '🏋️', 'Dumbbell', '덤벨', 8e20, 1.54, 4.8e17],
+    /* 8 Land vehicles */
+    ['bicycle', 'land', '🚲', 'Bicycle', '자전거', 3.2e21, 1.54, 1.8e18],
+    ['scooter', 'land', '🛵', 'Scooter', '스쿠터', 1.3e22, 1.54, 6.8e18],
+    ['car', 'land', '🚗', 'Car', '자동차', 5.2e22, 1.55, 2.6e19],
+    ['truck', 'land', '🚚', 'Truck', '트럭', 2.1e23, 1.55, 9.8e19],
+    ['bulldozer', 'land', '🚜', 'Bulldozer', '불도저', 8.5e23, 1.56, 3.8e20],
+    ['race-car', 'land', '🏎️', 'Race Car', '경주용 차', 3.4e24, 1.56, 1.45e21],
+    /* 9 Watercraft */
+    ['kayak', 'water', '🛶', 'Kayak', '카약', 1.4e25, 1.56, 5.6e21],
+    ['sailboat', 'water', '⛵', 'Sailboat', '요트', 5.6e25, 1.57, 2.2e22],
+    ['speedboat', 'water', '🚤', 'Speedboat', '쾌속정', 2.2e26, 1.57, 8.5e22],
+    ['torpedo', 'water', '🚀', 'Torpedo', '어뢰', 99999999, 4, 0, { mult: 2, maxOwned: 1, desc: 'A silent stalker of the deep. x2 ALL clicks!' }],
+    ['submarine', 'water', '🚢', 'Submarine', '잠수함', 9e26, 1.58, 3.2e23],
+    ['cruise-ship', 'water', '🛳️', 'Cruise Ship', '크루즈선', 3.6e27, 1.58, 1.25e24],
+    /* 10 Aircraft */
+    ['drone', 'air', '🛸', 'Drone', '드론', 1.4e28, 1.58, 4.8e24],
+    ['helicopter', 'air', '🚁', 'Helicopter', '헬리콥터', 5.6e28, 1.59, 1.8e25],
+    ['fighter-jet', 'air', '✈️', 'Fighter Jet', '전투기', 2.2e29, 1.59, 7e25],
+    ['rocket', 'air', '🚀', 'Rocket', '로켓', 9e29, 1.6, 2.8e26],
+    /* 11 Energy */
+    ['solar-panel', 'energy', '🔆', 'Solar Panel', '태양광 패널', 1.2e30, 1.6, 3.8e27],
+    ['wind-turbine', 'energy', '🌬️', 'Wind Turbine', '풍력 터빈', 5e30, 1.6, 1.5e28],
+    ['hydro-dam', 'energy', '💧', 'Hydro Dam', '수력 댐', 2e31, 1.61, 6e28],
+    ['nuclear-reactor', 'energy', '☢️', 'Nuclear Reactor', '원자로', 8e31, 1.61, 2.4e29],
+    ['fusion-plant', 'energy', '⚛️', 'Fusion Plant', '핵융합 발전소', 3.2e32, 1.62, 9.5e29],
+    /* 12 Computing & AI */
+    ['server-rack', 'computing', '🗄️', 'Server Rack', '서버 랙', 1.3e33, 1.62, 3.6e30],
+    ['supercomputer', 'computing', '🖥️', 'Supercomputer', '슈퍼컴퓨터', 5.2e33, 1.63, 1.4e31],
+    ['ai-core', 'computing', '🧠', 'AI Core', 'AI 코어', 2.1e34, 1.63, 5.5e31],
+    ['quantum-computer', 'computing', '💠', 'Quantum Computer', '양자 컴퓨터', 8.5e34, 1.64, 2.2e32],
+    /* 13 Spaceflight & Satellites */
+    ['satellite', 'spaceflight', '🛰️', 'Satellite', '인공위성', 3.4e35, 1.64, 8.5e32],
+    ['orbital-station', 'spaceflight', '🛰️', 'Orbital Station', '궤도 정거장', 1.4e36, 1.65, 3.4e33],
+    ['lunar-lander', 'spaceflight', '🌕', 'Lunar Lander', '달 착륙선', 5.6e36, 1.65, 1.3e34],
+    ['mars-rover', 'spaceflight', '🔴', 'Mars Rover', '화성 탐사차', 2.2e37, 1.66, 5.2e34],
+    ['starship', 'spaceflight', '🚀', 'Starship', '스타십', 9e37, 1.66, 2.1e35],
+    /* 14 Spaceship Series (arealme-inspired one-time multipliers) */
+    ['experimental-shuttle', 'spaceships', '🚀', 'Experimental Shuttle', '실험용 셔틀', 6e11, 4, 0, { mult: 2, maxOwned: 1, desc: 'A prototype testing the boundaries of flight. x2 ALL clicks!' }],
+    ['orbital-shuttle', 'spaceships', '🛸', 'Orbital Shuttle', '궤도 셔틀', 7e12, 4, 0, { mult: 2, maxOwned: 1, desc: 'Built for orbital missions. x2 ALL clicks!' }],
+    ['adv-space-shuttle', 'spaceships', '🛸', 'Advanced Space Shuttle', '최신형 셔틀', 8e13, 4, 0, { mult: 2, maxOwned: 1, desc: 'An advanced shuttle. x2 ALL clicks!' }],
+    ['interstellar-starship', 'spaceships', '🌠', 'Interstellar Starship', '성간 우주선', 1e16, 4, 0, { mult: 3, maxOwned: 1, desc: 'An interstellar starship traversing galaxies. x3 ALL clicks!' }],
+    ['galactic-cruiser', 'spaceships', '🚀', 'Galactic Cruiser', '은하 순양함', 4e38, 1.67, 8.5e35],
+    ['warp-dreadnought', 'spaceships', '🛸', 'Warp Dreadnought', '워프 드레드노트', 1.6e39, 1.68, 3.4e36],
+    /* 15 Quantum & Theoretical Tech */
+    ['qubit', 'quantum', '🔷', 'Qubit', '큐비트', 6.4e39, 1.68, 1.35e37],
+    ['entangled-pair', 'quantum', '🔗', 'Entangled Pair', '얽힌 쌍', 2.5e40, 1.69, 5.2e37],
+    ['quantum-gate', 'quantum', '🚪', 'Quantum Gate', '양자 게이트', 1e41, 1.69, 2.1e38],
+    ['singularity-engine', 'quantum', '🌀', 'Quantum Singularity Engine', '양자 특이점 엔진', 4e41, 1.7, 8.4e38],
+    ['antimatter-battery', 'quantum', '🔋', 'Antimatter Battery', '반물질 배터리', 1.6e42, 1.7, 3.3e39],
+    /* 16 Cosmic Phenomena */
+    ['asteroid', 'cosmic', '☄️', 'Asteroid', '소행성', 6.4e42, 1.7, 1.3e40],
+    ['comet', 'cosmic', '🌠', 'Comet', '혜성', 2.5e43, 1.71, 5.1e40],
+    ['nebula', 'cosmic', '🌌', 'Nebula', '성운', 1e44, 1.71, 2e41],
+    ['supernova', 'cosmic', '💥', 'Supernova', '초신성', 4e44, 1.72, 8.2e41],
+    ['black-hole', 'cosmic', '🕳️', 'Black Hole', '블랙홀', 1.6e45, 1.72, 3.3e42],
+    /* 17 Deep Sea Expedition */
+    ['abyssal-diving-bell', 'deepsea', '🔔', 'Abyssal Diving Bell', '심해 잠수 종', 6.4e45, 1.72, 1.3e43],
+    ['hydrothermal-vent', 'deepsea', '♨️', 'Hydrothermal Vent', '열수 분출구', 2.5e46, 1.73, 5.1e43],
+    ['bioluminescent-jelly', 'deepsea', '🪼', 'Bioluminescent Jelly', '발광 해파리', 1e47, 1.73, 2e44],
+    ['bathyscaphe', 'deepsea', '🛸', 'Bathyscaphe', '바티스카프', 4e47, 1.74, 8.2e44],
+    ['atlantis-reactor', 'deepsea', '🔱', 'Atlantis Reactor', '아틀란티스 원자로', 1.6e48, 1.74, 3.3e45],
+    ['hadal-engine', 'deepsea', '🌊', 'Hadal Engine', '극해 엔진', 6.4e48, 1.75, 1.3e46]
+  ];
+
+  /* derive CPS from cost ÷ era payback */
+  var ERA_COUNTS = {}, ERA_SEEN = {};
+  RAW.forEach(function (r) { ERA_COUNTS[r[1]] = (ERA_COUNTS[r[1]] || 0) + 1; });
+  var CATALOG = RAW.map(function (r) {
+    var id = r[0], era = r[1], icon = r[2], en = r[3], ko = r[4], rawCost = r[5], scale = r[6], o = r[8] || {};
+    var costN = sc(rawCost);
+    if (o.mult) return { id: id, era: era, icon: icon, en: en, ko: ko, cost: costN, scale: scale, cps: 0,
+      mult: o.mult, maxOwned: 1, manual: 0, desc: o.desc || '', descEn: o.desc || '' };
+    var idx = ERA_SEEN[era] || 0; ERA_SEEN[era] = idx + 1;
+    var cnt = ERA_COUNTS[era] || 1;
+    var fan = 0.75 + 0.55 * (cnt > 1 ? idx / (cnt - 1) : 0);
+    var payback = (ERA_PAYBACK[era] || 300) * fan * PAYBACK_MULT;
+    var cps = costN / payback;
+    // 3 significant digits
+    var mag = Math.pow(10, Math.floor(Math.log10(cps)) - 2);
+    cps = Math.round(cps / mag) * mag;
+    return { id: id, era: era, icon: icon, en: en, ko: ko, cost: costN, scale: scale, cps: cps,
+      mult: 0, maxOwned: 1e9, manual: 0, payback: payback, desc: '', descEn: '' };
+  });
+
+  /* Era-fitting prices for the one-time multiplier items (the raw A Real Me costs
+     for Bullet/Torpedo/Shuttles belong to a different cost ladder; these land each
+     one inside its own era so it can't be bought 10 eras early). Final-scale values. */
+  var COST_FIX = {
+    'heavy-tank': sc(1.5e9), 'bullet-storm': 2.5e5, 'torpedo': 2.5e15,
+    'experimental-shuttle': 1.5e21, 'orbital-shuttle': 6e21, 'adv-space-shuttle': 1.5e22, 'interstellar-starship': 8e22
+  };
+  CATALOG.forEach(function (c) { if (COST_FIX[c.id] !== undefined) c.cost = COST_FIX[c.id]; });
+  var CATALOG_MAP = {};
+  CATALOG.forEach(function (c) { CATALOG_MAP[c.id] = c; });
+  /* era unlock threshold = 22% of the era's cheapest item cost (Stone Age always open) */
+  ERAS.forEach(function (e) {
+    if (e.id === 'stone') { e.unlockAt = 0; return; }
+    var min = Infinity;
+    CATALOG.forEach(function (c) { if (c.era === e.id && !c.mult && c.cost < min) min = c.cost; });
+    e.unlockAt = isFinite(min) ? Math.floor(min * 0.22) : 0;
+  });
+  var ERA_MAP = {};
+  ERAS.forEach(function (e) { ERA_MAP[e.id] = e; });
+
+  /* ── Epics: one-time permanent milestone multipliers ────────────────────── */
+  var EPICS = [
+    { id: 'first-spark', icon: '🔥', en: 'The First Spark', ko: '최초의 불꽃', cost: 1e5, mult: 2, desc: 'The spark that started everything. x2 all CPS forever.' },
+    { id: 'sound-barrier', icon: '✈️', en: 'Sound Barrier', ko: '음속 돌파', cost: 1e7, mult: 2, desc: 'Break the sound barrier. x2 all CPS forever.' },
+    { id: 'birth-of-oceans', icon: '🌊', en: 'The Birth of Oceans', ko: '바다의 탄생', cost: 2e15, mult: 2, desc: 'The first rains fall. x2 all CPS forever.' },
+    { id: 'first-orbit', icon: '🛰️', en: 'First Orbit', ko: '최초의 궤도', cost: 2e21, mult: 2, desc: 'Round and round the blue marble. x2 all CPS forever.' },
+    { id: 'quantum-singularity', icon: '🌀', en: 'Quantum Singularity', ko: '양자 특이점', cost: 6e22, mult: 2, desc: 'A point where physics folds. x2 all CPS forever.' },
+    { id: 'leviathan', icon: '🐋', en: 'The Leviathan', ko: '레비아탄', cost: 8e25, mult: 2, desc: 'The deep wakes up. x2 all CPS forever.' },
+    { id: 'abyssal-core', icon: '🔱', en: 'Abyssal Core', ko: '심연의 핵', cost: 4e26, mult: 2, desc: 'The heart of the hadal zone. x2 all CPS forever.' },
+    { id: 'white-hole-horizon', icon: '⚪', en: 'White Hole Horizon', ko: '화이트홀 지평선', cost: 8e26, mult: 2, desc: 'Time pours out. x2 all CPS forever.' },
+    { id: 'big-bang', icon: '💥', en: 'The Big Bang', ko: '빅뱅', cost: 2e27, mult: 3, desc: 'Everything, from nothing. x3 all CPS forever.' }
+  ];
+  var EPICS_MAP = {};
+  EPICS.forEach(function (e) { EPICS_MAP[e.id] = e; });
+
+  /* ── Stardust Universe ──────────────────────────────────────────────────── */
+  var STARDUST_UNLOCK = 1e21; // lifetimeScore needed to open the wormhole (late game — #14205 balance)
+  var STARDUST_GENS = [
+    { id: 'dust-collector', icon: '🛰️', en: 'Dust Collector', ko: '우주먼지 수집기', cost: 15, rate: 0.1 },
+    { id: 'comet-net', icon: '🪄', en: 'Comet Net', ko: '혜성 그물', cost: 100, rate: 1 },
+    { id: 'asteroid-drill', icon: '⛏️', en: 'Asteroid Drill', ko: '소행성 드릴', cost: 1100, rate: 8 },
+    { id: 'nebula-harvester', icon: '🌀', en: 'Nebula Harvester', ko: '성운 수확기', cost: 12000, rate: 47 },
+    { id: 'pulsar-dynamo', icon: '🪩', en: 'Pulsar Dynamo', ko: '펄서 발전기', cost: 130000, rate: 260 },
+    { id: 'stellar-nursery', icon: '⭐', en: 'Stellar Nursery', ko: '별의 요람', cost: 1400000, rate: 1400 },
+    { id: 'dyson-swarm', icon: '🔆', en: 'Dyson Swarm', ko: '다이슨 스웜', cost: 2e7, rate: 7800 },
+    { id: 'quasar-engine', icon: '🌌', en: 'Quasar Engine', ko: '퀘이사 엔진', cost: 3.3e8, rate: 44000 },
+    { id: 'galaxy-loom', icon: '🕸️', en: 'Galaxy Loom', ko: '은하 베틀', cost: 5.1e9, rate: 260000 },
+    { id: 'bigbang-reactor', icon: '💥', en: 'Big Bang Reactor', ko: '빅뱅 원자로', cost: 7.5e10, rate: 1600000 }
+  ];
+  var STARDUST_UPGRADES = [
+    { id: 'resonance', icon: '🔮', en: 'Resonance', ko: '공명', cost: 250, growth: 1.5, max: 20, currency: 'stardust',
+      descEn: 'Boost Home Universe CPS (auto & manual) with diminishing returns. Max 20 levels, x3 total.' },
+    { id: 'hyperdrive', icon: '🚀', en: 'Hyperdrive', ko: '하이퍼드라이브', cost: 1000, growth: 2.5, max: 10, currency: 'stardust',
+      descEn: 'Boost Stardust generator output with diminishing returns. Max 10 levels, x2 total.' },
+    { id: 'tap', icon: '👆', en: 'Stardust Tap', ko: '스타더스트 탭', cost: 100, growth: 6, max: 30, currency: 'stardust',
+      descEn: 'A heavier key. Stardust per press x2 per level.' },
+    { id: 'lens', icon: '🔭', en: 'Gravity Lens', ko: '중력 렌즈', cost: 1000, growth: 3, max: 20, currency: 'stardust',
+      descEn: 'Each press also collects 1% of your Stardust per sec, per level.' },
+    { id: 'forge', icon: '🔥', en: 'Star Forge', ko: '별의 용광로', cost: 50000, growth: 4, max: 20, currency: 'score',
+      descEn: 'Optional: spend Home score for +5% Stardust output per level. Max 20 levels (x2).' }
+  ];
+
+  function resonanceMult(level) { var t = Math.max(0, Math.min(20, level || 0)); return Math.min(3, 1 + 3.8 * t / (18 + t)); }
+  function hyperdriveMult(level) { var t = Math.max(0, Math.min(10, level || 0)); return Math.min(2, 1 + 2.7 * t / (17 + t)); }
+  function forgeMult(level) { return 1 + 0.05 * Math.max(0, Math.min(20, level || 0)); }
+  function upgradeCost(u, level) {
+    if (u.id !== 'resonance') return u.cost * Math.pow(u.growth, level);
+    var l = Math.max(0, level || 0);
+    return u.cost * Math.pow(1.5, Math.min(l, 5)) * Math.pow(1.8, Math.min(Math.max(l - 5, 0), 10)) * Math.pow(2.2, Math.max(l - 15, 0));
+  }
+
+  /* ── Themes (equipped bonus active only while equipped) ─────────────────── */
+  function th(id, icon, en, ko, cost, currency, source, bonus, vars, particle, group) {
+    return { id: id, icon: icon, en: en, ko: ko, cost: cost, currency: currency || 'score', source: source || 'shop',
+      bonus: bonus || 0, vars: vars, particle: particle || 'none', group: group || 'special' };
+  }
+  var THEMES = [
+    th('default', '🏠', 'Basic Room', '기본 방', 0, 'score', 'default', 0, { bg1: '#eef2f6', bg2: '#d7e0ea', panel: '#ffffff', accent: '#2f7d32', accent2: '#7ac77d', text: '#1f2937', bar: '#a9c9a2', bar2: '#3b5d36' }, 'none', 'basic'),
+    th('midnight', '🌙', 'Minimal Dark', '미니멀 다크', 0, 'score', 'default', 0.05, { bg1: '#0f1420', bg2: '#1c2333', panel: '#182031', accent: '#6ea8ff', accent2: '#3b82f6', text: '#e6edf7', bar: '#2b3a55', bar2: '#16223a' }, 'stars', 'basic'),
+    th('light', '☀️', 'Minimal Light', '미니멀 라이트', 1500, 'score', 'shop', 0.05, { bg1: '#fafafa', bg2: '#e9eef5', panel: '#ffffff', accent: '#2563eb', accent2: '#60a5fa', text: '#111827', bar: '#c7d7f2', bar2: '#33568c' }, 'none', 'basic'),
+    th('nebula', '🌌', 'Nebula Drift', '성운 표류', 20000, 'score', 'shop', 0.10, { bg1: '#160b2e', bg2: '#34125c', panel: '#22124a', accent: '#c084fc', accent2: '#7c3aed', text: '#f3e8ff', bar: '#5b3a94', bar2: '#241243' }, 'stars', 'special'),
+    th('deep-ocean', '🌊', 'Deep Ocean', '심해', 150000, 'score', 'shop', 0.12, { bg1: '#041c2c', bg2: '#0b3d5c', panel: '#082a40', accent: '#38bdf8', accent2: '#0ea5e9', text: '#e0f2fe', bar: '#1f5d7d', bar2: '#06263a' }, 'bubbles', 'special'),
+    th('school', '🏫', 'School Season', '학교 시즌', 40000, 'score', 'shop', 0.10, { bg1: '#fef9e7', bg2: '#fde68a', panel: '#fffdf5', accent: '#d97706', accord: '#f59e0b', accent2: '#f59e0b', text: '#3f2d0b', bar: '#f6d78b', bar2: '#8a5a12' }, 'leaves', 'season'),
+    th('spring', '🌸', 'Spring Blossom', '봄 벚꽃', 60000, 'score', 'shop', 0.10, { bg1: '#fff1f5', bg2: '#ffd6e5', panel: '#fffafc', accent: '#db2777', accent2: '#f472b6', text: '#4a1d33', bar: '#f9c5d9', bar2: '#9d2a5c' }, 'leaves', 'season'),
+    th('summer', '🏖️', 'Summer Splash', '여름 바다', 120000, 'score', 'shop', 0.12, { bg1: '#e0f7ff', bg2: '#9fe3ff', panel: '#f7fdff', accent: '#0284c7', accent2: '#38bdf8', text: '#0c3550', bar: '#a5def5', bar2: '#0b5d8a' }, 'bubbles', 'season'),
+    th('autumn', '🍁', 'Autumn Harvest', '가을 수확', 250000, 'score', 'shop', 0.14, { bg1: '#fff4e6', bg2: '#ffd8a8', panel: '#fffaf3', accent: '#c2410c', accent2: '#fb923c', text: '#4a1f08', bar: '#f3c58e', bar2: '#8a3a10' }, 'leaves', 'season'),
+    th('winter', '❄️', 'Winter Wonderland', '겨울 나라', 400000, 'score', 'shop', 0.15, { bg1: '#eef6ff', bg2: '#cfe4ff', panel: '#fbfdff', accent: '#1d4ed8', accent2: '#93c5fd', text: '#12264a', bar: '#bcd7f7', bar2: '#234a8f' }, 'snow', 'season'),
+    th('halloween', '🎃', 'Halloween Night', '할로윈 밤', 800000, 'score', 'shop', 0.18, { bg1: '#1a0f00', bg2: '#3d1e00', panel: '#271503', accent: '#f97316', accent2: '#a855f7', text: '#ffedd5', bar: '#7c3a12', bar2: '#2c1602' }, 'bats', 'season'),
+    th('christmas', '🎄', 'Christmas Room', '크리스마스 룸', 1500000, 'score', 'shop', 0.20, { bg1: '#4a0d12', bg2: '#14532d', panel: '#3a1218', accent: '#fbbf24', accent2: '#ef4444', text: '#fff7ed', bar: '#7f1d1d', bar2: '#14532d' }, 'snow', 'season'),
+    th('new-year', '🎆', 'Midnight Fireworks 2027', '자정의 불꽃놀이 2027', 2027, 'score', 'shop', 0.10, { bg1: '#120a2a', bg2: '#3b0d4e', panel: '#1d1238', accent: '#facc15', accent2: '#f472b6', text: '#fef9c3', bar: '#5b2b7a', bar2: '#22103e' }, 'stars', 'event'),
+    th('lucky-animal', '🐐', 'Lucky Goat 2027', '행운의 염소 2027', 202700, 'score', 'shop', 0.12, { bg1: '#fff7ed', bg2: '#ffd7c2', panel: '#fffaf5', accent: '#dc2626', accent2: '#f59e0b', text: '#4a1d1d', bar: '#f5b5a1', bar2: '#9b1c1c' }, 'leaves', 'event'),
+    th('korea', '🇰🇷', 'South Korea', '대한민국', 5e6, 'score', 'shop', 0.11, { bg1: '#f0f7ff', bg2: '#dbeafe', panel: '#ffffff', accent: '#c81e1e', accent2: '#1d4ed8', text: '#1e293b', bar: '#cdd9f5', bar2: '#1e3a8a' }, 'leaves', 'culture'),
+    th('japan', '🇯🇵', 'Beautiful Japan', '아름다운 일본', 5e6, 'score', 'shop', 0.11, { bg1: '#fff5f7', bg2: '#ffe4e6', panel: '#fffdfd', accent: '#be123c', accent2: '#1e3a8a', text: '#3b1d26', bar: '#f6c9d2', bar2: '#7f1d3a' }, 'leaves', 'culture'),
+    th('usa', '🇺🇸', 'United States', '미국', 5e6, 'score', 'shop', 0.11, { bg1: '#eff6ff', bg2: '#dbeafe', panel: '#ffffff', accent: '#1d4ed8', accent2: '#dc2626', text: '#1f2937', bar: '#c7d8f6', bar2: '#1e3a8a' }, 'stars', 'culture'),
+    th('spain', '🇪🇸', 'Spain', '스페인', 5e6, 'score', 'shop', 0.11, { bg1: '#fff7ed', bg2: '#fed7aa', panel: '#fffbf5', accent: '#c2410c', accent2: '#b91c1c', text: '#431407', bar: '#f6c28b', bar2: '#9a3412' }, 'none', 'culture'),
+    th('argentina', '🇦🇷', 'Argentina', '아르헨티나', 5e6, 'score', 'shop', 0.11, { bg1: '#eff6ff', bg2: '#bfdbfe', panel: '#fbfdff', accent: '#0284c7', accent2: '#facc15', text: '#0c2d48', bar: '#bcd9f7', bar2: '#075985' }, 'none', 'culture'),
+    th('mexico', '🇲🇽', 'Mexico', '멕시코', 5e6, 'score', 'shop', 0.11, { bg1: '#f0fdf4', bg2: '#bbf7d0', panel: '#fbfffc', accent: '#15803d', accent2: '#dc2626', text: '#14532d', bar: '#b5e7c3', bar2: '#166534' }, 'none', 'culture'),
+    th('stardust-nebula', '✨', 'Stardust Nebula', '스타더스트 성운', 0, 'stardust', 'task', 0.05, { bg1: '#0b0720', bg2: '#2a155e', panel: '#1b1140', accent: '#ffd66b', accent2: '#6ee7ff', text: '#efe9ff', bar: '#5b43b8', bar2: '#1b1140' }, 'stars', 'event'),
+    th('admin-gold', '👑', 'Head-Admin Gold', '총괄 관리자 골드', 0, 'score', 'admin', 0.25, { bg1: '#1c1405', bg2: '#4a3406', panel: '#2a1f07', accent: '#fbbf24', accent2: '#f59e0b', text: '#fff7d6', bar: '#8a6a1a', bar2: '#2e2105' }, 'stars', 'admin')
+  ];
+  var THEMES_MAP = {};
+  THEMES.forEach(function (t) { THEMES_MAP[t.id] = t; });
+
+  /* ── Tasks ──────────────────────────────────────────────────────────────── */
+  function tk(id, category, icon, en, ko, goalType, goalValue, rewardType, rewardValue, extra) {
+    return Object.assign({ id: id, category: category, icon: icon, en: en, ko: ko, goalType: goalType, goalValue: goalValue,
+      rewardType: rewardType, rewardValue: rewardValue }, extra || {});
+  }
+  var TASKS = [
+    tk('first-100-clicks', 'regular', '👆', 'Warm Fingers', '손 풀기', 'totalClicks', 100, 'score', 500),
+    tk('click-1000', 'regular', '💪', 'Thousand Taps', '천 번의 탭', 'totalClicks', 1000, 'cps_bonus', 0.02),
+    tk('reach-10k', 'regular', '🌱', 'Getting Started', '시작이 반', 'lifetime', 1e4, 'score', 2500),
+    tk('reach-1m', 'regular', '📈', 'Millionaire', '백만장자', 'lifetime', 1e6, 'cps_bonus', 0.03),
+    tk('reach-100m', 'regular', '🚀', 'Speedrunner', '스피드러너', 'lifetime', 1e8, 'cps_bonus', 0.05),
+    tk('own-10-items', 'regular', '🧺', 'Collector', '수집가', 'ownedCount', 10, 'score', 1000),
+    tk('own-100-items', 'regular', '🏬', 'Hoarder', '비축왕', 'ownedCount', 100, 'cps_bonus', 0.02),
+    tk('first-epic', 'regular', '🏆', 'First Spark', '첫 불꽃', 'epics', 1, 'score', 2000),
+    tk('all-epics', 'regular', '👑', 'Trophy Master', '트로피 마스터', 'epics', 9, 'cps_bonus', 0.05),
+    tk('open-stardust', 'regular', '🌌', 'Wormhole Traveler', '웜홀 여행자', 'stardustUnlocked', 1, 'stardust', 250),
+    tk('stardust-1k', 'regular', '✨', 'Stardust Collector', '별가루 수집가', 'lifetimeStardust', 1000, 'stardust', 500),
+    tk('prestige-1', 'regular', '🔄', 'Reborn', '환생', 'prestiges', 1, 'cps_bonus', 0.05),
+    tk('streak-3', 'regular', '📅', 'Three-Day Streak', '3일 연속', 'streak', 3, 'cps_bonus', 0.02),
+    tk('buy-5-themes', 'regular', '🎨', 'Theme Hunter', '테마 헌터', 'themeCount', 5, 'score', 5000),
+    tk('ny-2027-single', 'limited', '🎉', 'Midnight Countdown', '자정 카운트다운', 'totalClicks', 2027, 'score', 20270, { expiresAt: '2027-03-01T00:00:00Z' }),
+    tk('ny-2027-goat', 'limited', '🐐', 'Year of the Goat', '염소의 해', 'lifetime', 2e6, 'eventCurrency', 20, { expiresAt: '2027-03-01T00:00:00Z' }),
+    tk('daily-clicks', 'repeatable', '🔁', 'Daily Grind', '일일 클릭', 'sessionClicks', 200, 'score', 1500, { cooldownMs: 86400000 }),
+    tk('daily-fever', 'repeatable', '🔥', 'Daily Fever', '일일 피버', 'sessionClicks', 500, 'cps_bonus', 0.01, { cooldownMs: 86400000 })
+  ];
+  var TASKS_MAP = {};
+  TASKS.forEach(function (t) { TASKS_MAP[t.id] = t; });
+
+  /* ── Achievements ───────────────────────────────────────────────────────── */
+  var ACHIEVEMENTS = [
+    { id: 'first-click', icon: '👋', en: 'First Click', ko: '첫 클릭', type: 'totalClicks', value: 1 },
+    { id: 'clicks-1k', icon: '🖐️', en: '1,000 Clicks', ko: '1,000 클릭', type: 'totalClicks', value: 1000 },
+    { id: 'clicks-100k', icon: '🦾', en: '100,000 Clicks', ko: '100,000 클릭', type: 'totalClicks', value: 100000 },
+    { id: 'life-10k', icon: '💯', en: '10K Lifetime', ko: '누적 10K', type: 'lifetime', value: 1e4 },
+    { id: 'life-1m', icon: '🌟', en: '1M Lifetime', ko: '누적 1M', type: 'lifetime', value: 1e6 },
+    { id: 'life-1b', icon: '🌠', en: '1B Lifetime', ko: '누적 1B', type: 'lifetime', value: 1e9 },
+    { id: 'own-50', icon: '🧺', en: '50 Items Owned', ko: '아이템 50개', type: 'ownedCount', value: 50 },
+    { id: 'epic-1', icon: '🏆', en: 'First Epic', ko: '첫 에픽', type: 'epics', value: 1 },
+    { id: 'universe', icon: '🌌', en: 'Stardust Explorer', ko: '스타더스트 탐험가', type: 'stardustUnlocked', value: 1 },
+    { id: 'theme-1', icon: '🎨', en: 'Theme Hopper', ko: '테마 홉퍼', type: 'themeCount', value: 2 },
+    { id: 'prestige-1', icon: '🔄', en: 'Reborn Once', ko: '첫 환생', type: 'prestiges', value: 1 },
+    { id: 'burst-10', icon: '⚡', en: '10 CPS Burst', ko: '10 CPS 돌파', type: 'best10sBurst', value: 10 }
+  ];
+
+  /* ── Speedrun goals ─────────────────────────────────────────────────────── */
+  var SPEEDRUN_GOALS = [
+    { key: '1K', value: 1e3 }, { key: '10K', value: 1e4 }, { key: '100K', value: 1e5 }, { key: '1M', value: 1e6 },
+    { key: '10M', value: 1e7 }, { key: '100M', value: 1e8, target: true }, { key: '1B', value: 1e9 },
+    { key: '1T', value: 1e12 }, { key: '1Qa', value: 1e15 }, { key: '1Qi', value: 1e18 },
+    { key: '1Sx', value: 1e21 }, { key: '1Sp', value: 1e24 }, { key: '1Oc', value: 1e27 }
+  ];
+
+  var CHANGELOG = [
+    { v: '1.0.0', at: '2026-12-26', items: [
+      'Launch: Spacebar Clicker + Supreme Head-Admin Panel.',
+      '17 clicker eras, 9 Epic one-time milestones, Stardust Universe prestige realm.',
+      'Admin-created Special/Custom items live in their own shop space (sale / assigned / draft-only).',
+      'Periodic RTDB activity sync — default 60 s, configurable live by the admin (10–3600 s).',
+      'Harsh Firebase rules: admin-only panel paths, append-only logs, soft-delete only, Console-only roles.'
+    ] }
+  ];
+
+  /* ── i18n (UI labels; dynamic catalog text uses L({en,ko})) ─────────────── */
+  var I18N = {
+    en: {
+      title: 'SPACEBAR CLICKER', tagline: 'Hit your Spacebar to score! Try to score 100M in one hour!',
+      cpsAuto: 'CPS Auto', cpsManual: 'CPS Manual', spacebar: 'SPACEBAR',
+      shop: 'Shop', special: 'Special · Custom Items', epics: 'Epic Trophy Shelf', stardustTab: 'Stardust',
+      tasks: 'Tasks', themes: 'Themes', stats: 'Stats', data: 'Data', leaderboard: 'Leaderboard',
+      giftTree: 'Gift Tree', signIn: 'Sign in', signUp: 'Sign up', signOut: 'Sign out', admin: 'Admin Panel',
+      email: 'Email', password: 'Password', displayName: 'Display name',
+      buy: 'Buy', max: 'MAX', owned: 'Owned', locked: 'Locked', equipped: 'Equipped', equip: 'Equip',
+      claim: 'Claim', claimed: 'Claimed', claimAll: 'Claim All', close: 'Close', save: 'Save', cancel: 'Cancel',
+      homeUniverse: 'Home Universe', stardustUniverse: 'Stardust Universe', lifetime: 'Lifetime', playtime: 'Playtime',
+      streak: 'Streak', topup: 'Watch ad', level: 'Lv', ascendas: 'Ascend', prestige: 'Prestige',
+      periodicSync: 'RTDB sync', saveInterval: 'Save interval', syncNow: 'Sync now',
+      noticeLogin: 'Sign in to sync your score, leaderboard and special items.',
+      pendingMsg: 'Your account is waiting for admin approval.', rejectedMsg: 'Your account was rejected by an admin.',
+      bannedMsg: 'Your account is banned.', maintenanceMsg: 'Maintenance in progress — the game is read-only for now.'
+    },
+    ko: {
+      title: '스페이스바 클리커', tagline: '스페이스바를 눌러 점수를 쌓으세요! 1시간 안에 1억 점수에 도전!',
+      cpsAuto: '자동 CPS', cpsManual: '수동 CPS', spacebar: '스페이스바',
+      shop: '상점', special: '관리자 특별 아이템', epics: '에픽 트로피 진열대', stardustTab: '스타더스트',
+      tasks: '과제', themes: '테마', stats: '통계', data: '데이터', leaderboard: '순위표',
+      giftTree: '선물 나무', signIn: '로그인', signUp: '회원가입', signOut: '로그아웃', admin: '관리자 패널',
+      email: '이메일', password: '비밀번호', displayName: '표시 이름',
+      buy: '구매', max: '최대', owned: '보유', locked: '잠김', equipped: '장착 중', equip: '장착',
+      claim: '받기', claimed: '받음', claimAll: '모두 받기', close: '닫기', save: '저장', cancel: '취소',
+      homeUniverse: '홈 유니버스', stardustUniverse: '스타더스트 유니버스', lifetime: '누적', playtime: '플레이 시간',
+      streak: '연속 접속', topup: '광고 시청', level: '레벨', ascendas: '승천', prestige: '환생',
+      periodicSync: 'RTDB 동기화', saveInterval: '저장 주기', syncNow: '지금 동기화',
+      noticeLogin: '로그인하면 점수·순위표·특별 아이템이 동기화됩니다.',
+      pendingMsg: '관리자 승인을 기다리는 중입니다.', rejectedMsg: '관리자가 계정을 거절했습니다.',
+      bannedMsg: '차단된 계정입니다.', maintenanceMsg: '점검 중입니다 — 지금은 읽기 전용입니다.'
+    }
+  };
+
+  global.CATALOG = CATALOG;
+  global.CATALOG_MAP = CATALOG_MAP;
+  global.ERAS = ERAS;
+  global.ERA_MAP = ERA_MAP;
+  global.BALANCE_K = BALANCE_K;
+  global.EPICS = EPICS;
+  global.EPICS_MAP = EPICS_MAP;
+  global.STARDUST_UNLOCK = STARDUST_UNLOCK;
+  global.STARDUST_GENS = STARDUST_GENS;
+  global.STARDUST_UPGRADES = STARDUST_UPGRADES;
+  global.THEMES = THEMES;
+  global.THEMES_MAP = THEMES_MAP;
+  global.TASKS = TASKS;
+  global.TASKS_MAP = TASKS_MAP;
+  global.ACHIEVEMENTS = ACHIEVEMENTS;
+  global.SPEEDRUN_GOALS = SPEEDRUN_GOALS;
+  global.CHANGELOG = CHANGELOG;
+  global.I18N = I18N;
+  global.ClickerCatalog = {
+    SC: sc, PRESTIGE_BASE: 1e25, PRESTIGE_GROW: 1000, prestigeReq: prestigeReq,
+    resonanceMult: resonanceMult, hyperdriveMult: hyperdriveMult, forgeMult: forgeMult, upgradeCost: upgradeCost,
+    GEN_MAP: (function () { var m = {}; STARDUST_GENS.forEach(function (g) { m[g.id] = g; }); return m; })(),
+    UP_MAP: (function () { var m = {}; STARDUST_UPGRADES.forEach(function (u) { m[u.id] = u; }); return m; })()
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
