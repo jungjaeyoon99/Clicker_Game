@@ -810,6 +810,8 @@ def make_settings_economy():
             "updatedBy": text(64),
             "events": {
                 ".validate": A(IS_OBJ),
+                # global seasonal event mode (admin-only) — every player follows this value live
+                "mode": enum("none", "spring", "summer", "chuseok", "winter", "newyear", "aprilfools"),
                 "candyComet": {".validate": "newData.isBoolean()"},
                 "goldenHour": {".validate": "newData.isBoolean()"},
                 "bossRush": {".validate": "newData.isBoolean()"},

@@ -981,7 +981,7 @@
       updateBuyButtons();
       updateCombo();
       updateSkillBar();
-      if (G.modal === 'tasks' || G.modal === 'data' || G.modal === 'prestige' || G.modal === 'more' || G.modal === 'board' || G.modal === 'calendar' || G.modal === 'challenges') refreshModalDynamic();
+      if (G.modal === 'tasks' || G.modal === 'data' || G.modal === 'prestige' || G.modal === 'more' || G.modal === 'board' || G.modal === 'calendar' || G.modal === 'challenges' || G.modal === 'cpsTest') refreshModalDynamic();
     }
     if (now - _lastSkillHud > 500) { _lastSkillHud = now; updateSkillBar(); }
     if (now - _lastHistory > 5000) {
@@ -1409,7 +1409,8 @@
     // best CPS over a sliding window (10/30/60 s) from the click-time log
     var n = 0, cutoff = now - windowSec * 1000;
     for (var i = G.session.clickTimes.length - 1; i >= 0; i--) { if (G.session.clickTimes[i] > cutoff) n++; else break; }
-    if (n > (G.state.cpsBests['s' + windowSec] || 0) && G.session.clickTimes.length >= 10) G.state.cpsBests['s' + windowSec] = n;
+    var cb = cpsBestsObj();
+    if (n > (cb['s' + windowSec] || 0) && G.session.clickTimes.length >= 10) cb['s' + windowSec] = n;
   }
   function spawnRipple(x, y) {
     if (G.state.settings.lowPower || document.body.classList.contains('reduced-motion')) return;
@@ -2786,6 +2787,7 @@
   }
   function renderStatsModal() {
     var s = G.state, d = G.derived;
+    var cbStats = cpsBestsObj();
     var sessSec = Math.max(1, (nowMs() - G.session.startAt) / 1000);
     var secrets = (window.ACHIEVEMENTS || []).filter(function (a) { return a.secret === true; });
     var secretsFound = secrets.filter(function (a) { return s.achievements[a.id]; }).length;
@@ -2799,7 +2801,7 @@
       tile(tr('Best combo', '최고 콤보'), String(s.bestCombo || 0)) + tile(tr('Supernovas', '초신성'), String(s.supernovas || 0)) +
       '</div>' +
       '<h4>🏆 ' + tr('CPS Mini-Test records', 'CPS 미니 테스트 기록') + '</h4>' +
-      '<div class="cpsBests"><span>10s <b>' + (s.cpsBests.s10 || 0) + '</b> cps</span><span>30s <b>' + (s.cpsBests.s30 || 0) + '</b> cps</span><span>60s <b>' + (s.cpsBests.s60 || 0) + '</b> cps</span>' +
+      '<div class="cpsBests"><span>10s <b>' + (cbStats.s10 || 0) + '</b> cps</span><span>30s <b>' + (cbStats.s30 || 0) + '</b> cps</span><span>60s <b>' + (cbStats.s60 || 0) + '</b> cps</span>' +
       '<button type="button" class="btn small btn-primary" data-open="cpsTest">⚡ ' + tr('Run CPS test', 'CPS 테스트 하기') + '</button></div>' +
       '<h4>🥁 ' + tr('Click rhythm (last 20 s)', '클릭 리듬 (최근 20초)') + '</h4>' + rhythmBars() +
       earnedBreakdown() +
@@ -3380,30 +3382,43 @@
   }
 
   /* ── CPS mini test (#355) ─────────────────────────────────────────────── */
+  /* Lazily create G.cpsTest so the default "Tap to start" pad works on the very first tap
+     (the modal can be opened from Stats / More without ever pressing a 10s/30s/60s tab). */
+  function ensureCpsTest() {
+    var ct = G.cpsTest;
+    if (!ct || typeof ct !== 'object') ct = G.cpsTest = { sec: 10, running: false, startAt: 0, clicks: 0, until: 0, done: false };
+    if ([10, 30, 60].indexOf(ct.sec) < 0) ct.sec = 10;
+    return ct;
+  }
+  function cpsBestsObj() {
+    var s = G.state; if (!s) return { s10: 0, s30: 0, s60: 0 };
+    if (!s.cpsBests || typeof s.cpsBests !== 'object') s.cpsBests = { s10: 0, s30: 0, s60: 0 };
+    ['s10', 's30', 's60'].forEach(function (k) { var v = Number(s.cpsBests[k]); s.cpsBests[k] = (isFinite(v) && v > 0) ? Math.min(1e6, v) : 0; });
+    return s.cpsBests;
+  }
   function startCpsTest(sec) {
     sec = Number(sec) || 10;
+    if ([10, 30, 60].indexOf(sec) < 0) sec = 10;
     G.cpsTest = { sec: sec, running: false, startAt: 0, clicks: 0, until: 0, done: false };
     renderCpsTestModal();
   }
   function cpsTestClick() {
-    var ct = G.cpsTest; if (!ct) return;
+    var ct = ensureCpsTest();
     if (ct.done) return;
-    if (!ct.running) { ct.running = true; ct.startAt = nowMs(); ct.until = ct.startAt + ct.sec * 1000; }
+    var started = false;
+    if (!ct.running) { ct.running = true; ct.startAt = nowMs(); ct.until = ct.startAt + ct.sec * 1000; started = true; }
     if (nowMs() > ct.until) return finishCpsTest();
     ct.clicks++;
+    if (started) renderCpsTestModal(); // swap the pad into the live layout on the first tap
     updateCpsTestLive();
   }
   function finishCpsTest() {
     var ct = G.cpsTest; if (!ct || ct.done) return;
     ct.done = true; ct.running = false;
     var cps = Math.round(ct.clicks / Math.max(0.1, ct.sec) * 10) / 10;
-    var key = 's' + ct.sec;
-    if (G.state.cpsBests[key] === undefined) G.state.cpsBests[key] = 0;
-    var isBest = ct.sec === 10 ? ct.clicks > (G.state.cpsBests.s10 || 0) : (ct.sec === 30 ? ct.clicks > (G.state.cpsBests.s30 || 0) : ct.clicks > (G.state.cpsBests.s60 || 0));
-    if (isBest) G.state.cpsBests[key] = ct.clicks;
-    if (ct.sec === 10) G.state.cpsBests.s10 = Math.max(G.state.cpsBests.s10 || 0, ct.clicks);
-    if (ct.sec === 30) G.state.cpsBests.s30 = Math.max(G.state.cpsBests.s30 || 0, ct.clicks);
-    if (ct.sec === 60) G.state.cpsBests.s60 = Math.max(G.state.cpsBests.s60 || 0, ct.clicks);
+    var cb = cpsBestsObj(); var key = 's' + ct.sec;
+    var isBest = ct.clicks > (cb[key] || 0);
+    if (isBest) cb[key] = ct.clicks;
     markDirty(); beep('claim');
     toast('⚡ ' + tr('CPS test: ' + ct.clicks + ' clicks in ' + ct.sec + 's = ' + cps + ' CPS', 'CPS 테스트: ' + ct.sec + '초에 ' + ct.clicks + '회 = ' + cps + ' CPS') + (isBest ? ' 🏆 ' + tr('NEW RECORD!', '신기록!') : ''), 'ok', 3400);
     renderCpsTestModal();
@@ -3412,18 +3427,17 @@
     var ct = G.cpsTest; if (!ct || !ct.running || ct.done) return;
     var now = nowMs();
     if (now > ct.until) { finishCpsTest(); return; }
-    var el = $('cpsLive'); if (!el) return;
     var el2 = $('cpsClock'); if (el2) el2.textContent = ((ct.until - now) / 1000).toFixed(1) + 's';
-    el.textContent = '⚡ ' + ct.clicks + ' (' + (ct.clicks / Math.max(0.2, (now - ct.startAt) / 1000)).toFixed(1) + ' cps)';
+    var el = $('cpsLive'); if (el) el.textContent = '⚡ ' + ct.clicks + ' (' + (ct.clicks / Math.max(0.2, (now - ct.startAt) / 1000)).toFixed(1) + ' cps)';
   }
   function renderCpsTestModal() {
-    var ct = G.cpsTest || { sec: 10, running: false, clicks: 0, done: false };
-    var s = G.state;
+    var ct = ensureCpsTest();
+    var cb = cpsBestsObj();
     var html = '<p class="muted" style="font-size:12.5px">⚡ ' + tr('Tap for 10 / 30 / 60 seconds. Your bests are stored in your save.', '10 / 30 / 60초 동안 탭하세요. 최고 기록은 저장됩니다.') + '</p>' +
-      '<div class="tabs"><button type="button" class="' + (ct.sec === 10 && !ct.running && !ct.done ? 'active' : '') + '" data-cps-sec="10">10s</button><button type="button" class="' + (ct.sec === 30 && !ct.running && !ct.done ? 'active' : '') + '" data-cps-sec="30">30s</button><button type="button" class="' + (ct.sec === 60 && !ct.running && !ct.done ? 'active' : '') + '" data-cps-sec="60">60s</button></div>' +
+      '<div class="tabs"><button type="button" class="' + (ct.sec === 10 ? 'active' : '') + '" data-cps-sec="10">10s</button><button type="button" class="' + (ct.sec === 30 ? 'active' : '') + '" data-cps-sec="30">30s</button><button type="button" class="' + (ct.sec === 60 ? 'active' : '') + '" data-cps-sec="60">60s</button></div>' +
       '<button type="button" class="cpsPad" id="cpsPad">' + (ct.done ? '<span>' + ct.clicks + ' ' + tr('clicks', '회') + ' · ' + (ct.clicks / Math.max(0.1, ct.sec)).toFixed(1) + ' CPS</span><small>' + tr('Press Restart to go again', '다시 하려면 재시작을 누르세요') + '</small>' : (ct.running ? '<span id="cpsLive">⚡ ' + ct.clicks + '</span><small id="cpsClock">' + ct.sec + 's</small>' : '<span>👆 ' + tr('Tap to start', '탭해서 시작') + '</span><small>' + ct.sec + ' ' + tr('seconds', '초') + '</small>')) + '</button>' +
       '<div class="rowGap" style="margin-top:8px"><button type="button" class="btn small btn-primary" id="btnCpsRestart">🔄 ' + tr('Restart', '재시작') + '</button>' +
-      '<span class="muted">' + tr('Best: 10s ', '최고: 10초 ') + (s.cpsBests.s10 || 0) + ' · 30s ' + (s.cpsBests.s30 || 0) + ' · 60s ' + (s.cpsBests.s60 || 0) + '</span></div>';
+      '<span class="muted">' + tr('Best: 10s ', '최고: 10초 ') + (cb.s10 || 0) + ' · 30s ' + (cb.s30 || 0) + ' · 60s ' + (cb.s60 || 0) + '</span></div>';
     $('modalBody').innerHTML = html;
   }
 

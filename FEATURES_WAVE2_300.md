@@ -4,7 +4,7 @@ Every row below maps one numbered feature to the exact file + code token that im
 `node scripts/check_wave2_features.js` re-verifies that all 300 rows exist and that every token is really present in the named file — **0 fake stubs**.
 | Module | Count | Files |
 |---|---|---|
-| Admin Wave 2 Power Pack (`#1`–`#100`) | 100 | `admin/admin-v4.js`, `admin/admin-v3.js` (confirm migration), `css/wave2.css` |
+| Admin Wave 2 Power Pack (`#1`–`#100`) | 100 | `admin/admin.js` (single merged admin file: core + v1.1 + Wave 2 modules), `css/wave2.css` |
 | Player gameplay, progression, cosmetics & events (`#101`–`#200`) | 100 | `js/wave2.js`, `css/wave2.css` |
 | Polish, accessibility, performance & testing tools (`#201`–`#300`) | 100 | `js/wave2.js`, `css/wave2.css`, `scripts/ui_smoke.py`, `scripts/check_wave2_features.js`, `scripts/run_all_tests.sh`, `index.html`, `README.md` |
 
@@ -14,106 +14,106 @@ Every row below maps one numbered feature to the exact file + code token that im
 
 | # | Feature | Status | Location (file · verified token) | Notes |
 |---|---|---|---|---|
-| 1 | Bulk Ops: User Group tag chip selector | SHIPPED | `admin/admin-v4.js` · `data-w2="bulk-tagchip"` | Chips list every tag with its member count; clicking targets that tag group. |
-| 2 | Bulk Ops: live target count pill | SHIPPED | `admin/admin-v4.js` · `w2BulkCountPill` | Shows how many accounts the current scope matches before previewing. |
-| 3 | Bulk Ops: dry-run preview engine | SHIPPED | `admin/admin-v4.js` · `function previewBulk` | Renders per-user before → after rows; writes nothing until Apply. |
-| 4 | Bulk Ops: add / remove tag | SHIPPED | `admin/admin-v4.js` · `['addTag', '🏷️ Add tag']` | Multi-path update of users/{uid}/tags/{tag} (true / false — never a hard delete). |
-| 5 | Bulk Ops: assign custom item by tag | SHIPPED | `admin/admin-v4.js` · `op === 'assignItem'` | Grants userCustomItems/{uid}/{itemId} with count increment. |
-| 6 | Bulk Ops: unassign custom item by tag | SHIPPED | `admin/admin-v4.js` · `op === 'unassignItem'` | Soft-revokes assigned copies (deleted:true, revokedAt, revokedBy). |
-| 7 | Bulk Ops: bulk personal multiplier | SHIPPED | `admin/admin-v4.js` · `op === 'mult'` | Sets saves/{uid}/personalManualMult and/or personalAutoMult. |
-| 8 | Bulk Ops: bulk inbox message | SHIPPED | `admin/admin-v4.js` · `op === 'message'` | Writes inbox/{uid}/{key} records for every target. |
-| 9 | Bulk Ops: bulk language switch | SHIPPED | `admin/admin-v4.js` · `op === 'lang'` | Sets users/{uid}/lang (en / ko). |
-| 10 | Bulk Ops: bulk theme grant / revoke | SHIPPED | `admin/admin-v4.js` · `op === 'theme'` | Sets saves/{uid}/themes/owned/{themeId} true / false. |
-| 11 | Bulk Ops: bulk daily streak adjust | SHIPPED | `admin/admin-v4.js` · `op === 'streak'` | Set or add ± days to saves/{uid}/dailyStreak. |
-| 12 | Bulk Ops: bulk compensate (flat / % with cap) | SHIPPED | `admin/admin-v4.js` · `op === 'compensate'` | Adds flat score or a capped % of current score to score + lifetimeScore. |
-| 13 | Bulk Ops: styled confirm before Apply | SHIPPED | `admin/admin-v4.js` · `function w2Confirm` | Every bulk apply opens the styled admin confirm dialog. |
-| 14 | Bulk Ops: adminLogs record | SHIPPED | `admin/admin-v4.js` · `write(plan.action, plan.updates` | Each run appends a hash-chained adminLogs record (w2.bulk.*). |
-| 15 | Bulk Ops: CSV bulk-import preview panel | SHIPPED | `admin/admin-v4.js` · `function previewCsv` | Parses email_or_uid,tag_or_score rows, shows before → after table + skipped errors. |
-| 16 | Bulk Ops: CSV bulk-import apply | SHIPPED | `admin/admin-v4.js` · `function applyCsv` | Applies the previewed CSV plan as one multi-path update (logged w2.csv.apply). |
-| 17 | Bulk Ops: last bulk run summary | SHIPPED | `admin/admin-v4.js` · `pjsonset('lastbulk'` | Records op, time, user count and path count in localStorage. |
-| 18 | Bulk Ops: scope presets (all / approved / online / tag) | SHIPPED | `admin/admin-v4.js` · `if (scope === 'approved')` | bulkScopeUsers() resolves target lists for each scope. |
-| 19 | Accounts 2.0: column chooser | SHIPPED | `admin/admin-v4.js` · `data-w2="col-toggle"` | Toggle any of 16 columns on/off. |
-| 20 | Accounts 2.0: column prefs persisted | SHIPPED | `admin/admin-v4.js` · `pjsonset('acc_cols'` | Column visibility saved in localStorage. |
-| 21 | Accounts 2.0: sticky first column | SHIPPED | `admin/admin-v4.js` · `w2StickyCol` | First column stays fixed while scrolling horizontally (CSS .w2StickyCol). |
-| 22 | Accounts 2.0: inline Copy UID feedback | SHIPPED | `admin/admin-v4.js` · `w2CopyBtn` | Copy UID button flashes ✓ Copied for 1.2 s. |
-| 23 | Accounts 2.0: pagination controls | SHIPPED | `admin/admin-v4.js` · `data-w2="acc-prev"` | Prev / Next buttons + 'Page x / y · n rows' indicator. |
-| 24 | Accounts 2.0: page size selector | SHIPPED | `admin/admin-v4.js` · `id="w2AccPageSize"` | 10 / 25 / 50 / 100 rows per page (persisted). |
-| 25 | Accounts 2.0: saved table preferences | SHIPPED | `admin/admin-v4.js` · `pset('acc_sortkey'` | Sort key and direction persisted alongside columns and page size. |
-| 26 | Accounts 2.0: reset table preferences | SHIPPED | `admin/admin-v4.js` · `act === 'acc-reset-prefs'` | Clears stored columns / page size / sort. |
-| 27 | Accounts 2.0: sortable column headers | SHIPPED | `admin/admin-v4.js` · `data-w2="acc-sort"` | Click a header to sort; click again to flip direction. |
-| 28 | Accounts 2.0: quick-filter chips | SHIPPED | `admin/admin-v4.js` · `data-w2="acc-filter"` | All · Online <5m · Flagged · Banned · Timed Out · Pending · No save yet · Approved · Rejected · Archived. |
-| 29 | Accounts 2.0: account search | SHIPPED | `admin/admin-v4.js` · `id="w2AccSearch"` | Live search on name / email / UID / tag, keeps focus and caret. |
-| 30 | Accounts 2.0: row select checkboxes | SHIPPED | `admin/admin-v4.js` · `data-w2-sel="` | Per-row selection stored in session state. |
-| 31 | Accounts 2.0: selection toolbar + clear | SHIPPED | `admin/admin-v4.js` · `w2AccSelInfo` | Shows selected count and a Clear selection button. |
-| 32 | Accounts 2.0: export selected CSV | SHIPPED | `admin/admin-v4.js` · `act === 'export-selected-csv'` | Downloads formula-safe CSV of the selected accounts. |
-| 33 | Accounts 2.0: export selected saves JSON | SHIPPED | `admin/admin-v4.js` · `act === 'export-selected-saves'` | Downloads a JSON bundle of the selected saves. |
-| 34 | Accounts 2.0: row detail drawer | SHIPPED | `admin/admin-v4.js` · `function renderAccDrawer` | Inline detail panel with snapshot, strikes, messages, overrides, restrictions. |
-| 35 | Accounts 2.0: +1 strike with reason | SHIPPED | `admin/admin-v4.js` · `act === 'strike-add'` | Increments strikes (0–10) and appends to strikeLog. |
-| 36 | Accounts 2.0: −1 strike / clear strikes | SHIPPED | `admin/admin-v4.js` · `act === 'strike-clear'` | Decrement or wipe strikes + log. |
-| 37 | Accounts 2.0: strike escalation helper | SHIPPED | `admin/admin-v4.js` · `act === 'esc-timeout'` | 1 · Notice (inbox warning) / 2 · Timeout 1h / 3 · Ban. |
-| 38 | Accounts 2.0: strike log timeline | SHIPPED | `admin/admin-v4.js` · `w2StrikeLog` | Renders the last 8 strikeLog lines with timestamps. |
-| 39 | Accounts 2.0: soft-archive toggle | SHIPPED | `admin/admin-v4.js` · `act === 'archive-toggle'` | Sets users/{uid}/archived true / false. |
-| 40 | Accounts 2.0: hide archived filter | SHIPPED | `admin/admin-v4.js` · `id="w2HideArchived"` | Hides archived rows from All (persisted pref). |
-| 41 | Accounts 2.0: custom badge editor + leaderboard mirror | SHIPPED | `admin/admin-v4.js` · `function actBadge` | Sets users/{uid}/badge and mirrors leaderboard/{uid}/badge. |
-| 42 | Accounts 2.0: display-name override | SHIPPED | `admin/admin-v4.js` · `function actName` | Sets users/{uid}/displayName (and leaderboard name). |
-| 43 | Accounts 2.0: profanity name flag toggle | SHIPPED | `admin/admin-v4.js` · `id="w2NameFlag"` | Sets users/{uid}/nameFlagged. |
-| 44 | Accounts 2.0: custom ban message editor | SHIPPED | `admin/admin-v4.js` · `act === 'banmsg-set'` | Sets userModeration/{uid}/banMessage + banReason. |
-| 45 | Accounts 2.0: custom spectator reason editor | SHIPPED | `admin/admin-v4.js` · `act === 'specmsg-set'` | Sets userModeration/{uid}/spectatorReason. |
-| 46 | Accounts 2.0: custom welcome message editor | SHIPPED | `admin/admin-v4.js` · `act === 'welcome-set'` | Sets userModeration/{uid}/welcomeMessage. |
-| 47 | Accounts 2.0: per-user overrides editor | SHIPPED | `admin/admin-v4.js` · `function actOverrides` | offlineMult, offlineMaxSec, saveIntervalSec, maxClicksPerSec. |
-| 48 | Accounts 2.0: reset overrides to defaults | SHIPPED | `admin/admin-v4.js` · `act === 'ov-reset'` | Writes −1 for all four override fields. |
-| 49 | Accounts 2.0: restriction toggles | SHIPPED | `admin/admin-v4.js` · `data-w2-restrict=` | spectator, lockShop, lockThemes, lockExport, disableAutoSave. |
-| 50 | Accounts 2.0: trust score + severity editor | SHIPPED | `admin/admin-v4.js` · `act === 'trust-set'` | Sets trustScore (0–100) and flagSeverity. |
-| 51 | Accounts 2.0: printable player profile card | SHIPPED | `admin/admin-v4.js` · `function playerProfileCard` | Opens a printable profile summary sheet. |
-| 52 | Gift Tree inspector list | SHIPPED | `admin/admin-v4.js` · `function giftList` | Select any player and inspect every gift (state, value, from, when). |
-| 53 | Gift Tree stats | SHIPPED | `admin/admin-v4.js` · `id="w2GiftStats"` | Gift count, unopened count and Σ value pills. |
-| 54 | Gift recall (soft-cancel single gift) | SHIPPED | `admin/admin-v4.js` · `act === 'gift-cancel'` | opened:true, value:0, emoji 🚫 — record kept. |
-| 55 | Gift recall all unopened | SHIPPED | `admin/admin-v4.js` · `act === 'gift-recall-all'` | Bulk soft-cancel for one player's unopened gifts. |
-| 56 | Gift tree cap editor | SHIPPED | `admin/admin-v4.js` · `act === 'gift-cap-set'` | Sets saves/{uid}/giftTree/cap (1–100). |
-| 57 | Mystery Gift generator | SHIPPED | `admin/admin-v4.js` · `function runMysterySend` | Direct gift to one player or global economy/giftDrop. |
-| 58 | Mystery gift status + TTL auto-clear | SHIPPED | `admin/admin-v4.js` · `function mysteryTtlTick` | Shows the active drop and clears it when the TTL expires. |
-| 59 | Clear active global drop | SHIPPED | `admin/admin-v4.js` · `act === 'mystery-clear'` | Resets economy/giftDrop/id to ''. |
-| 60 | Custom item clone | SHIPPED | `admin/admin-v4.js` · `function runItemClone` | Duplicates an item into a new draft (…-copy). |
-| 61 | Assign custom item to all online | SHIPPED | `admin/admin-v4.js` · `function runItemAssignOnline` | Grants the item to every player active in the last 5 minutes. |
-| 62 | Unassign from all (soft-revoke) | SHIPPED | `admin/admin-v4.js` · `function runItemUnassignAll` | Revokes every holder while keeping records. |
-| 63 | Custom item sales analytics table | SHIPPED | `admin/admin-v4.js` · `function ciSales` | Units sold, owners, assigned, avg owned, est. currency sunk. |
-| 64 | Sales analytics SVG bar chart | SHIPPED | `admin/admin-v4.js` · `function ciSalesSvg` | Inline SVG bar chart of the top items by units. |
-| 65 | Custom item category filter | SHIPPED | `admin/admin-v4.js` · `id="w2CiCat"` | Filter the custom item table by category. |
-| 66 | Custom item rarity filter | SHIPPED | `admin/admin-v4.js` · `id="w2CiRarity"` | Filter by rarity. |
-| 67 | Custom item sortOrder inline edit | SHIPPED | `admin/admin-v4.js` · `data-w2="ci-so-set"` | Edit sortOrder (-10000…10000) inline. |
-| 68 | Custom item status summary chips | SHIPPED | `admin/admin-v4.js` · `id="w2CiSummary"` | active / sale / assigned / draft / deleted counts. |
-| 69 | Custom item secret toggle | SHIPPED | `admin/admin-v4.js` · `act === 'ci-secret'` | Flips customItems/{id}/secret. |
-| 70 | Admin Log date-range filter | SHIPPED | `admin/admin-v4.js` · `id="w2LogFrom"` | From / To datetime-local filters on adminLogs. |
-| 71 | Admin Log target filter | SHIPPED | `admin/admin-v4.js` · `id="w2LogTarget"` | Substring match on target / targetUid / actorEmail. |
-| 72 | Admin Log action prefix filter | SHIPPED | `admin/admin-v4.js` · `id="w2LogPrefix"` | Filters by action prefix. |
-| 73 | Admin Log regex filter (validated) | SHIPPED | `admin/admin-v4.js` · `id="w2LogRegex"` | RegExp filter with an inline validation error. |
-| 74 | Admin Log quick action chips | SHIPPED | `admin/admin-v4.js` · `act === 'log-chip'` | Top 7 actions as one-click prefix filters. |
-| 75 | Admin Log pagination | SHIPPED | `admin/admin-v4.js` · `id="w2LogPrev"` | 25 per page with Prev / Next. |
-| 76 | JSON key diff viewer | SHIPPED | `admin/admin-v4.js` · `function jsonDiffHtml` | Flattens before/after JSON and highlights changed keys. |
-| 77 | Filtered CSV export of logs | SHIPPED | `admin/admin-v4.js` · `function runLogCsv` | Exports every row matching the active filters. |
-| 78 | Printable Audit Summary | SHIPPED | `admin/admin-v4.js` · `function auditSummaryHtml` | Print-ready summary: period, filters, categories, actors, latest rows. |
-| 79 | Hash-chain verification | SHIPPED | `admin/admin-v4.js` · `function auditChainCheck` | Recomputes prev/chain for every adminLogs entry. |
-| 80 | Snapshot diff viewer | SHIPPED | `admin/admin-v4.js` · `function runSnapDiff` | Compares two saveSnapshots of the same user. |
-| 81 | Snapshot label editor + download | SHIPPED | `admin/admin-v4.js` · `act === 'snap-label'` | Sets saveSnapshots/{uid}/{id}/label and downloads snapshot data. |
-| 82 | Create snapshot for user | SHIPPED | `admin/admin-v4.js` · `act === 'snap-create'` | Stores a CLICKER1 snapshot record (max 60000 chars). |
-| 83 | Permission preset: Strict Zero | SHIPPED | `admin/admin-v4.js` · `strict: { label: 'Strict Zero'` | All subadmin permissions off. |
-| 84 | Permission preset: Mod Read-Only | SHIPPED | `admin/admin-v4.js` · `modread: { label: 'Mod Read-Only'` | viewLive + reviewFlags + viewAuditLogs + viewAccessLogs. |
-| 85 | Permission preset: Approval Helper | SHIPPED | `admin/admin-v4.js` · `approval: { label: 'Approval Helper'` | manageUsers + viewLive + viewAuditLogs. |
-| 86 | Permission description tooltips | SHIPPED | `admin/admin-v4.js` · `var PERM_DESC` | Every permission row carries a title tooltip explaining sensitivity. |
-| 87 | Economy Impact Simulator side-by-side | SHIPPED | `admin/admin-v4.js` · `function runSim` | Option A vs Option B CPS / 1h / 24h projection. |
-| 88 | Economy simulator SVG growth curve | SHIPPED | `admin/admin-v4.js` · `Projected growth curve A vs B` | Two-line SVG growth chart with hour markers. |
-| 89 | Admin quick-stats widget (Spark guard, live CPS ticker, digest, inflation, guest view) | SHIPPED | `admin/admin-v4.js` · `id="w2QuickStats"` | 8 stat tiles + listener advisory + ticker + today's admin digest + admin-grant total + guest-view link. |
-| 90 | Keyboard nav j / k between admin tabs | SHIPPED | `admin/admin-v4.js` · `function allSubIds` | j / k moves between all sub-tabs (Enter not required). |
-| 91 | Sound cue toggle | SHIPPED | `admin/admin-v4.js` · `function w2Beep` | WebAudio tone on saves and alerts (localStorage toggle). |
-| 92 | Styled confirmation modal system | SHIPPED | `admin/admin-v4.js` · `window.ClickerAdminV4 = {` | Promise-based styled confirm dialog using the admin modal. |
-| 93 | Native confirm() replaced across admin v3 | SHIPPED | `admin/admin-v3.js` · `await API.confirm('Soft-delete code` | All 8 native confirm() call sites in admin-v3.js now await API.confirm. |
-| 94 | Admin dirty form indicator | SHIPPED | `admin/admin-v4.js` · `function updateDirtyPill` | Header pill showing the count of unsaved fields. |
-| 95 | Security checklist widget | SHIPPED | `admin/admin-v4.js` · `id="w2Checklist"` | Live ✓/✗ checklist of console security settings. |
-| 96 | Release checklist widget | SHIPPED | `admin/admin-v4.js` · `id="w2ReleaseChecklist"` | Rules size, sha256, hash match and publish reminder. |
-| 97 | Multi-tab guard pill | SHIPPED | `admin/admin-v4.js` · `function tabHeartbeat` | localStorage heartbeat; shows 'N admin tabs open' in the header. |
-| 98 | Secret admin note pinned banner | SHIPPED | `admin/admin-v4.js` · `function renderNoteBanner` | Private reminder at the top of /admin/ (this browser only). |
-| 99 | Default admin tab preference | SHIPPED | `admin/admin-v4.js` · `pget('defaulttab'` | Opens the chosen sub-tab after the console boots. |
-| 100 | Sound + desktop notification for signups / flags | SHIPPED | `admin/admin-v4.js` · `function notifWatch` | Beeps, toasts and (with permission) Notification API alerts. |
+| 1 | Bulk Ops: User Group tag chip selector | SHIPPED | `admin/admin.js` · `data-w2="bulk-tagchip"` | Chips list every tag with its member count; clicking targets that tag group. |
+| 2 | Bulk Ops: live target count pill | SHIPPED | `admin/admin.js` · `w2BulkCountPill` | Shows how many accounts the current scope matches before previewing. |
+| 3 | Bulk Ops: dry-run preview engine | SHIPPED | `admin/admin.js` · `function previewBulk` | Renders per-user before → after rows; writes nothing until Apply. |
+| 4 | Bulk Ops: add / remove tag | SHIPPED | `admin/admin.js` · `['addTag', '🏷️ Add tag']` | Multi-path update of users/{uid}/tags/{tag} (true / false — never a hard delete). |
+| 5 | Bulk Ops: assign custom item by tag | SHIPPED | `admin/admin.js` · `op === 'assignItem'` | Grants userCustomItems/{uid}/{itemId} with count increment. |
+| 6 | Bulk Ops: unassign custom item by tag | SHIPPED | `admin/admin.js` · `op === 'unassignItem'` | Soft-revokes assigned copies (deleted:true, revokedAt, revokedBy). |
+| 7 | Bulk Ops: bulk personal multiplier | SHIPPED | `admin/admin.js` · `op === 'mult'` | Sets saves/{uid}/personalManualMult and/or personalAutoMult. |
+| 8 | Bulk Ops: bulk inbox message | SHIPPED | `admin/admin.js` · `op === 'message'` | Writes inbox/{uid}/{key} records for every target. |
+| 9 | Bulk Ops: bulk language switch | SHIPPED | `admin/admin.js` · `op === 'lang'` | Sets users/{uid}/lang (en / ko). |
+| 10 | Bulk Ops: bulk theme grant / revoke | SHIPPED | `admin/admin.js` · `op === 'theme'` | Sets saves/{uid}/themes/owned/{themeId} true / false. |
+| 11 | Bulk Ops: bulk daily streak adjust | SHIPPED | `admin/admin.js` · `op === 'streak'` | Set or add ± days to saves/{uid}/dailyStreak. |
+| 12 | Bulk Ops: bulk compensate (flat / % with cap) | SHIPPED | `admin/admin.js` · `op === 'compensate'` | Adds flat score or a capped % of current score to score + lifetimeScore. |
+| 13 | Bulk Ops: styled confirm before Apply | SHIPPED | `admin/admin.js` · `function w2Confirm` | Every bulk apply opens the styled admin confirm dialog. |
+| 14 | Bulk Ops: adminLogs record | SHIPPED | `admin/admin.js` · `write(plan.action, plan.updates` | Each run appends a hash-chained adminLogs record (w2.bulk.*). |
+| 15 | Bulk Ops: CSV bulk-import preview panel | SHIPPED | `admin/admin.js` · `function previewCsv` | Parses email_or_uid,tag_or_score rows, shows before → after table + skipped errors. |
+| 16 | Bulk Ops: CSV bulk-import apply | SHIPPED | `admin/admin.js` · `function applyCsv` | Applies the previewed CSV plan as one multi-path update (logged w2.csv.apply). |
+| 17 | Bulk Ops: last bulk run summary | SHIPPED | `admin/admin.js` · `pjsonset('lastbulk'` | Records op, time, user count and path count in localStorage. |
+| 18 | Bulk Ops: scope presets (all / approved / online / tag) | SHIPPED | `admin/admin.js` · `if (scope === 'approved')` | bulkScopeUsers() resolves target lists for each scope. |
+| 19 | Accounts 2.0: column chooser | SHIPPED | `admin/admin.js` · `data-w2="col-toggle"` | Toggle any of 16 columns on/off. |
+| 20 | Accounts 2.0: column prefs persisted | SHIPPED | `admin/admin.js` · `pjsonset('acc_cols'` | Column visibility saved in localStorage. |
+| 21 | Accounts 2.0: sticky first column | SHIPPED | `admin/admin.js` · `w2StickyCol` | First column stays fixed while scrolling horizontally (CSS .w2StickyCol). |
+| 22 | Accounts 2.0: inline Copy UID feedback | SHIPPED | `admin/admin.js` · `w2CopyBtn` | Copy UID button flashes ✓ Copied for 1.2 s. |
+| 23 | Accounts 2.0: pagination controls | SHIPPED | `admin/admin.js` · `data-w2="acc-prev"` | Prev / Next buttons + 'Page x / y · n rows' indicator. |
+| 24 | Accounts 2.0: page size selector | SHIPPED | `admin/admin.js` · `id="w2AccPageSize"` | 10 / 25 / 50 / 100 rows per page (persisted). |
+| 25 | Accounts 2.0: saved table preferences | SHIPPED | `admin/admin.js` · `pset('acc_sortkey'` | Sort key and direction persisted alongside columns and page size. |
+| 26 | Accounts 2.0: reset table preferences | SHIPPED | `admin/admin.js` · `act === 'acc-reset-prefs'` | Clears stored columns / page size / sort. |
+| 27 | Accounts 2.0: sortable column headers | SHIPPED | `admin/admin.js` · `data-w2="acc-sort"` | Click a header to sort; click again to flip direction. |
+| 28 | Accounts 2.0: quick-filter chips | SHIPPED | `admin/admin.js` · `data-w2="acc-filter"` | All · Online <5m · Flagged · Banned · Timed Out · Pending · No save yet · Approved · Rejected · Archived. |
+| 29 | Accounts 2.0: account search | SHIPPED | `admin/admin.js` · `id="w2AccSearch"` | Live search on name / email / UID / tag, keeps focus and caret. |
+| 30 | Accounts 2.0: row select checkboxes | SHIPPED | `admin/admin.js` · `data-w2-sel="` | Per-row selection stored in session state. |
+| 31 | Accounts 2.0: selection toolbar + clear | SHIPPED | `admin/admin.js` · `w2AccSelInfo` | Shows selected count and a Clear selection button. |
+| 32 | Accounts 2.0: export selected CSV | SHIPPED | `admin/admin.js` · `act === 'export-selected-csv'` | Downloads formula-safe CSV of the selected accounts. |
+| 33 | Accounts 2.0: export selected saves JSON | SHIPPED | `admin/admin.js` · `act === 'export-selected-saves'` | Downloads a JSON bundle of the selected saves. |
+| 34 | Accounts 2.0: row detail drawer | SHIPPED | `admin/admin.js` · `function renderAccDrawer` | Inline detail panel with snapshot, strikes, messages, overrides, restrictions. |
+| 35 | Accounts 2.0: +1 strike with reason | SHIPPED | `admin/admin.js` · `act === 'strike-add'` | Increments strikes (0–10) and appends to strikeLog. |
+| 36 | Accounts 2.0: −1 strike / clear strikes | SHIPPED | `admin/admin.js` · `act === 'strike-clear'` | Decrement or wipe strikes + log. |
+| 37 | Accounts 2.0: strike escalation helper | SHIPPED | `admin/admin.js` · `act === 'esc-timeout'` | 1 · Notice (inbox warning) / 2 · Timeout 1h / 3 · Ban. |
+| 38 | Accounts 2.0: strike log timeline | SHIPPED | `admin/admin.js` · `w2StrikeLog` | Renders the last 8 strikeLog lines with timestamps. |
+| 39 | Accounts 2.0: soft-archive toggle | SHIPPED | `admin/admin.js` · `act === 'archive-toggle'` | Sets users/{uid}/archived true / false. |
+| 40 | Accounts 2.0: hide archived filter | SHIPPED | `admin/admin.js` · `id="w2HideArchived"` | Hides archived rows from All (persisted pref). |
+| 41 | Accounts 2.0: custom badge editor + leaderboard mirror | SHIPPED | `admin/admin.js` · `function actBadge` | Sets users/{uid}/badge and mirrors leaderboard/{uid}/badge. |
+| 42 | Accounts 2.0: display-name override | SHIPPED | `admin/admin.js` · `function actName` | Sets users/{uid}/displayName (and leaderboard name). |
+| 43 | Accounts 2.0: profanity name flag toggle | SHIPPED | `admin/admin.js` · `id="w2NameFlag"` | Sets users/{uid}/nameFlagged. |
+| 44 | Accounts 2.0: custom ban message editor | SHIPPED | `admin/admin.js` · `act === 'banmsg-set'` | Sets userModeration/{uid}/banMessage + banReason. |
+| 45 | Accounts 2.0: custom spectator reason editor | SHIPPED | `admin/admin.js` · `act === 'specmsg-set'` | Sets userModeration/{uid}/spectatorReason. |
+| 46 | Accounts 2.0: custom welcome message editor | SHIPPED | `admin/admin.js` · `act === 'welcome-set'` | Sets userModeration/{uid}/welcomeMessage. |
+| 47 | Accounts 2.0: per-user overrides editor | SHIPPED | `admin/admin.js` · `function actOverrides` | offlineMult, offlineMaxSec, saveIntervalSec, maxClicksPerSec. |
+| 48 | Accounts 2.0: reset overrides to defaults | SHIPPED | `admin/admin.js` · `act === 'ov-reset'` | Writes −1 for all four override fields. |
+| 49 | Accounts 2.0: restriction toggles | SHIPPED | `admin/admin.js` · `data-w2-restrict=` | spectator, lockShop, lockThemes, lockExport, disableAutoSave. |
+| 50 | Accounts 2.0: trust score + severity editor | SHIPPED | `admin/admin.js` · `act === 'trust-set'` | Sets trustScore (0–100) and flagSeverity. |
+| 51 | Accounts 2.0: printable player profile card | SHIPPED | `admin/admin.js` · `function playerProfileCard` | Opens a printable profile summary sheet. |
+| 52 | Gift Tree inspector list | SHIPPED | `admin/admin.js` · `function giftList` | Select any player and inspect every gift (state, value, from, when). |
+| 53 | Gift Tree stats | SHIPPED | `admin/admin.js` · `id="w2GiftStats"` | Gift count, unopened count and Σ value pills. |
+| 54 | Gift recall (soft-cancel single gift) | SHIPPED | `admin/admin.js` · `act === 'gift-cancel'` | opened:true, value:0, emoji 🚫 — record kept. |
+| 55 | Gift recall all unopened | SHIPPED | `admin/admin.js` · `act === 'gift-recall-all'` | Bulk soft-cancel for one player's unopened gifts. |
+| 56 | Gift tree cap editor | SHIPPED | `admin/admin.js` · `act === 'gift-cap-set'` | Sets saves/{uid}/giftTree/cap (1–100). |
+| 57 | Mystery Gift generator | SHIPPED | `admin/admin.js` · `function runMysterySend` | Direct gift to one player or global economy/giftDrop. |
+| 58 | Mystery gift status + TTL auto-clear | SHIPPED | `admin/admin.js` · `function mysteryTtlTick` | Shows the active drop and clears it when the TTL expires. |
+| 59 | Clear active global drop | SHIPPED | `admin/admin.js` · `act === 'mystery-clear'` | Resets economy/giftDrop/id to ''. |
+| 60 | Custom item clone | SHIPPED | `admin/admin.js` · `function runItemClone` | Duplicates an item into a new draft (…-copy). |
+| 61 | Assign custom item to all online | SHIPPED | `admin/admin.js` · `function runItemAssignOnline` | Grants the item to every player active in the last 5 minutes. |
+| 62 | Unassign from all (soft-revoke) | SHIPPED | `admin/admin.js` · `function runItemUnassignAll` | Revokes every holder while keeping records. |
+| 63 | Custom item sales analytics table | SHIPPED | `admin/admin.js` · `function ciSales` | Units sold, owners, assigned, avg owned, est. currency sunk. |
+| 64 | Sales analytics SVG bar chart | SHIPPED | `admin/admin.js` · `function ciSalesSvg` | Inline SVG bar chart of the top items by units. |
+| 65 | Custom item category filter | SHIPPED | `admin/admin.js` · `id="w2CiCat"` | Filter the custom item table by category. |
+| 66 | Custom item rarity filter | SHIPPED | `admin/admin.js` · `id="w2CiRarity"` | Filter by rarity. |
+| 67 | Custom item sortOrder inline edit | SHIPPED | `admin/admin.js` · `data-w2="ci-so-set"` | Edit sortOrder (-10000…10000) inline. |
+| 68 | Custom item status summary chips | SHIPPED | `admin/admin.js` · `id="w2CiSummary"` | active / sale / assigned / draft / deleted counts. |
+| 69 | Custom item secret toggle | SHIPPED | `admin/admin.js` · `act === 'ci-secret'` | Flips customItems/{id}/secret. |
+| 70 | Admin Log date-range filter | SHIPPED | `admin/admin.js` · `id="w2LogFrom"` | From / To datetime-local filters on adminLogs. |
+| 71 | Admin Log target filter | SHIPPED | `admin/admin.js` · `id="w2LogTarget"` | Substring match on target / targetUid / actorEmail. |
+| 72 | Admin Log action prefix filter | SHIPPED | `admin/admin.js` · `id="w2LogPrefix"` | Filters by action prefix. |
+| 73 | Admin Log regex filter (validated) | SHIPPED | `admin/admin.js` · `id="w2LogRegex"` | RegExp filter with an inline validation error. |
+| 74 | Admin Log quick action chips | SHIPPED | `admin/admin.js` · `act === 'log-chip'` | Top 7 actions as one-click prefix filters. |
+| 75 | Admin Log pagination | SHIPPED | `admin/admin.js` · `id="w2LogPrev"` | 25 per page with Prev / Next. |
+| 76 | JSON key diff viewer | SHIPPED | `admin/admin.js` · `function jsonDiffHtml` | Flattens before/after JSON and highlights changed keys. |
+| 77 | Filtered CSV export of logs | SHIPPED | `admin/admin.js` · `function runLogCsv` | Exports every row matching the active filters. |
+| 78 | Printable Audit Summary | SHIPPED | `admin/admin.js` · `function auditSummaryHtml` | Print-ready summary: period, filters, categories, actors, latest rows. |
+| 79 | Hash-chain verification | SHIPPED | `admin/admin.js` · `function auditChainCheck` | Recomputes prev/chain for every adminLogs entry. |
+| 80 | Snapshot diff viewer | SHIPPED | `admin/admin.js` · `function runSnapDiff` | Compares two saveSnapshots of the same user. |
+| 81 | Snapshot label editor + download | SHIPPED | `admin/admin.js` · `act === 'snap-label'` | Sets saveSnapshots/{uid}/{id}/label and downloads snapshot data. |
+| 82 | Create snapshot for user | SHIPPED | `admin/admin.js` · `act === 'snap-create'` | Stores a CLICKER1 snapshot record (max 60000 chars). |
+| 83 | Permission preset: Strict Zero | SHIPPED | `admin/admin.js` · `strict: { label: 'Strict Zero'` | All subadmin permissions off. |
+| 84 | Permission preset: Mod Read-Only | SHIPPED | `admin/admin.js` · `modread: { label: 'Mod Read-Only'` | viewLive + reviewFlags + viewAuditLogs + viewAccessLogs. |
+| 85 | Permission preset: Approval Helper | SHIPPED | `admin/admin.js` · `approval: { label: 'Approval Helper'` | manageUsers + viewLive + viewAuditLogs. |
+| 86 | Permission description tooltips | SHIPPED | `admin/admin.js` · `var PERM_DESC` | Every permission row carries a title tooltip explaining sensitivity. |
+| 87 | Economy Impact Simulator side-by-side | SHIPPED | `admin/admin.js` · `function runSim` | Option A vs Option B CPS / 1h / 24h projection. |
+| 88 | Economy simulator SVG growth curve | SHIPPED | `admin/admin.js` · `Projected growth curve A vs B` | Two-line SVG growth chart with hour markers. |
+| 89 | Admin quick-stats widget (Spark guard, live CPS ticker, digest, inflation, guest view) | SHIPPED | `admin/admin.js` · `id="w2QuickStats"` | 8 stat tiles + listener advisory + ticker + today's admin digest + admin-grant total + guest-view link. |
+| 90 | Keyboard nav j / k between admin tabs | SHIPPED | `admin/admin.js` · `function allSubIds` | j / k moves between all sub-tabs (Enter not required). |
+| 91 | Sound cue toggle | SHIPPED | `admin/admin.js` · `function w2Beep` | WebAudio tone on saves and alerts (localStorage toggle). |
+| 92 | Styled confirmation modal system | SHIPPED | `admin/admin.js` · `window.ClickerAdminV4 = {` | Promise-based styled confirm dialog using the admin modal. |
+| 93 | Native confirm() replaced across admin v3 | SHIPPED | `admin/admin.js` · `await API.confirm('Soft-delete code` | All 8 native confirm() call sites in the v3 module (now inside admin.js) now await API.confirm. |
+| 94 | Admin dirty form indicator | SHIPPED | `admin/admin.js` · `function updateDirtyPill` | Header pill showing the count of unsaved fields. |
+| 95 | Security checklist widget | SHIPPED | `admin/admin.js` · `id="w2Checklist"` | Live ✓/✗ checklist of console security settings. |
+| 96 | Release checklist widget | SHIPPED | `admin/admin.js` · `id="w2ReleaseChecklist"` | Rules size, sha256, hash match and publish reminder. |
+| 97 | Multi-tab guard pill | SHIPPED | `admin/admin.js` · `function tabHeartbeat` | localStorage heartbeat; shows 'N admin tabs open' in the header. |
+| 98 | Secret admin note pinned banner | SHIPPED | `admin/admin.js` · `function renderNoteBanner` | Private reminder at the top of /admin/ (this browser only). |
+| 99 | Default admin tab preference | SHIPPED | `admin/admin.js` · `pget('defaulttab'` | Opens the chosen sub-tab after the console boots. |
+| 100 | Sound + desktop notification for signups / flags | SHIPPED | `admin/admin.js` · `function notifWatch` | Beeps, toasts and (with permission) Notification API alerts. |
 
 ## 2. Player Gameplay, Progression, Cosmetics & Events (`#101`–`#200`)
 
@@ -126,12 +126,12 @@ Every row below maps one numbered feature to the exact file + code token that im
 | 105 | Winter Snowball event mode | SHIPPED | `js/wave2.js` · `winter: { name: 'Winter Snowball'` | ❄️⛄🧤 · +10% · snowman meter · goal 25. |
 | 106 | New Year Countdown event mode | SHIPPED | `js/wave2.js` · `newyear: { name: 'New Year Countdown'` | 🎆🎇🥂 · +15% · goal 20. |
 | 107 | April Fools event mode | SHIPPED | `js/wave2.js` · `aprilfools: { name: 'April Fools'` | 🤡🎭🃏 · +5% · prank flag · goal 20. |
-| 108 | Toggleable event mode selector | SHIPPED | `js/wave2.js` · `data-w2g="ev"` | Swatches in the hub switch the active event. |
+| 108 | Admin-controlled global event mode (read-only hub panel) | SHIPPED | `js/wave2.js` · `function syncEventModeFromAdmin` | Event mode comes only from `economy/events/mode` (admin-only, 7 valid ids); the hub shows a read-only panel with the admin-set event, no player picker. |
 | 109 | Event collectible spawner | SHIPPED | `js/wave2.js` · `function spawnToken` | Spawns a floating collectible token on the hero layer. |
 | 110 | Collectible click → points + bonus | SHIPPED | `js/wave2.js` · `function collectToken` | Adds an event point plus a score bonus. |
 | 111 | Event progress meter & completion reward | SHIPPED | `js/wave2.js` · `function completeEvent` | Goal reached → event marked done and a reward paid. |
 | 112 | Event visual theme (body class + CSS) | SHIPPED | `css/wave2.css` · `body.w2-ev-spring .w2Token` | Per-event canvas around the hero and tokens. |
-| 113 | Event quick-switch HUD pill | SHIPPED | `js/wave2.js` · `id="w2EventChip"` | Shows event + progress; opens the Events hub tab. |
+| 113 | Event status HUD pill (admin-set mode) | SHIPPED | `js/wave2.js` · `id="w2EventChip"` | Shows the admin-set global event + progress; opens the Events hub tab. |
 | 114 | Event bonus multiplier on clicks | SHIPPED | `js/wave2.js` · `e.bonus - 1` | Each scored click adds the event % bonus. |
 | 115 | Event sound cue on collect | SHIPPED | `js/wave2.js` · `function w2tone` | Short WebAudio tone when a token is collected. |
 | 116 | Combo tier aura | SHIPPED | `css/wave2.css` · `body.w2-combo-1 #comboWrap` | Five aura levels: Warm → Hot → Blazing → Hyper → Mythic. |
@@ -241,7 +241,7 @@ Every row below maps one numbered feature to the exact file + code token that im
 | 215 | Quick mute 1h button | SHIPPED | `js/wave2.js` · `data-w2g="mute1h"` | Calls setSetting('mute1h', true). |
 | 216 | Individual audio channel sliders | SHIPPED | `js/wave2.js` · `w2SetVolClick` | Click / UI / fanfare volume ranges. |
 | 217 | Toast collapse stack | SHIPPED | `js/wave2.js` · `function collapseToasts` | Older toasts collapse into a '+N earlier' chip. |
-| 218 | Collapsible Raw Editor memory | SHIPPED | `admin/admin-v4.js` · `id="w2RawMemCard"` | Remembers the last Raw Editor target; collapsible card in Accounts 2.0. |
+| 218 | Collapsible Raw Editor memory | SHIPPED | `admin/admin.js` · `id="w2RawMemCard"` | Remembers the last Raw Editor target; collapsible card in Accounts 2.0. |
 | 219 | Copy-clipboard fallback | SHIPPED | `js/wave2.js` · `document.execCommand('copy')` | execCommand fallback when the Clipboard API is unavailable. |
 | 220 | Auto-versioned backup filenames | SHIPPED | `js/wave2.js` · `'clicker-backup-' + d.getFullYear()` | clicker-backup-YYYYMMDD-HHmmss.txt. |
 | 221 | Backup-reminder badge | SHIPPED | `js/wave2.js` · `id="w2BackupBadge"` | Shown when no backup was exported in the last 7 days. |
@@ -300,8 +300,8 @@ Every row below maps one numbered feature to the exact file + code token that im
 | 274 | README Wave 2 section | SHIPPED | `README.md` · `Wave 2` | v1.1.1 Wave 2 release notes. |
 | 275 | Hub About tab | SHIPPED | `js/wave2.js` · `sec('about'` | Version + feature summary + doc link. |
 | 276 | index.html Wave 2 hooks | SHIPPED | `index.html` · `js/wave2.js` | Loads css/wave2.css and js/wave2.js. |
-| 277 | admin/index.html Wave 2 hooks | SHIPPED | `admin/index.html` · `admin-v4.js` | Loads css/wave2.css and admin/admin-v4.js. |
-| 278 | admin-v3 styled confirm call sites | SHIPPED | `admin/admin-v3.js` · `await API.confirm('Soft-delete this poll?')` | All 8 native confirm() call sites migrated. |
+| 277 | admin/index.html Wave 2 hooks | SHIPPED | `admin/index.html` · `src="admin.js"` | Loads css/wave2.css and the single merged admin/admin.js (v1.1 + Wave 2 modules included). |
+| 278 | admin-v3 styled confirm call sites | SHIPPED | `admin/admin.js` · `await API.confirm('Soft-delete this poll?')` | All 8 native confirm() call sites migrated. |
 | 279 | Theme rotation interval select | SHIPPED | `js/wave2.js` · `id="w2RotSec"` | 30 / 60 / 120 / 300 s. |
 | 280 | Hub tab memory | SHIPPED | `js/wave2.js` · `P.hubTab = tab` | Reopens the hub on the last used tab. |
 | 281 | Event token cap | SHIPPED | `js/wave2.js` · `W2.tokens.length >= 2` | At most 2 tokens on the hero at once. |

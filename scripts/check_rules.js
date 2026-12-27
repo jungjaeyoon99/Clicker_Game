@@ -1387,6 +1387,41 @@ function testOfflineConfig() {
   denyWrite(A, 'macros/m-toolong', { id: 'm-toolong', name: 'snap', description: '', data: 'x'.repeat(60001), createdAt: NOW, createdBy: A, updatedAt: NOW, deleted: false }, 'macro data 60001');
 }
 
+// ── global admin event mode (economy/events/mode) ───────────────────────────
+function testAdminEventMode() {
+  setGroup('eventmode');
+  const A = 'uid-admin', U = 'uid-user', S = 'uid-sub';
+  const MODES = ['none', 'spring', 'summer', 'chuseok', 'winter', 'newyear', 'aprilfools'];
+  const evWithMode = (m) => ({ mode: m, candyComet: true, goldenHour: false, bossRush: false, giftDrop: false, eventStartUtc: '2026-12-20T00:00:00Z', eventEndUtc: '2027-01-05T00:00:00Z' });
+  MODES.forEach((m) => {
+    allowWrite(A, 'economy/events/mode', m, 'admin leaf write mode = ' + m);
+    allowWrite(A, 'economy', mkEconomy({ events: evWithMode(m) }), 'admin whole-economy write mode = ' + m);
+  });
+  denyWrite(A, 'economy/events/mode', 'autumn', 'invalid mode "autumn"');
+  denyWrite(A, 'economy/events/mode', 'Spring', 'invalid mode wrong case "Spring"');
+  denyWrite(A, 'economy/events/mode', '', 'empty mode');
+  denyWrite(A, 'economy/events/mode', 'spring ', 'mode with trailing space');
+  denyWrite(A, 'economy/events/mode', 'christmas', 'invalid mode "christmas"');
+  denyWrite(A, 'economy/events/mode', 1, 'mode number');
+  denyWrite(A, 'economy/events/mode', true, 'mode boolean');
+  // RTDB does not run leaf .validate on a delete: only an admin can null the leaf (client defaults absent mode to none)
+  allowWrite(A, 'economy/events/mode', null, 'admin delete of mode leaf (validated only on write)');
+  denyWrite(A, 'economy', mkEconomy({ events: evWithMode('autumn') }), 'admin whole-economy invalid mode');
+  denyWrite(A, 'economy', mkEconomy({ events: { mode: 'spring', candyComet: true, evil: 1 } }), 'unknown key next to mode rejected');
+  denyWrite(null, 'economy/events/mode', 'spring', 'unauth mode write');
+  denyWrite(U, 'economy/events/mode', 'spring', 'user mode write (leaf)');
+  denyWrite(U, 'economy/events/mode', 'none', 'user mode none write (leaf)');
+  denyWrite(U, 'economy', mkEconomy({ events: evWithMode('spring') }), 'user whole-economy write with mode');
+  denyWrite(S, 'economy/events/mode', 'spring', 'subadmin mode write (leaf)');
+  denyWrite(S, 'economy', mkEconomy({ events: evWithMode('winter') }), 'subadmin whole-economy write with mode');
+  allowRead(U, 'economy/events/mode', 'user can read the admin-set event mode');
+  allowRead(U, 'economy/events', 'user can read economy/events');
+  // fresh admin (no permission flags / no profile) can still set the global event mode
+  const hostile = clone(SEED);
+  hostile.roles['uid-fresh-admin'] = 'admin'; delete hostile.users['uid-fresh-admin']; hostile.permissions = defaultPerms(false);
+  allowWrite('uid-fresh-admin', 'economy/events/mode', 'winter', 'fresh admin bypass: event mode leaf', hostile);
+}
+
 // ── RTDB empty-object stripping (real Firebase semantics) ────────────────────
 function freshStrippedSave(over) {
   // EXACTLY what a brand-new player's buildSavePayload() looks like after real RTDB strips `{}`:
@@ -1919,6 +1954,7 @@ testSoftDelete();
 testIntervalAndBounds();
 testLanguage();
 testOfflineConfig();
+testAdminEventMode();
 testRtdbStrip();
 testAdminV2();
 testV3Community();
@@ -1926,7 +1962,7 @@ testV3Hardening();
 testFuzz();
 adminAccessSweep();
 
-const order = ['static', 'unauth', 'user', 'subadmin', 'admin', 'adminbypass', 'customitems', 'multipath', 'softdelete', 'interval', 'language', 'offline', 'rtdbstrip', 'adminv2', 'community', 'hardening', 'fuzz', 'adminsweep'];
+const order = ['static', 'unauth', 'user', 'subadmin', 'admin', 'adminbypass', 'customitems', 'multipath', 'softdelete', 'interval', 'language', 'offline', 'eventmode', 'rtdbstrip', 'adminv2', 'community', 'hardening', 'fuzz', 'adminsweep'];
 console.log('\n──────────────────────────────────────────────────────────────');
 for (const g of order) {
   const r = results.groups[g] || { pass: 0, fail: 0 };

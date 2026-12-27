@@ -27,6 +27,6 @@ function check(name, htmlFile, jsFiles) {
 }
 let bad = 0;
 bad += check('game', 'index.html', ['js/game.js', 'js/wave2.js']);
-bad += check('admin', 'admin/index.html', ['admin/admin.js', 'admin/admin-v3.js', 'admin/admin-v4.js']);
+bad += check('admin', 'admin/index.html', ['admin/admin.js']);
 console.log(bad === 0 ? 'HTML ID CHECK OK' : 'HTML ID CHECK: ' + bad + ' missing');
 process.exit(bad ? 1 : 0);

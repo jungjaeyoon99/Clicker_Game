@@ -156,7 +156,7 @@ def mk_settings(**kw):
 def mk_economy(**kw):
     d = {"globalManualMult": 1, "globalAutoMult": 1, "globalStardustMult": 1, "globalEventMult": 1,
          "multiplierExpiresAt": 0, "feverUntil": 0, "feverMult": 2, "updatedAt": T0, "updatedBy": "uid-admin",
-         "events": {"candyComet": False, "goldenHour": False, "bossRush": False, "giftDrop": False,
+         "events": {"mode": "none", "candyComet": False, "goldenHour": False, "bossRush": False, "giftDrop": False,
                     "eventStartUtc": "2026-12-20T00:00:00Z", "eventEndUtc": "2027-01-05T00:00:00Z"},
          "themeBonus": {}, "catalogOverrides": {}, "tierLocks": {}, "anticheat": {"maxCps": 40, "maxBurst": 60, "autoFlag": True, "autoQuarantine": False}}
     d.update(kw)
@@ -1536,7 +1536,7 @@ def scenario_game_rules(browser, base):
     ctx.close()
 
 
-ADMIN_JS_SRC = open(os.path.join(REPO, "admin", "admin.js"), encoding="utf-8").read() + "\n" + open(os.path.join(REPO, "admin", "admin-v3.js"), encoding="utf-8").read() + "\n" + open(os.path.join(REPO, "admin", "admin-v4.js"), encoding="utf-8").read()
+ADMIN_JS_SRC = open(os.path.join(REPO, "admin", "admin.js"), encoding="utf-8").read()
 
 
 def _admin_ids_wired():
@@ -1698,11 +1698,26 @@ def scenario_admin_extra(browser, base, shots):
 
     # ── Events / gift drop / theme bonus ──────────────────────────────────────
     page.click('#subTabs [data-sub="events"]'); page.wait_for_timeout(300)
+    C.check("admin Seasonal Events editor shows the global event mode selector with 7 English options",
+            page.locator("#evMode option").count() == 7 and [page.locator("#evMode option").nth(i).inner_text() for i in range(7)] == ["None", "Spring Cherry Blossom", "Summer Beach Splash", "Chuseok Harvest Moon", "Winter Snowball", "New Year Countdown", "April Fools"])
+    C.check("admin event mode selector explains it applies to all players immediately",
+            "applies to every player immediately" in page.inner_text("#tabContent"))
+    page.select_option("#evMode", "spring")
     page.check('[data-ev="candyComet"]'); page.check('[data-ev="bossRush"]')
     page.fill("#evStart", "2026-12-01T00:00:00Z"); page.fill("#evEnd", "2027-01-10T00:00:00Z")
     page.click("#btnSaveEvents"); page.wait_for_timeout(324)
     ev = mock_get(page, "economy/events") or {}
     C.check("event flags save: candyComet + bossRush + UTC window", ev.get("candyComet") is True and ev.get("bossRush") is True and ev.get("eventStartUtc") == "2026-12-01T00:00:00Z" and ev.get("eventEndUtc") == "2027-01-10T00:00:00Z", ev)
+    C.check("admin save writes global event mode economy/events/mode = spring", ev.get("mode") == "spring", ev.get("mode"))
+    logs_ev = [l for l in (mock_get(page, "adminLogs") or {}).values() if l.get("action") == "economy.events"]
+    C.check("adminLogs records economy.events with before/after incl. mode",
+            any(("spring" in str(l.get("after", ""))) and ("mode" in str(l.get("after", ""))) and ("mode" in str(l.get("before", ""))) for l in logs_ev),
+            [str(l)[:160] for l in logs_ev[-2:]])
+    # switching the mode to another valid id also persists (winter) then back to spring for later checks
+    page.select_option("#evMode", "winter"); page.click("#btnSaveEvents"); page.wait_for_timeout(324)
+    C.check("changing the global mode select persists economy/events/mode = winter", (mock_get(page, "economy/events/mode") or "") == "winter", mock_get(page, "economy/events/mode"))
+    page.select_option("#evMode", "none"); page.click("#btnSaveEvents"); page.wait_for_timeout(324)
+    C.check("setting the global mode back to none persists economy/events/mode = none", (mock_get(page, "economy/events/mode") or "") == "none", mock_get(page, "economy/events/mode"))
     page.fill("#gdValue", "10"); page.fill("#gdEmoji", "🎁")
     page.click("#btnGiftDrop"); page.wait_for_timeout(324)
     C.check("gift drop writes economy/giftDrop with value 10", (mock_get(page, "economy/giftDrop") or {}).get("value") == 10 and bool((mock_get(page, "economy/giftDrop") or {}).get("id")))
@@ -2425,16 +2440,35 @@ def scenario_wave2_game(browser, base, shots):
     # ── hub modal opens, tabs render ───────────────────────────────────────
     page.click("#w2BtnHub"); page.wait_for_timeout(150)
     C.check("Wave 2 Hub modal opens with 5 tabs", page.locator("#w2HubBody .w2HubTabs button").count() == 5 and "Wave 2" in page.inner_text("#modalTitle"), page.inner_text("#modalTitle"))
-    C.check("events tab lists 7 event modes", page.locator('[data-w2g="ev"]').count() == 7)
-    page.click('[data-w2g="ev"][data-ev="spring"]'); page.wait_for_timeout(150)
-    C.check("Spring Cherry Blossom event mode activates (prefs + body class)", page.evaluate("ClickerW2.P.ev") == "spring" and page.evaluate("document.body.classList.contains('w2-ev-spring')"))
-    C.check("event chip in HUD reflects the active event", "Cherry Blossom" in page.inner_text("#w2EventChip"), page.inner_text("#w2EventChip"))
+    C.check("events tab is read-only: zero clickable event pickers (data-w2g=ev)", page.locator('[data-w2g="ev"]').count() == 0 and page.locator('#w2HubBody [data-ev]').count() == 0)
+    hub_ev = page.inner_text("#w2HubBody")
+    C.check("hub says event mode is set globally by the admin", "set globally by the admin" in hub_ev, hub_ev[:160])
+    C.check("no event running note shown when admin mode is none", "No event running" in hub_ev and "your admin sets event mode for everyone" in hub_ev, hub_ev[:200])
+    C.check("HUD event chip shows None before the admin sets a mode", "None" in page.inner_text("#w2EventChip"), page.inner_text("#w2EventChip"))
+    C.check("legacy per-player event pref P.ev and setEvent API are removed", page.evaluate("typeof ClickerW2.P.ev") == "undefined" and page.evaluate("typeof ClickerW2.setEvent") == "undefined")
+    # admin sets economy/events/mode → the player page follows live (no reload)
+    page.evaluate("window.__mockUpdate('economy/events/mode', 'spring'); 0")
+    wait_until(lambda: page.evaluate("document.body.classList.contains('w2-ev-spring')"), 4, 0.1)
+    C.check("player picks up admin mode change live: body class w2-ev-spring (no reload)", page.evaluate("document.body.classList.contains('w2-ev-spring')") and page.evaluate("ClickerW2.eventMode()") == "spring", page.evaluate("ClickerW2.eventMode()"))
+    C.check("event chip in HUD reflects the admin-set event", "Cherry Blossom" in page.inner_text("#w2EventChip") and page.get_attribute("#w2EventChip", "data-mode") == "spring", page.inner_text("#w2EventChip"))
+    C.check("toast announces the admin-set event mode", "set by admin" in page.inner_text("#toastRoot"), page.inner_text("#toastRoot")[:120])
+    hub_ev2 = page.inner_text("#w2HubBody")
+    C.check("open hub panel re-renders live with the admin-set event (name, description, bonus, goal, progress)",
+            "Cherry Blossom" in hub_ev2 and "Cherry blossom petals drift" in hub_ev2 and "Bonus +10%" in hub_ev2 and "Goal 30" in hub_ev2 and "0 / 30" in hub_ev2 and "set by admin" in hub_ev2, hub_ev2[:260])
+    C.check("hub still has zero clickable event pickers after the admin set a mode", page.locator('[data-w2g="ev"]').count() == 0)
     page.click('[data-w2g="spawn-token"]'); page.wait_for_timeout(150)
-    C.check("event token spawns in the hero layer", page.locator(".w2Token").count() == 1, page.locator(".w2Token").count())
+    C.check("event token spawns in the hero layer (admin-set mode)", page.locator(".w2Token").count() == 1, page.locator(".w2Token").count())
     before_score = page.evaluate("Clicker.state.score")
     page.locator(".w2Token").first.evaluate("el => el.click()"); page.wait_for_timeout(150)
     C.check("collecting a token awards event points + score", page.evaluate("ClickerW2.P.evPoints.spring") == 1 and page.evaluate("Clicker.state.score") > before_score, page.evaluate("ClickerW2.P.evPoints.spring"))
     C.check("token removed after collecting", page.locator(".w2Token").count() == 0)
+    # a regular user cannot change the global mode (rules: economy is admin-only)
+    clear_denied(page)
+    wres = page.evaluate("() => firebase.database().ref('economy/events/mode').set('winter').then(function () { return 'WRITTEN'; }).catch(function (e) { return e.code || String(e); })")
+    C.check("regular user write to economy/events/mode → PERMISSION_DENIED", wres == "PERMISSION_DENIED", wres)
+    page.wait_for_timeout(600)
+    C.check("denied user write leaves the admin-set mode in force (spring)", page.evaluate("ClickerW2.eventMode()") == "spring" and (mock_get(page, "economy/events/mode") or "") == "spring", mock_get(page, "economy/events/mode"))
+    clear_denied(page)
 
     # cosmetics tab: skin gallery + keycap tier
     page.click('[data-w2g="tab"][data-tab="cosmetics"]'); page.wait_for_timeout(150)
@@ -2503,6 +2537,11 @@ def scenario_wave2_game(browser, base, shots):
     C.check("theme switch shows a toast with an Undo action", "Theme switched" in toast_txt and page.locator("#toastRoot .toastAction").count() >= 1, toast_txt[:80])
     page.locator("#toastRoot .toastAction").filter(has_text="Undo").first.click(); page.wait_for_timeout(150)
     C.check("Undo theme toast restores the previous theme", page.evaluate("Clicker.state.themes.equipped") == "default", page.evaluate("Clicker.state.themes.equipped"))
+
+    # ── admin turns the event off live → body class clears, chip None, tokens cleared ──
+    page.evaluate("window.__mockUpdate('economy/events/mode', 'none'); 0")
+    wait_until(lambda: not page.evaluate("document.body.classList.contains('w2-ev-spring')"), 4, 0.1)
+    C.check("setting event mode back to none turns the event off live", (not page.evaluate("document.body.classList.contains('w2-ev-spring')")) and page.evaluate("ClickerW2.eventMode()") == "none" and "None" in page.inner_text("#w2EventChip") and page.locator(".w2Token").count() == 0, page.inner_text("#w2EventChip"))
 
     # ── sync still clean after Wave 2 rewards ───────────────────────────────
     page.click("#btnSyncNow"); page.wait_for_timeout(350)
@@ -2835,6 +2874,199 @@ def scenario_wave2_admin(browser, base, shots):
     ctx.close()
 
 
+def scenario_cps_test(browser, base):
+    """CPS Mini-Test (#355): the pad starts on the very first tap with zero tab clicks, live count/clock,
+    auto-finish without another click, best saved + synced + shown in Stats, Space key path, and Space in the
+    modal never adds a game click to score."""
+    C.set_group("cps-test")
+    ctx, _ = make_context(browser, build_seed(), base)
+    errs = []
+    page = new_page(ctx, "uid-user", errs, base + "/index.html")
+    page.wait_for_selector("#gameView:not(.hidden)", timeout=12000)
+    page.wait_for_timeout(500)
+
+    # open Stats → "Run CPS test" (never touching a 10s/30s/60s tab first)
+    page.click("#btnStats"); page.wait_for_timeout(250)
+    C.check("Stats modal shows the CPS Mini-Test records + Run CPS test button", page.locator('[data-open="cpsTest"]').count() == 1 and "CPS Mini-Test records" in page.inner_text("#modalBody"))
+    page.click('[data-open="cpsTest"]'); page.wait_for_timeout(200)
+    C.check("CPS test modal opens with the Tap-to-start pad (10s default)", page.locator("#cpsPad").count() == 1 and "Tap to start" in page.inner_text("#cpsPad") and "10 seconds" in page.inner_text("#cpsPad"), page.inner_text("#cpsPad"))
+    C.check("opening the modal lazy-initialises G.cpsTest (10s, not running)", page.evaluate("Clicker.G.cpsTest && Clicker.G.cpsTest.sec") == 10 and page.evaluate("Clicker.G.cpsTest.running") is False, page.evaluate("Clicker.G.cpsTest"))
+
+    man_before = page.evaluate("Clicker.state.earned.manual || 0")
+    clicks_before = page.evaluate("Clicker.state.totalManualClicks")
+    # first tap on the pad must start the timer and count immediately (this used to do nothing)
+    page.click("#cpsPad"); page.wait_for_timeout(120)
+    C.check("first pad tap starts the test and counts click #1 (no tab click needed)", page.evaluate("Clicker.G.cpsTest.running") is True and page.evaluate("Clicker.G.cpsTest.clicks") == 1, page.evaluate("Clicker.G.cpsTest"))
+    ct_until = page.evaluate("Clicker.G.cpsTest.until"); now_ms = page.evaluate("Date.now() + (Clicker.G.serverOffset || 0)")
+    C.check("first tap sets a ~10s countdown", 8500 <= (ct_until - now_ms) <= 10500, ct_until - now_ms)
+    C.check("pad switches to the live layout with the live count + clock", page.locator("#cpsLive").count() == 1 and page.locator("#cpsClock").count() == 1 and "1" in page.inner_text("#cpsLive") and page.inner_text("#cpsClock").endswith("s"), [page.inner_text("#cpsLive"), page.inner_text("#cpsClock")])
+    for _ in range(6):
+        page.click("#cpsPad"); page.wait_for_timeout(60)
+    C.check("pad taps increase the live count and state clicks", page.evaluate("Clicker.G.cpsTest.clicks") == 7 and "7" in page.inner_text("#cpsLive"), [page.evaluate("Clicker.G.cpsTest.clicks"), page.inner_text("#cpsLive")])
+    C.check("pad taps in the CPS modal do not add game clicks", page.evaluate("Clicker.state.totalManualClicks") == clicks_before and abs((page.evaluate("Clicker.state.earned.manual || 0")) - man_before) < 1e-6, [page.evaluate("Clicker.state.totalManualClicks") - clicks_before, page.evaluate("Clicker.state.earned.manual || 0") - man_before])
+
+    # Space key inside the CPS modal increments the test and does NOT trigger a normal game click
+    page.keyboard.press("Space"); page.wait_for_timeout(80)
+    page.keyboard.press("Space"); page.wait_for_timeout(80)
+    C.check("Space key in the CPS modal increments the CPS test count", page.evaluate("Clicker.G.cpsTest.clicks") == 9, page.evaluate("Clicker.G.cpsTest.clicks"))
+    C.check("Space key in the CPS modal does not add a game click (no score/popup from doClick)", page.evaluate("Clicker.state.totalManualClicks") == clicks_before and abs((page.evaluate("Clicker.state.earned.manual || 0")) - man_before) < 1e-6, [page.evaluate("Clicker.state.totalManualClicks") - clicks_before, page.evaluate("Clicker.state.earned.manual || 0") - man_before])
+    C.check("CPS modal stays open while pressing Space", page.evaluate("Clicker.G.modal") == "cpsTest")
+
+    # auto-finish when the timer ends WITHOUT another click: move the deadline into the past, let the game tick run
+    page.evaluate("Clicker.G.cpsTest.until = Date.now() + (Clicker.G.serverOffset || 0) - 5; 0")
+    done = wait_until(lambda: page.evaluate("Clicker.G.cpsTest.done") is True, 4, 0.1)
+    C.check("CPS test auto-finishes when the timer expires (no extra click needed)", done)
+    C.check("finish shows the result pad (clicks + CPS + Restart hint)", "9" in page.inner_text("#cpsPad") and "CPS" in page.inner_text("#cpsPad") and "Restart" in page.inner_text("#cpsPad"), page.inner_text("#cpsPad"))
+    C.check("result toast shows clicks in 10s = CPS", "CPS test: 9 clicks in 10s" in page.inner_text("#toastRoot"), page.inner_text("#toastRoot")[:140])
+    C.check("10s best recorded in state (s10 = 9, s30 still 0)", page.evaluate("Clicker.state.cpsBests.s10") == 9 and page.evaluate("Clicker.G.state.cpsBests.s30") == 0, page.evaluate("Clicker.state.cpsBests"))
+
+    # persistence: Sync now writes the save incl. cpsBests.s10 = 9
+    page.click("#modalClose"); page.wait_for_timeout(120)
+    page.click("#btnSyncNow")
+    okb = wait_until(lambda: (mock_get(page, "saves/uid-user/cpsBests") or {}).get("s10") == 9, 6)
+    C.check("CPS best persists through normal save/sync (saves/uid-user/cpsBests/s10 = 9)", okb, mock_get(page, "saves/uid-user/cpsBests"))
+
+    # Stats modal shows the saved best
+    page.click("#btnStats"); page.wait_for_timeout(250)
+    C.check("Stats modal shows the new 10s CPS best (9)", "10s 9 cps" in page.inner_text("#modalBody"), page.inner_text("#modalBody")[:200])
+    page.click("#modalClose"); page.wait_for_timeout(120)
+
+    # switching 10s / 30s / 60s mid-test resets cleanly; Restart works repeatedly
+    page.click("#btnMore"); page.wait_for_timeout(200)
+    page.click('[data-open="cpsTest"]'); page.wait_for_timeout(200)
+    C.check("CPS test reachable from the More menu too (done pad + Restart hint)", page.locator("#cpsPad").count() == 1 and "Press Restart" in page.inner_text("#cpsPad"), page.inner_text("#cpsPad")[:80])
+    page.click("#btnCpsRestart"); page.wait_for_timeout(150)
+    C.check("Restart resets to the idle Tap-to-start pad (10s)", "Tap to start" in page.inner_text("#cpsPad") and page.evaluate("Clicker.G.cpsTest.running") is False and page.evaluate("Clicker.G.cpsTest.clicks") == 0)
+    page.click("#cpsPad"); page.wait_for_timeout(100)
+    page.keyboard.press("Space"); page.wait_for_timeout(100)
+    C.check("second run starts again on first tap and counts (pad + Space = 2)", page.evaluate("Clicker.G.cpsTest.clicks") == 2 and page.evaluate("Clicker.G.cpsTest.running") is True, page.evaluate("Clicker.G.cpsTest.clicks"))
+    page.click('[data-cps-sec="30"]'); page.wait_for_timeout(150)
+    C.check("switching to 30s mid-test resets cleanly (sec 30, not running, 0 clicks, idle pad)", page.evaluate("Clicker.G.cpsTest.sec") == 30 and page.evaluate("Clicker.G.cpsTest.running") is False and page.evaluate("Clicker.G.cpsTest.clicks") == 0 and "30 seconds" in page.inner_text("#cpsPad"), page.evaluate("Clicker.G.cpsTest"))
+    page.click('[data-cps-sec="60"]'); page.wait_for_timeout(150)
+    C.check("switching to 60s resets cleanly too (sec 60, idle)", page.evaluate("Clicker.G.cpsTest.sec") == 60 and "60 seconds" in page.inner_text("#cpsPad"))
+    page.click("#cpsPad"); page.wait_for_timeout(100)
+    page.click("#cpsPad"); page.wait_for_timeout(100)
+    page.click("#cpsPad"); page.wait_for_timeout(100)
+    C.check("60s run starts on first tap and counts 3 clicks", page.evaluate("Clicker.G.cpsTest.clicks") == 3 and page.evaluate("Clicker.G.cpsTest.running") is True, page.evaluate("Clicker.G.cpsTest.clicks"))
+    page.keyboard.press("Escape"); page.wait_for_timeout(150)
+    C.check("Escape closes the CPS modal without touching the save's bests", page.evaluate("Clicker.G.modal") is None and page.evaluate("Clicker.state.cpsBests.s10") == 9, [page.evaluate("Clicker.G.modal"), page.evaluate("Clicker.state.cpsBests")])
+    # a reopened modal after expiry finishes the abandoned run cleanly on the next tick
+    page.click("#btnStats"); page.wait_for_timeout(200)
+    page.click('[data-open="cpsTest"]'); page.wait_for_timeout(150)
+    page.evaluate("if (Clicker.G.cpsTest) Clicker.G.cpsTest.until = Date.now() + (Clicker.G.serverOffset || 0) - 5; 0")
+    done2 = wait_until(lambda: page.evaluate("Clicker.G.cpsTest && Clicker.G.cpsTest.done") is True, 4, 0.1)
+    C.check("reopened running test auto-finishes after expiry (s60 = 3 recorded, s10 stays 9)", done2 and page.evaluate("Clicker.state.cpsBests.s60") == 3 and page.evaluate("Clicker.state.cpsBests.s10") == 9, page.evaluate("Clicker.state.cpsBests"))
+    page.click("#modalClose")
+
+    no_denied(page, "cps test")
+    no_errors(errs, "cps test")
+    ctx.close()
+
+
+def scenario_admin_single_file(browser, base):
+    """Admin panel merged into one admin.js: /admin/ loads only admin.js (no admin-v3/v4, no 404),
+    still renders all 7 groups incl. Wave 2 + the v1.1 modules, and the Seasonal Events editor shows the
+    stored global event mode on reload."""
+    C.set_group("admin-single-file")
+    seed = build_seed()
+    seed["economy"]["events"]["mode"] = "winter"
+    ctx, _ = make_context(browser, seed, base)
+    errs = []
+    page = ctx.new_page()
+    bad = []
+    page.on("response", lambda r: bad.append((r.status, r.url)) if r.status >= 400 else None)
+    page.add_init_script("window.__MOCK_AUTH_UID = 'uid-admin';")
+    page.on("console", lambda m: errs.append("console.error: " + m.text) if m.type == "error" else None)
+    page.on("pageerror", lambda ex: errs.append("pageerror: " + str(ex)))
+    page.set_default_timeout(15000)
+    page.goto(base + "/admin/index.html")
+    page.wait_for_selector("#adminApp:not(.hidden)", timeout=12000)
+    page.wait_for_timeout(600)
+    srcs = page.evaluate("Array.from(document.scripts).map(function (s) { return s.getAttribute('src') || ''; }).filter(Boolean)")
+    C.check("admin/index.html loads exactly one admin script: admin.js", [s for s in srcs if "admin" in s] == ["admin.js"] and not any(("admin-v3" in s or "admin-v4" in s) for s in srcs), srcs)
+    C.check("no 404 / failed responses on /admin/ (removed admin-v3/v4 never requested)", len(bad) == 0, bad[:4])
+    groups = page.eval_on_selector_all("#groupTabs [data-group]", "els => els.map(function (e) { return e.getAttribute('data-group'); })")
+    C.check("single-file admin still renders all 7 groups including wave2", len(groups) == 7 and "wave2" in groups and "economy" in groups and "mod" in groups, groups)
+    page.click('#groupTabs [data-group="wave2"]'); page.wait_for_timeout(300)
+    subs = page.eval_on_selector_all("#subTabs [data-sub]", "els => els.map(function (e) { return e.getAttribute('data-sub'); })")
+    C.check("Wave 2 group has its 4 sub-tabs (w2bulk, w2accounts, w2items, w2govern)", subs == ["w2bulk", "w2accounts", "w2items", "w2govern"], subs)
+    C.check("Wave 2 Bulk Ops 2.0 renders inside the merged admin.js", page.locator("#w2BulkCountPill").count() == 1, page.inner_text("#tabContent")[:100])
+    page.click('#groupTabs [data-group="mod"]'); page.wait_for_timeout(250)
+    page.click('#subTabs [data-sub="governance"]'); page.wait_for_timeout(250)
+    C.check("v1.1 Governance module renders inside the merged admin.js", page.locator("#gvMaintMsgEn").count() > 0 or "Governance" in page.inner_text("#tabContent"), page.inner_text("#tabContent")[:100])
+    page.click('#groupTabs [data-group="economy"]'); page.wait_for_timeout(250)
+    page.click('#subTabs [data-sub="events"]'); page.wait_for_timeout(300)
+    C.check("Seasonal Events editor shows the stored global mode on reload (winter selected + label)", page.input_value("#evMode") == "winter" and "Winter Snowball" in page.inner_text("#evModeNow"), [page.input_value("#evMode"), page.inner_text("#evModeNow")])
+    C.check("admin single-file page raised 0 console/page errors", len(errs) == 0, errs[:3])
+    no_denied(page, "admin single file")
+    ctx.close()
+
+
+def scenario_ui_crawl(browser, base):
+    """All-controls crawl: every admin group/sub-tab (7 groups · 41 sub-tabs) renders and responds, the event
+    mode selector round-trips every valid id through the mock DB, and the player Wave 2 hub (HUD chip, 5 tabs,
+    read-only Events tab, modal close) responds — 0 console errors, 0 unexpected PERMISSION_DENIED."""
+    C.set_group("ui-crawl")
+    # 1) admin: all 7 groups × all sub-tabs
+    ctx, _ = make_context(browser, build_seed(), base)
+    errs = []
+    page = new_page(ctx, "uid-admin", errs, base + "/admin/index.html")
+    page.wait_for_selector("#adminApp:not(.hidden)", timeout=10000)
+    page.wait_for_timeout(500)
+    groups = page.eval_on_selector_all("#groupTabs [data-group]", "els => els.map(e => e.getAttribute('data-group'))")
+    C.check("admin has 7 groups (incl. wave2)", len(groups) == 7 and "wave2" in groups, groups)
+    visited = 0; empty = []; stuck = []
+    for g in groups:
+        page.click('#groupTabs [data-group="%s"]' % g); page.wait_for_timeout(120)
+        subs = page.eval_on_selector_all("#subTabs [data-sub]", "els => els.map(e => e.getAttribute('data-sub'))")
+        for s in subs:
+            page.click('#subTabs [data-sub="%s"]' % s); page.wait_for_timeout(160)
+            visited += 1
+            txt = page.inner_text("#tabContent")
+            if len(txt.strip()) < 30: empty.append(s)
+            active = page.eval_on_selector_all("#subTabs [data-sub].active", "els => els.map(e => e.getAttribute('data-sub'))")
+            if active != [s]: stuck.append((s, active))
+    C.check("every admin sub-tab visited (41 sub-tabs across 7 groups)", visited == 41, visited)
+    C.check("every admin sub-tab renders content (no blank panels)", len(empty) == 0, empty)
+    C.check("every clicked admin sub-tab becomes the active tab", len(stuck) == 0, stuck[:5])
+    # event mode selector: every valid id round-trips through the admin save → mock DB
+    page.click('#groupTabs [data-group="economy"]'); page.wait_for_timeout(150)
+    page.click('#subTabs [data-sub="events"]'); page.wait_for_timeout(200)
+    modes = ["none", "spring", "summer", "chuseok", "winter", "newyear", "aprilfools"]
+    C.check("event mode selector has all 7 valid ids as option values", page.eval_on_selector_all("#evMode option", "els => els.map(e => e.value)") == modes, page.eval_on_selector_all("#evMode option", "els => els.map(e => e.value)"))
+    rt_bad = []
+    for m in ["spring", "summer", "chuseok", "winter", "newyear", "aprilfools", "none"]:
+        page.select_option("#evMode", m); page.click("#btnSaveEvents"); page.wait_for_timeout(280)
+        if (mock_get(page, "economy/events/mode") or "") != m: rt_bad.append((m, mock_get(page, "economy/events/mode")))
+    C.check("all 7 event modes save and persist round-trip through the admin selector", len(rt_bad) == 0 and (mock_get(page, "economy/events/mode") or "") == "none", rt_bad)
+    no_denied(page, "admin crawl")
+    no_errors(errs, "admin crawl")
+    ctx.close()
+
+    # 2) player: hub via HUD chip, all 5 tabs, read-only Events tab, modal close
+    ctx2, _ = make_context(browser, build_seed(), base)
+    errs2 = []
+    pp = new_page(ctx2, "uid-user", errs2, base + "/index.html")
+    pp.wait_for_selector("#gameView:not(.hidden)", timeout=10000); pp.wait_for_timeout(500)
+    pp.click("#w2EventChip"); pp.wait_for_timeout(200)
+    C.check("HUD event chip opens the Wave 2 hub on the Events tab", pp.evaluate("Clicker.G.modal") == "w2hub" and pp.evaluate("ClickerW2.P.hubTab") == "events")
+    tabs = pp.eval_on_selector_all("#w2HubBody .w2HubTabs button", "els => els.map(e => e.getAttribute('data-tab'))")
+    C.check("Wave 2 hub has 5 tabs (events, cosmetics, tools, settings, about)", tabs == ["events", "cosmetics", "tools", "settings", "about"], tabs)
+    tabs_ok = []
+    for t in tabs:
+        pp.click('#w2HubBody .w2HubTabs [data-tab="%s"]' % t); pp.wait_for_timeout(140)
+        ok = pp.evaluate("ClickerW2.P.hubTab") == t and len(pp.inner_text("#w2HubBody").strip()) > 40
+        tabs_ok.append((t, ok))
+    C.check("every Wave 2 hub tab responds and renders its panel", all(ok for _, ok in tabs_ok), tabs_ok)
+    pp.click('#w2HubBody .w2HubTabs [data-tab="events"]'); pp.wait_for_timeout(140)
+    C.check("hub events tab read-only: 0 event-picker buttons, admin note present", pp.locator('#w2HubBody [data-w2g="ev"]').count() == 0 and "set globally by the admin" in pp.inner_text("#w2HubBody"))
+    pp.click("#modalClose"); pp.wait_for_timeout(150)
+    C.check("hub modal close button closes the modal", pp.evaluate("Clicker.G.modal") is None)
+    no_denied(pp, "player crawl")
+    no_errors(errs2, "player crawl")
+    ctx2.close()
+
+
 def _ensure_browser_libs():
     """The workspace ships the Chromium system libs under scratch/pwdeps — add them to LD_LIBRARY_PATH."""
     for cand in ("/workspace/scratch/pwdeps/root/usr/lib/x86_64-linux-gnu", os.path.join(WORKSPACE, "work", "bootstrap", "libs", "usr", "lib", "x86_64-linux-gnu")):
@@ -2867,6 +3099,9 @@ def main():
                          ("admin-v2", lambda: scenario_admin_v2(browser, base, shots)),
                          ("bridge-v2", lambda: scenario_bridge_v2(browser, base)),
                          ("admin-game", lambda: scenario_admin_game(browser, base)),
+                         ("admin-single-file", lambda: scenario_admin_single_file(browser, base)),
+                         ("ui-crawl", lambda: scenario_ui_crawl(browser, base)),
+                         ("cps-test", lambda: scenario_cps_test(browser, base)),
                          ("wave2-game", lambda: scenario_wave2_game(browser, base, shots)),
                          ("wave2-admin", lambda: scenario_wave2_admin(browser, base, shots))]:
             if only and name not in only:

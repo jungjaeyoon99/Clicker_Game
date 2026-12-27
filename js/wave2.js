@@ -26,7 +26,7 @@
 
   /* ── #184 Wave 2 local prefs (#222 corrupt-save recovery boundary) ──────── */
   var PREF_KEY = 'clicker_w2_v1';
-  var DEFAULT_PREFS = { ev: 'none', evPoints: {}, evDone: {}, skin: 'classic', fav: [], favThemes: [], rotOn: false, rotSec: 120, eraBookmark: '', freezeArmed: '', seenW2: '', lastBackupAt: 0, miniDate: '', mini: {}, greetingShown: '', comebackClaimed: 0, hubTab: 'events', hubCollapsed: {}, cratesToday: 0, cratesDate: '', tokensToday: 0, tokensDate: '', reactionBest: 0, reactionHits: 0, w2Earned: 0 };
+  var DEFAULT_PREFS = { evPoints: {}, evDone: {}, skin: 'classic', fav: [], favThemes: [], rotOn: false, rotSec: 120, eraBookmark: '', freezeArmed: '', seenW2: '', lastBackupAt: 0, miniDate: '', mini: {}, greetingShown: '', comebackClaimed: 0, hubTab: 'events', hubCollapsed: {}, cratesToday: 0, cratesDate: '', tokensToday: 0, tokensDate: '', reactionBest: 0, reactionHits: 0, w2Earned: 0 };
   var P = loadPrefs();
   function loadPrefs() {
     try {
@@ -36,6 +36,8 @@
       if (!o || typeof o !== 'object') throw new Error('bad prefs');
       var out = Object.assign({}, DEFAULT_PREFS);
       Object.keys(DEFAULT_PREFS).forEach(function (k) { if (o[k] !== undefined) out[k] = o[k]; });
+      /* event mode is a global admin setting now — drop the legacy per-player pick (P.ev) if it is still stored */
+      if (out.ev !== undefined) { delete out.ev; try { localStorage.setItem(PREF_KEY, JSON.stringify(out)); } catch (e0) { } }
       if (!Array.isArray(out.fav)) out.fav = [];
       if (!Array.isArray(out.favThemes)) out.favThemes = [];
       if (!out.evPoints || typeof out.evPoints !== 'object') out.evPoints = {};
@@ -123,7 +125,7 @@
   window.W2_FLAGS = window.W2_FLAGS || { events: true, cosmetics: true, reactions: true, crates: true, showcase: true };
 
   /* ── state object ───────────────────────────────────────────────────────── */
-  var W2 = { booted: false, showcase: false, lastClicks: 0, lastEraIdx: -1, lastSky: -1, lastTier: 0, lastCapTier: -1, lastTheme: '', prevTheme: '', lastThemeAt: 0, chain: [], chainReady: false, crate: null, crateUntil: 0, cratePos: null, tokens: [], reaction: null, reactionUntil: 0, nextReactionAt: 0, nextTokenAt: 0, rhythm: [], clickTimes: [], lastRival: '', lastHubRender: 0, themeRotNext: 0, autoPinId: '', greetingDone: false, corruptQuarantined: null, comboBonusToday: 0, superCrits: 0, cratesOpened: 0, tokensCollected: 0, eraCelebrated: {}, hubSearch: '', selfTestOut: '', lastPointer: null, lastStateAt: 0, showcaseOut: '', prefsDirty: false };
+  var W2 = { booted: false, showcase: false, lastClicks: 0, lastEraIdx: -1, lastSky: -1, lastTier: 0, lastCapTier: -1, lastTheme: '', prevTheme: '', lastThemeAt: 0, chain: [], chainReady: false, crate: null, crateUntil: 0, cratePos: null, tokens: [], reaction: null, reactionUntil: 0, nextReactionAt: 0, nextTokenAt: 0, rhythm: [], clickTimes: [], lastRival: '', lastHubRender: 0, themeRotNext: 0, autoPinId: '', greetingDone: false, corruptQuarantined: null, comboBonusToday: 0, superCrits: 0, cratesOpened: 0, tokensCollected: 0, eraCelebrated: {}, hubSearch: '', selfTestOut: '', lastPointer: null, lastStateAt: 0, showcaseOut: '', prefsDirty: false, eventMode: 'none', eventReady: false };
 
   /* ── reward helpers (credit the live game state) ────────────────────────── */
   function addScore(v, bucket) {
@@ -387,28 +389,54 @@
      SEASONAL EVENTS (#101–#115)
      ══════════════════════════════════════════════════════════════════════ */
   var EVENTS = {
-    none: { name: 'None', ko: '없음', icon: '🚫', tokens: [], bonus: 1, goal: 0, reward: 0 },
-    spring: { name: 'Spring Cherry Blossom', ko: '봄 벚꽃', icon: '🌸', tokens: ['🌸', '🌷', '🦋'], bonus: 1.10, goal: 30, reward: 0.05 },
-    summer: { name: 'Summer Beach Splash', ko: '여름 해변 물놀이', icon: '🏖️', tokens: ['🐚', '🍦', '🏄'], bonus: 1.08, goal: 30, reward: 0.05 },
-    chuseok: { name: 'Chuseok Harvest Moon', ko: '추석 보름달', icon: '🌕', tokens: ['🌕', '🥮', '🍂'], bonus: 1.12, goal: 30, reward: 0.05 },
-    winter: { name: 'Winter Snowball', ko: '겨울 눈싸움', icon: '❄️', tokens: ['❄️', '⛄', '🧤'], bonus: 1.10, goal: 25, reward: 0.06, snowman: true },
-    newyear: { name: 'New Year Countdown', ko: '새해 카운트다운', icon: '🎆', tokens: ['🎆', '🎇', '🥂'], bonus: 1.15, goal: 20, reward: 0.08 },
-    aprilfools: { name: 'April Fools', ko: '만우절', icon: '🤡', tokens: ['🤡', '🎭', '🃏'], bonus: 1.05, goal: 20, reward: 0.05, prank: true }
+    none: { name: 'None', ko: '없음', icon: '🚫', tokens: [], bonus: 1, goal: 0, reward: 0, desc: 'No seasonal event is running — normal play for everyone.', descKo: '진행 중인 계절 이벤트가 없습니다 — 모두 일반 플레이입니다.' },
+    spring: { name: 'Spring Cherry Blossom', ko: '봄 벚꽃', icon: '🌸', tokens: ['🌸', '🌷', '🦋'], bonus: 1.10, goal: 30, reward: 0.05, desc: 'Cherry blossom petals drift across the hero — collect 🌸🌷🦋 tokens for bonus score.', descKo: '벚꽃잎이 영웅 영역에 흩날립니다 — 🌸🌷🦋 토큰을 모아 보너스 점수를 얻으세요.' },
+    summer: { name: 'Summer Beach Splash', ko: '여름 해변 물놀이', icon: '🏖️', tokens: ['🐚', '🍦', '🏄'], bonus: 1.08, goal: 30, reward: 0.05, desc: 'Beach splash tokens 🐚🍦🏄 wash in — collect them for a summer bonus.', descKo: '여름 해변 물놀이 토큰 🐚🍦🏄이 밀려옵니다 — 모아서 여름 보너스를 받으세요.' },
+    chuseok: { name: 'Chuseok Harvest Moon', ko: '추석 보름달', icon: '🌕', tokens: ['🌕', '🥮', '🍂'], bonus: 1.12, goal: 30, reward: 0.05, desc: 'Harvest moon tokens 🌕🥮🍂 appear under the full moon — collect them for a Chuseok bonus.', descKo: '보름달 아래 추석 토큰 🌕🥮🍂이 나타납니다 — 모아서 추석 보너스를 받으세요.' },
+    winter: { name: 'Winter Snowball', ko: '겨울 눈싸움', icon: '❄️', tokens: ['❄️', '⛄', '🧤'], bonus: 1.10, goal: 25, reward: 0.06, snowman: true, desc: 'Snowballs ❄️⛄🧤 fall on the hero — collect them and build the ⛄ snowman meter.', descKo: '눈싸움 토큰 ❄️⛄🧤이 떨어집니다 — 모아서 ⛄ 눈사람 게이지를 채우세요.' },
+    newyear: { name: 'New Year Countdown', ko: '새해 카운트다운', icon: '🎆', tokens: ['🎆', '🎇', '🥂'], bonus: 1.15, goal: 20, reward: 0.08, desc: 'New Year countdown tokens 🎆🎇🥂 light up the sky — collect them for a fireworks bonus.', descKo: '새해 카운트다운 토큰 🎆🎇🥂이 하늘을 밝힙니다 — 모아서 불꽃 보너스를 받으세요.' },
+    aprilfools: { name: 'April Fools', ko: '만우절', icon: '🤡', tokens: ['🤡', '🎭', '🃏'], bonus: 1.05, goal: 20, reward: 0.05, prank: true, desc: 'April Fools prank tokens 🤡🎭🃏 appear — collect them for a playful bonus.', descKo: '만우절 장난 토큰 🤡🎭🃏이 나타납니다 — 모아서 장난 보너스를 받으세요.' }
   };
   var EV_ORDER = ['none', 'spring', 'summer', 'chuseok', 'winter', 'newyear', 'aprilfools'];
-  function curEvent() { return EVENTS[P.ev] || EVENTS.none; }
-  function setEvent(ev) {
-    if (!EVENTS[ev]) ev = 'none';
-    P.ev = ev; savePrefs();
-    EV_ORDER.forEach(function (k) { if (k !== 'none') document.body.classList.toggle('w2-ev-' + k, k === ev); });
+  /* Event mode is a GLOBAL admin setting: economy/events/mode (admin-only write in the rules).
+     Players follow it live — nothing in the hub or console lets a player pick an event. */
+  function adminEventMode() {
+    var econ = (C.G && C.G.econ) || {};
+    var ev = (econ && econ.events) || {};
+    var m = ev.mode;
+    return (typeof m === 'string' && Object.prototype.hasOwnProperty.call(EVENTS, m)) ? m : 'none';
+  }
+  function curEventKey() { return (W2.eventMode && EVENTS[W2.eventMode]) ? W2.eventMode : 'none'; }
+  function curEvent() { return EVENTS[curEventKey()] || EVENTS.none; }
+  function applyEventMode(mode, opts) {
+    opts = opts || {};
+    if (!EVENTS[mode]) mode = 'none';
+    var changed = W2.eventMode !== mode;
+    W2.eventMode = mode;
+    EV_ORDER.forEach(function (k) { if (k !== 'none') document.body.classList.toggle('w2-ev-' + k, k === mode); });
+    var chip = $('w2EventChip'); if (chip) chip.setAttribute('data-mode', mode);
     clearTokens();
     W2.nextTokenAt = nowMs() + 8500;
-    var e = curEvent();
-    if (ev !== 'none') {
-      w2toast(e.icon + ' ' + tr('Event mode: ', '이벤트 모드: ') + tr(e.name, e.ko) + ' (+' + Math.round((e.bonus - 1) * 100) + '% bonus)', 'ok', 3000);
-      w2tone(700, .15, .04);
-    } else { w2toast(tr('Event mode off', '이벤트 모드 꺼짐'), ''); }
+    if (!opts.silent && changed) {
+      var e = EVENTS[mode];
+      if (mode !== 'none') {
+        w2toast(e.icon + ' ' + tr('Event mode: ', '이벤트 모드: ') + tr(e.name, e.ko) + tr(' (set by admin)', ' (관리자 설정)'), 'ok', 3200);
+        w2tone(700, .15, .04);
+      } else {
+        w2toast(tr('🎉 Event mode: None (set by admin)', '🎉 이벤트 모드: 없음 (관리자 설정)'), '', 3000);
+      }
+    }
     updateBar();
+    try { if (G().modal === 'w2hub') rerenderHub(); } catch (e0) { }
+  }
+  /* follow economy/events/mode live on the Wave 2 tick (no reload) */
+  function syncEventModeFromAdmin() {
+    var econ = (C.G && C.G.econ) || {};
+    var loaded = Object.keys(econ).length > 0;
+    if (!loaded && !W2.eventReady) return; // wait for the first economy snapshot
+    var gm = adminEventMode();
+    if (!W2.eventReady) { W2.eventReady = true; W2.eventMode = gm; applyEventMode(gm, { silent: true }); return; }
+    if (gm !== W2.eventMode) applyEventMode(gm, {});
   }
   function evPoints(ev) { return Number((P.evPoints || {})[ev]) || 0; }
   function evDone(ev) { return !!(P.evDone && P.evDone[ev]); }
@@ -427,20 +455,20 @@
     return true;
   }
   function collectToken(el) {
-    var e = curEvent(); if (e === EVENTS.none) return;
+    var curKey = curEventKey(); var e = EVENTS[curKey]; if (!e || e === EVENTS.none) return;
     var i = W2.tokens.indexOf(el); if (i >= 0) W2.tokens.splice(i, 1);
     try { el.remove(); } catch (e2) { }
     P.evPoints = P.evPoints || {};
-    P.evPoints[P.ev] = evPoints(P.ev) + 1;
+    P.evPoints[curKey] = evPoints(curKey) + 1;
     P.tokensToday = (P.tokensToday || 0) + 1; P.tokensDate = today();
     savePrefsSoon();
     var mv = manualValue(); var gain = Math.max(mv * 12, (st() ? st().score : 0) * 0.002);
     addScore(gain, 'event');
     W2.tokensCollected++; miniProgress('token');
     w2tone(820, .1, .04);
-    var n = evPoints(P.ev);
+    var n = evPoints(curKey);
     w2toast(e.icon + ' ' + tr('Collected ', '수집 ') + n + '/' + e.goal + ' (+' + fmt(gain) + ')', 'ok', 1800);
-    if (n >= e.goal && !evDone(P.ev)) completeEvent(P.ev);
+    if (n >= e.goal && !evDone(curKey)) completeEvent(curKey);
     updateBar();
   }
   function completeEvent(ev) {
@@ -569,7 +597,7 @@
     return { rank: myIdx + 1, text: tr('Rival: ', '라이벌: ') + (above.name || 'player') + ' −' + fmt(gap) };
   }
   function updateBar() {
-    var chip = $('w2EventChip'); if (chip) { var e = curEvent(); chip.textContent = e === EVENTS.none ? tr('🎉 Event: None', '🎉 이벤트: 없음') : (e.icon + ' ' + tr(e.name, e.ko) + ' ' + evPoints(P.ev) + '/' + e.goal + (evDone(P.ev) ? ' ✓' : '')); chip.classList.toggle('w2On', e !== EVENTS.none); }
+    var chip = $('w2EventChip'); if (chip) { var e = curEvent(); var ck = curEventKey(); chip.textContent = e === EVENTS.none ? tr('🎉 Event: None', '🎉 이벤트: 없음') : (e.icon + ' ' + tr(e.name, e.ko) + ' ' + evPoints(ck) + '/' + e.goal + (evDone(ck) ? ' ✓' : '')); chip.classList.toggle('w2On', e !== EVENTS.none); chip.setAttribute('data-mode', ck); }
     var rc = $('w2RivalChip'); if (rc) { var r = rivalInfo(); rc.textContent = '🥇 ' + (r ? r.text : tr('Rival: —', '라이벌: —')); }
     var bm = $('w2BookmarkPill'); if (bm) { if (P.eraBookmark) { var era = (window.ERA_MAP || {})[P.eraBookmark]; bm.classList.remove('hidden'); bm.textContent = '⭐ ' + tr('Bookmark: ', '북마크: ') + (era ? (lang() === 'ko' ? (era.ko || era.en) : era.en) : P.eraBookmark); } else bm.classList.add('hidden'); }
     var dot = $('w2UnreadDot'); if (dot) dot.classList.toggle('hidden', P.seenW2 === '2.0');
@@ -737,15 +765,20 @@
       .map(function (x) { return '<button type="button" class="' + (tab === x[0] ? 'active' : '') + '" data-w2g="tab" data-tab="' + x[0] + '">' + x[1] + '</button>'; }).join('');
   }
   function hubEventsHtml() {
-    var cur = P.ev; var e = curEvent();
-    var cards = EV_ORDER.map(function (k) {
-      var d = EVENTS[k]; var pts = evPoints(k);
-      var sub = k === 'none' ? tr('Normal play', '일반 플레이') : ('+' + Math.round((d.bonus - 1) * 100) + '% · ' + tr('goal ', '목표 ') + d.goal + ' · ' + tr('collected ', '수집 ') + pts + (evDone(k) ? ' ✓' : ''));
-      return '<button type="button" class="w2Swatch' + (cur === k ? ' active' : '') + '" data-w2g="ev" data-ev="' + k + '"><span style="font-size:20px">' + d.icon + '</span><span>' + esc(tr(d.name, d.ko)) + '<br><small class="muted">' + esc(sub) + '</small></span></button>';
-    }).join('');
-    var prog = '<p class="w2HubMsg">' + (cur === 'none' ? tr('Pick an event to start collecting floating tokens on the hero area.', '이벤트를 고르면 영웅 영역에 떠다니는 토큰을 모을 수 있습니다.') : (e.icon + ' ' + tr(e.name, e.ko) + ' — ' + tr('collectible tokens spawn every ~10 s; each gives a small bonus and counts toward the goal.', '약 10초마다 수집 토큰이 나타나며, 모을 때마다 작은 보너스와 목표 진행도가 쌓입니다.') + ' ' + (e.bonus > 1 ? tr('Every click also gains ', '클릭마다 ') + '+' + Math.round((e.bonus - 1) * 100) + '% ' + tr('event bonus.', '이벤트 보너스.') : ''))) + '</p>' +
-      (cur !== 'none' ? '<div class="w2DryMeta"><span class="pill">' + e.icon + ' ' + evPoints(cur) + ' / ' + e.goal + '</span> ' + snowmanMeter() + ' <button type="button" class="btn small" data-w2g="spawn-token">' + tr('✨ Spawn a token now', '✨ 토큰 하나 띄우기') + '</button></div>' : '');
-    return sec('ev-mode', '🎉 ' + tr('Seasonal event mode', '계절 이벤트 모드'), '<div class="w2HubGrid">' + cards + '</div>' + prog);
+    /* Read-only: the event mode is set globally by the admin (economy/events/mode) — players cannot change it. */
+    var cur = curEventKey(); var e = curEvent();
+    var adminNote = '<p class="w2HubMsg" id="w2EvAdminNote">🌍 ' + tr('Event mode is set globally by the admin for all players.', '이벤트 모드는 관리자가 모든 플레이어에게 일괄 설정합니다.') + '</p>';
+    if (cur === 'none') {
+      return sec('ev-mode', '🎉 ' + tr('Seasonal event mode', '계절 이벤트 모드'), adminNote +
+        '<p class="w2HubMsg" id="w2EvNone">' + tr('No event running — your admin sets event mode for everyone.', '진행 중인 이벤트가 없습니다 — 관리자가 모든 플레이어의 이벤트 모드를 설정합니다.') + '</p>');
+    }
+    var pct = Math.round((e.bonus - 1) * 100); var pts = evPoints(cur);
+    var curHtml = '<div class="w2HubMsg" id="w2EvCurrent"><span style="font-size:22px">' + e.icon + '</span> <b>' + esc(tr(e.name, e.ko)) + '</b> <span class="pill">' + tr('set by admin', '관리자 설정') + '</span></div>' +
+      '<p class="w2HubMsg" id="w2EvDesc">' + esc(tr(e.desc, e.descKo)) + '</p>' +
+      '<div class="w2DryMeta"><span class="pill" id="w2EvBonus">🎁 ' + tr('Bonus', '보너스') + ' +' + pct + '%</span><span class="pill" id="w2EvGoal">🎯 ' + tr('Goal ', '목표 ') + e.goal + '</span><span class="pill" id="w2EvProgress">' + e.icon + ' ' + pts + ' / ' + e.goal + (evDone(cur) ? ' ✓' : '') + '</span> ' + snowmanMeter() +
+      ' <button type="button" class="btn small" data-w2g="spawn-token">' + tr('✨ Spawn a token now', '✨ 토큰 하나 띄우기') + '</button></div>' +
+      '<p class="w2HubMsg">' + tr('Collectible tokens spawn every ~10 s; each gives a small bonus and counts toward the goal.', '약 10초마다 수집 토큰이 나타나며, 모을 때마다 작은 보너스와 목표 진행도가 쌓입니다.') + '</p>';
+    return sec('ev-mode', '🎉 ' + tr('Seasonal event mode', '계절 이벤트 모드'), adminNote + curHtml);
   }
   function hubCosmeticsHtml() {
     var s = st(); var skins = SKINS.map(function (sk) {
@@ -963,7 +996,7 @@
   }
   function diagText() {
     var s = st() || {};
-    return JSON.stringify({ app: 'Clicker_Game', wave: '2.0', build: '1.1.1', lang: lang(), theme: s.themes && s.themes.equipped, era: G().activeEra, score: s.score, clicks: s.totalManualClicks, event: P.ev, skin: P.skin, sky: W2.lastSky, combo: G().combo && G().combo.count, rulesHash: window.CLICKER_RULES_SHA256 || '', ts: nowMs() });
+    return JSON.stringify({ app: 'Clicker_Game', wave: '2.0', build: '1.1.1', lang: lang(), theme: s.themes && s.themes.equipped, era: G().activeEra, score: s.score, clicks: s.totalManualClicks, event: curEventKey(), eventModeSource: 'admin', skin: P.skin, sky: W2.lastSky, combo: G().combo && G().combo.count, rulesHash: window.CLICKER_RULES_SHA256 || '', ts: nowMs() });
   }
   /* #259 self-test */
   function selfTest() {
@@ -1029,6 +1062,7 @@
     try {
       var s = st(); if (!s) { if (W2.showcase) updateShowcase(); return; }
       var g = G(); var now = nowMs();
+      syncEventModeFromAdmin();
       if (W2.lastEraIdx < 0) {
         /* first tick after the session loaded */
         W2.lastEraIdx = newestEraIndex();
@@ -1125,7 +1159,6 @@
     if (act === 'jump-newest') { jumpNewest(); return; }
     if (act === 'claim-comeback') { claimComeback(); return; }
     if (act === 'unfav') { toggleFavItem(el.getAttribute('data-id')); return; }
-    if (act === 'ev') { setEvent(el.getAttribute('data-ev')); rerenderHub(); return; }
     if (act === 'spawn-token') { spawnToken(); return; }
     if (act === 'skin') { setSkin(el.getAttribute('data-skin')); rerenderHub(); return; }
     if (act === 'tab') { P.hubTab = el.getAttribute('data-tab') || 'events'; savePrefs(); rerenderHub(); return; }
@@ -1149,14 +1182,14 @@
     if (act === 'self-test') { selfTest(); return; }
     if (act === 'reset-prefs') {
       P = Object.assign({}, DEFAULT_PREFS); savePrefs();
-      EV_ORDER.forEach(function (k) { if (k !== 'none') document.body.classList.remove('w2-ev-' + k); });
-      clearTokens(); applySkin(); rerenderHub(); w2toast('↺ ' + tr('Wave 2 prefs reset', '웨이브 2 설정 초기화'), 'ok'); return;
+      W2.eventReady = true; applyEventMode(adminEventMode(), { silent: true });
+      applySkin(); rerenderHub(); w2toast('↺ ' + tr('Wave 2 prefs reset', '웨이브 2 설정 초기화'), 'ok'); return;
     }
     if (act === 'mute1h') { try { C.setSetting('mute1h', true); } catch (e) { } w2toast('🔇 ' + tr('Muted for 1 hour', '1시간 음소거'), ''); return; }
     if (act === 'prefs-export') { var out = $('w2PrefsOut'); if (out) out.value = JSON.stringify(P); copyW2(JSON.stringify(P)); w2toast('📤 ' + tr('Prefs exported + copied', '설정 내보내기 + 복사'), 'ok'); return; }
     if (act === 'prefs-import') {
       var inp = $('w2PrefsIn'); if (!inp) return;
-      try { var o = JSON.parse(inp.value); if (!o || typeof o !== 'object') throw new Error('bad json'); P = Object.assign({}, DEFAULT_PREFS, o); savePrefs(); applySkin(); rerenderHub(); w2toast('📥 ' + tr('Prefs imported', '설정 가져오기 완료'), 'ok'); }
+      try { var o = JSON.parse(inp.value); if (!o || typeof o !== 'object') throw new Error('bad json'); delete o.ev; P = Object.assign({}, DEFAULT_PREFS, o); savePrefs(); applySkin(); rerenderHub(); w2toast('📥 ' + tr('Prefs imported', '설정 가져오기 완료'), 'ok'); }
       catch (e) { w2toast('✕ ' + tr('Invalid prefs JSON', '잘못된 설정 JSON'), 'err'); }
       return;
     }
@@ -1257,7 +1290,8 @@
     /* #242 brand tooltip shows the exact Wave 2 version */
     try { var brand = document.querySelector('#topbar .brand'); if (brand) brand.title = 'Clicker_Game v1.1.1 · Wave 2 (200 player features + 100 admin tools)'; } catch (eBr) { }
     scanCorruptLocalStorage();
-    EV_ORDER.forEach(function (k) { if (k !== 'none') document.body.classList.toggle('w2-ev-' + k, k === P.ev); });
+    /* event mode comes only from the admin's economy/events/mode value */
+    W2.eventMode = 'none'; W2.eventReady = false; syncEventModeFromAdmin();
     applySkin();
     initShowcase();
     renderFavStrip();
@@ -1274,7 +1308,7 @@
 
   /* public test surface */
   window.ClickerW2 = {
-    P: P, W2: W2, version: '2.0', openHub: openHub, setEvent: setEvent, applySkin: applySkin, setBookmark: setBookmark,
+    P: P, W2: W2, version: '2.0', openHub: openHub, eventMode: curEventKey, applySkin: applySkin, setBookmark: setBookmark,
     jumpNewest: jumpNewest, compact: toggleShopCompact, miniProgress: miniProgress, selfTest: selfTest, diag: diagText,
     spawnCrate: spawnCrate, startReaction: startReaction, collapseToasts: collapseToasts, hubHtml: hubHtml,
     comboIndexOf: comboIndexOf, capIndexOf: capIndexOf, skyStageOf: skyStageOf, rivalInfo: rivalInfo, selftest: selfTest

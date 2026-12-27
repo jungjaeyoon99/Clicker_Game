@@ -21,20 +21,20 @@ Scope decisions that apply across the list
   soft-deletes only) and every admin write is logged to append-only `adminLogs`.
 
 Verification (local mock only — zero live `clicker-fca05` reads/writes)
-- `node scripts/check_rules.js` → 913/913 pass (incl. community 119, hardening 86, fuzz 5).
+- `node scripts/check_rules.js` → 946/946 pass (incl. eventmode 33, community 119, hardening 86, fuzz 5).
 - `node scripts/verify_balance.js` → endgame clear at 24.50 h.
-- `python3 scripts/ui_smoke.py` → 574/574 pass (full local mock run).
+- `python3 scripts/ui_smoke.py` → 795/795 pass (full local mock run).
 - `node scripts/check_no_hangul_admin.js` → 0 Hangul in admin files.
-- `database.rules.json` → 144,021 bytes (140.6 KiB, < 256 KiB), sha256
-  `5838b847d1bfd9292053709624a4516639a3ca542402d8c9a3dc3a99e957b0c4` (== `js/rules-hash.js`).
+- `database.rules.json` → 144,179 bytes (140.8 KiB, < 256 KiB), sha256
+  `8232f6af381238bc62fa795b1118049b930eeac0218980a3d9e3f8e4cc7a21af` (== `js/rules-hash.js`).
 
 | # | Idea | Status | Where / note |
 |---|------|--------|--------------|
-| 1 | Global command palette (`Ctrl/Cmd+K`) inside `/admin/` to jump to any user, item, tab, or action. | SHIPPED | admin-v3.js injectHeader + palette (Cmd/Ctrl+K): sub-tabs, users, custom items, quick actions. |
-| 2 | Saved favorite/pinned admin actions bar at the top of `/admin/`. | SHIPPED | admin-v3.js #v3PinBar pinned quick actions bar. |
+| 1 | Global command palette (`Ctrl/Cmd+K`) inside `/admin/` to jump to any user, item, tab, or action. | SHIPPED | admin/admin.js (v3 module) injectHeader + palette (Cmd/Ctrl+K): sub-tabs, users, custom items, quick actions. |
+| 2 | Saved favorite/pinned admin actions bar at the top of `/admin/`. | SHIPPED | admin/admin.js (v3 module) #v3PinBar pinned quick actions bar. |
 | 3 | Per-admin custom dashboard layout (drag/hide KPI cards). | EXCLUDED | Draggable per-admin KPI dashboard layout not built (fixed KPI grid kept). |
-| 4 | Admin dark/light/gold-accent console theme toggle. | SHIPPED | admin-v3.js cycleTheme → data-v3-theme light/dark/gold + css/admin.css. |
-| 5 | Real-time unread notification center in `/admin/` (new signups, flags, errors, feedback). | SHIPPED | admin-v3.js notifData/refreshNotifBadge/openNotifications (pending, flags, feedback, appeals, account requests, lockdown, maintenance). |
+| 4 | Admin dark/light/gold-accent console theme toggle. | SHIPPED | admin/admin.js (v3 module) cycleTheme → data-v3-theme light/dark/gold + css/admin.css. |
+| 5 | Real-time unread notification center in `/admin/` (new signups, flags, errors, feedback). | SHIPPED | admin/admin.js (v3 module) notifData/refreshNotifBadge/openNotifications (pending, flags, feedback, appeals, account requests, lockdown, maintenance). |
 | 6 | Admin quick-search across users, emails, UIDs, items, tasks, and logs simultaneously. | SHIPPED | Palette searches tabs/users/items/actions; audit + access tabs have their own search. |
 | 7 | Two-person note/tag field on every critical action explaining *why* it was taken. | SHIPPED | logAdmin/logRec note field used by all v3 saves; audit shows note. |
 | 8 | Admin-only "Maintenance Preview Bypass" banner showing remaining time & reason. | SHIPPED | Governance panel shows scheduled window live state + end time; game banner shows countdown. |
@@ -493,7 +493,7 @@ Verification (local mock only — zero live `clicker-fca05` reads/writes)
 | 461 | Add Open Graph / Twitter meta tags + crisp favicon so links to `click.jjy0205.site` look awesome in KakaoTalk / Discord! | SHIPPED | OG/Twitter meta + favicon + og-image.svg. |
 | 462 | Add custom SVG app icon (`192×192` & `512×512`) for Android/iOS Home Screen install. | SHIPPED | SVG app icon (favicon.svg; maskable via manifest). |
 | 463 | Add `<meta name="theme-color">` matching the active theme color dynamically! | SHIPPED | theme-color meta updated in applyTheme. |
-| 464 | Split giant `admin/admin.js` into clean ES/IIFE modules (`admin-users.js`, `admin-items.js`, `admin-economy.js`, `admin-live.js`, `admin-logs.js`) … | EXCLUDED | admin.js not split into multiple modules; the new v1.1 admin features live in a separate admin-v3.js module. |
+| 464 | Split giant `admin/admin.js` into clean ES/IIFE modules (`admin-users.js`, `admin-items.js`, `admin-economy.js`, `admin-live.js`, `admin-logs.js`) … | EXCLUDED | admin.js not split into multiple modules; instead the v1.1 and Wave 2 admin modules (formerly admin-v3.js / admin-v4.js) were merged into the single admin/admin.js file. |
 | 465 | Split `js/game.js` into focused modules (`game-sync.js`, `game-ui.js`, `game-events.js`, `game-audio.js`). | EXCLUDED | game.js not split into modules (single file kept for load-order safety). |
 | 466 | Add JSDoc / TypeScript-style schema comments on `M.defaultState()` and `database.rules.json` paths. | EXCLUDED | JSDoc/schema comments added in rules builder + defaultState comments only partially. |
 | 467 | Add `CHANGELOG.md` auto-updated per release commit. | EXCLUDED | No separate CHANGELOG.md — the in-game changelog catalog + admin live changelog cover release notes. |

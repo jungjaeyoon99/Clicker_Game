@@ -383,6 +383,9 @@
       },
       "events": {
         ".validate": "(((newData.isNumber() !== true && newData.isString() !== true && newData.isBoolean() !== true)))",
+        "mode": {
+          ".validate": "newData.isString() && newData.val().matches(/^(none|spring|summer|chuseok|winter|newyear|aprilfools)$/)"
+        },
         "candyComet": {
           ".validate": "newData.isBoolean()"
         },
