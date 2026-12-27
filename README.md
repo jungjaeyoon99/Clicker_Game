@@ -126,8 +126,11 @@ Two-level nested tabs — 6 groups with rolled-up badges:
   scheduledJobs, logs, moderation, ipBans, permissions, other users' saves / userCustomItems / snapshots / memo …).
 * **Soft-delete only** (`newData.exists()`) on saves, customItems, moderation, ipBans, macros, jobs, tasks, logs.
 * **Append-only logs** bound to the real `auth.uid` and the real role from `roles/`.
-* Strict `.validate` (types, ranges, enums, lengths), `$other: false`, admin anti-lockout guards, player save writes blocked
+* Strict `.validate` for non-admins (types, ranges, enums, lengths), `$other: false`, admin anti-lockout guards, player save writes blocked
   while `maintenanceMode`, `freezeClicking` (non-increasing score), banned, timed out, or `spectator`.
+* **ADMIN validate bypass** — every `.validate` is generated as `ADMIN || (existing expression)` (and `permissions/admin` is literally
+  `{".validate": true}`): a verified admin is never rejected by value validation. `roles` stays Console-only (`.write: false`) and
+  `adminLogs`/`accessLogs` stay append-only at the `.write` level; non-admin validation is untouched.
 * **Real Firebase RTDB strips empty objects `{}` / null before rules run** — `saves/$uid` never requires a map that may legally be
   empty (`owned`, `epics`, `stardustOwned` are optional; their per-child key-regex / integer / range validation stays harsh when
   present). `scripts/rule_engine.js` + `scripts/mock_firebase.js` strip `{}` recursively on every write just like RTDB.

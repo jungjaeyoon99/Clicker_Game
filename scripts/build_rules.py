@@ -9,12 +9,15 @@ Clicker_Game — database.rules.json 생성기 (단일 진실 소스)
   · ADMIN 우회: (auth != null && root.child('roles').child(auth.uid).val() === 'admin')
       → permissions 전부 false/없음, 프로필 pending/rejected/없음, 점검 모드,
         관리자 본인이 차단·타임아웃 상태여도 모든 읽기·쓰기 허용 (역할 노드만 본다)
+      → 모든 .validate 도 ADMIN || (기존식) 으로 감싸 검증까지 우회한다 (단 roles .write:false,
+        adminLogs append-only, soft-delete newData.exists() 같은 .write 게이트는 그대로 유지)
   · unauth / user / subadmin 은 모든 관리자 경로에 접근 불가 (subadmin 도 권한 매트릭스 값과 무관)
   · 소프트 삭제 전용: 모든 레코드 쓰기 규칙에 newData.exists() (하드 삭제 불가, admin 포함)
   · append-only adminLogs / accessLogs (actorUid === auth.uid, actorRole === 실제 역할, 덮어쓰기 불가)
   · anti-lockout: 다른 admin 의 제재(차단/타임아웃) 금지, 다른 admin 의 save 수정/삭제 금지
   · 엄격한 .validate: 타입·범위·열거형·길이·키 정규식, 모르는 필드는 $other: false
 """
+import copy
 import hashlib
 import json
 import os
@@ -687,7 +690,9 @@ def make_accounts():
             ".read": ADMIN,
             ".write": admin_write(),
             ".validate": A(IS_OBJ, "newData.hasChildren(['admin','subadmin','user'])"),
-            "admin": {".validate": A(IS_OBJ, "newData.hasChildren([" + ",".join("'%s'" % k for k in PERM_KEYS) + "])"), **perm_children},
+            # admin permissions: .validate is literally true — any value, key, and type under
+            # permissions/admin is accepted (no key list, no boolean check, no $other guard).
+            "admin": {".validate": True},
             "subadmin": {".validate": A(IS_OBJ, "newData.hasChildren([" + ",".join("'%s'" % k for k in PERM_KEYS) + "])"), **perm_children},
             "user": {".validate": A(IS_OBJ, "newData.hasChildren([" + ",".join("'%s'" % k for k in PERM_KEYS) + "])"), **perm_children},
             "$other": {".validate": False},
@@ -1517,6 +1522,38 @@ def make_community():
     }
 
 
+def apply_admin_validate_bypass(node, _seen=None):
+    """ADMIN 전권: 모든 .validate 앞에 ADMIN || (…) 를 붙여 관리자는 검증도 통과하게 한다.
+    · True  → 그대로 True (이미 전체 허용 — permissions/admin)
+    · False → ADMIN (예: $other 스키마 가드 — 비관리자는 여전히 차단, 관리자만 통과)
+    · 문자열 → O(ADMIN, expr) = '((ADMIN) || (expr))' — 비관리자 평가는 기존식과 완전히 동일
+    .read/.write 는 건드리지 않는다: roles .write:false(Console 전용), adminLogs/accessLogs
+    append-only, soft-delete newData.exists(), anti-lockout 등은 그대로 유지된다.
+    같은 dict 객체가 여러 경로에서 공유될 수 있으므로(id 기반 _seen) 한 번만 감싼다."""
+    if _seen is None:
+        _seen = set()
+    if isinstance(node, dict):
+        if id(node) in _seen:
+            return
+        _seen.add(id(node))
+        for k in list(node.keys()):
+            v = node[k]
+            if k == ".validate":
+                if v is True:
+                    continue
+                if v is False:
+                    node[k] = ADMIN
+                elif isinstance(v, str):
+                    node[k] = True if v.strip() == "true" else O(ADMIN, v)
+            elif k == ".indexOn":
+                continue
+            else:
+                apply_admin_validate_bypass(v, _seen)
+    elif isinstance(node, list):
+        for x in node:
+            apply_admin_validate_bypass(x, _seen)
+
+
 def build_rules():
     rules = {"rules": {}}
     R = rules["rules"]
@@ -1530,6 +1567,9 @@ def build_rules():
     R.update(make_community())
     R["saves"] = make_saves()
     R["$other"] = {".validate": False, ".read": False, ".write": False}
+    # deep-copy first: shared child rule dicts (e.g. perm_children reused by subadmin/user) must be wrapped once each
+    rules = copy.deepcopy(rules)
+    apply_admin_validate_bypass(rules)
     return rules
 
 

@@ -939,7 +939,9 @@ function testAdmin() {
   denyWrite(A, 'adminLogs/log-3', mkLog('log-3', { id: 'log-3', actorUid: 'uid-user', actorEmail: EMAILS['uid-user'] }), 'spoof actorUid');
   denyWrite(A, 'adminLogs/log-4', mkLog('log-4', { id: 'log-4', actorRole: 'user' }), 'spoof actorRole');
   denyWrite(A, 'adminLogs/log-5', mkLog('log-5', { id: 'log-5', actorUid: 'uid-sub', actorRole: 'subadmin' }), 'other role actor');
-  denyWrite(A, 'adminLogs/log-6', { ...mkLog('log-6', { id: 'log-6' }), deleted: true }, 'delete flag on append log');
+  // ADMIN validate bypass: a log's own field validation is bypassed for ADMIN, but the append-only .write keys still hold
+  allowWrite(A, 'adminLogs/log-6', { ...mkLog('log-6', { id: 'log-6' }), deleted: true }, 'ADMIN validate bypass: deleted flag on a newly appended log');
+  denyWrite(A, 'adminLogs/log-1', null, 'ADMIN cannot delete an existing admin log');
   allowWrite(A, 'accessLogs/acc-admin-1', mkAcc('acc-admin-1', { id: 'acc-admin-1', type: 'admin.ban', actorUid: A, actorEmail: EMAILS[A], actorRole: 'admin', at: NOW }), 'admin access log');
   denyWrite(A, 'accessLogs/acc-admin-2', mkAcc('acc-admin-2', { id: 'acc-admin-2', actorUid: 'uid-user' }), 'admin access log spoof');
   denyWrite(A, 'accessLogs/acc-1', mkAcc('acc-1', { type: 'admin.overwrite' }), 'overwrite access log');
@@ -1096,17 +1098,21 @@ function testCustomItems() {
   check('admin cannot hard-delete assignment', !canWrite('uid-admin', 'userCustomItems/uid-user/c-assigned', null).allowed);
   // soft-delete assignment
   allowWrite('uid-admin', 'userCustomItems/uid-user/c-assigned', { itemId: 'c-assigned', count: 1, grantedBy: 'uid-admin', grantedAt: T0, source: 'assign', deleted: true, deletedAt: NOW }, 'soft delete assignment');
-  // validation bounds
-  denyWrite('uid-admin', 'customItems/c-bad1', mkCustom('c-bad1', 'public'), 'invalid mode');
-  denyWrite('uid-admin', 'customItems/c-bad2', mkCustom('c-bad2', 'draft', { rarity: 'ultra' }), 'invalid rarity');
-  denyWrite('uid-admin', 'customItems/c-bad3', mkCustom('c-bad3', 'draft', { scale: 0.5 }), 'scale < 1');
-  denyWrite('uid-admin', 'customItems/c-bad4', mkCustom('c-bad4', 'draft', { maxOwned: 0 }), 'maxOwned < 1');
-  denyWrite('uid-admin', 'customItems/c-bad5', mkCustom('c-bad5', 'draft', { name: 'x'.repeat(41) }), 'name > 40');
-  denyWrite('uid-admin', 'customItems/c-bad6', mkCustom('c-bad6', 'draft', { manualCpsFlat: -1 }), 'negative manual CPS');
-  denyWrite('uid-admin', 'customItems/c-bad7', mkCustom('c-bad7', 'draft', { id: 'other-id' }), 'id mismatch key');
-  denyWrite('uid-admin', 'customItems/c-bad8', mkCustom('c-bad8', 'draft', { evil: 'x' }), 'unknown field');
-  denyWrite('uid-admin', 'customItems/c-bad9', { ...mkCustom('c-bad9', 'draft'), mode: undefined }, 'missing mode');
-  denyWrite('uid-admin', 'customItems/c-bad10', mkCustom('c-bad10', 'draft', { description: 'x'.repeat(241) }), 'description > 240');
+  // validation bounds — ADMIN bypasses every .validate (ADMIN || existing), so invalid ADMIN payloads are accepted.
+  // Non-admin writers never reach customItems at all (admin-only .write; user/subadmin denials above).
+  allowWrite('uid-admin', 'customItems/c-bad1', mkCustom('c-bad1', 'public'), 'ADMIN validate bypass: invalid mode');
+  allowWrite('uid-admin', 'customItems/c-bad2', mkCustom('c-bad2', 'draft', { rarity: 'ultra' }), 'ADMIN validate bypass: invalid rarity');
+  allowWrite('uid-admin', 'customItems/c-bad3', mkCustom('c-bad3', 'draft', { scale: 0.5 }), 'ADMIN validate bypass: scale < 1');
+  allowWrite('uid-admin', 'customItems/c-bad4', mkCustom('c-bad4', 'draft', { maxOwned: 0 }), 'ADMIN validate bypass: maxOwned < 1');
+  allowWrite('uid-admin', 'customItems/c-bad5', mkCustom('c-bad5', 'draft', { name: 'x'.repeat(41) }), 'ADMIN validate bypass: name > 40');
+  allowWrite('uid-admin', 'customItems/c-bad6', mkCustom('c-bad6', 'draft', { manualCpsFlat: -1 }), 'ADMIN validate bypass: negative manual CPS');
+  allowWrite('uid-admin', 'customItems/c-bad7', mkCustom('c-bad7', 'draft', { id: 'other-id' }), 'ADMIN validate bypass: id mismatch key');
+  allowWrite('uid-admin', 'customItems/c-bad8', mkCustom('c-bad8', 'draft', { evil: 'x' }), 'ADMIN validate bypass: unknown field');
+  allowWrite('uid-admin', 'customItems/c-bad9', { ...mkCustom('c-bad9', 'draft'), mode: undefined }, 'ADMIN validate bypass: missing mode');
+  allowWrite('uid-admin', 'customItems/c-bad10', mkCustom('c-bad10', 'draft', { description: 'x'.repeat(241) }), 'ADMIN validate bypass: description > 240');
+  // the same invalid payloads from a user/subadmin stay denied (write rules are admin-only)
+  denyWrite('uid-user', 'customItems/c-bad5', mkCustom('c-bad5', 'draft', { name: 'x'.repeat(41) }), 'user cannot write invalid custom item');
+  denyWrite('uid-sub', 'customItems/c-bad5', mkCustom('c-bad5', 'draft', { name: 'x'.repeat(41) }), 'subadmin cannot write invalid custom item');
 }
 
 // ── multipath ───────────────────────────────────────────────────────────────
@@ -1120,15 +1126,14 @@ function testMultipath() {
     ['adminLogs/log-mp1', spec],
   ]);
   check('admin atomic multi-path (custom item + index + adminLog)', mp.allowed, JSON.stringify(mp.errs));
-  // admin multi-path with one invalid sibling → all denied
+  // admin multi-path: ADMIN also bypasses .validate inside a single atomic update → out-of-range sibling allowed
   const bad = multiWrite('uid-admin', [
     ['settings', mkSettings({ saveIntervalSec: 30, updatedAt: NOW })],
     ['adminLogs/log-mp2', mkLog('log-mp2', { id: 'log-mp2', at: NOW })],
     ['economy', mkEconomy({ globalAutoMult: -5 })],
   ]);
-  check('admin atomic multi-path with an invalid sibling is fully denied', !bad.allowed);
-  const badPath = bad.errs.map((e) => e.split(':')[0]);
-  check('…and the failing sibling is economy', badPath.includes('economy'), JSON.stringify(bad.errs));
+  check('ADMIN validate bypass: atomic multi-path with an out-of-range sibling is allowed', bad.allowed, JSON.stringify(bad.errs));
+  check('…and the out-of-range sibling actually landed in the post state', bad.post.economy.globalAutoMult === -5 && bad.post.settings.saveIntervalSec === 30);
   // root = before: user writes save (score jumps to 9000) + leaderboard claiming 9000 in ONE update → leaderboard checked against BEFORE save (5000) → denied
   const saveUp = mkSave('uid-user', { score: 9000, lifetimeScore: 9000 });
   const boardUp = mkBoard('uid-user', { score: 9000, lifetimeScore: 9000, updatedAt: NOW });
@@ -1194,26 +1199,29 @@ function testIntervalAndBounds() {
   allowWrite(A, 'settings', mkSettings({ saveIntervalSec: 3600, updatedAt: NOW }), 'saveIntervalSec = 3600 (max)');
   allowWrite(A, 'settings', mkSettings({ saveIntervalSec: 15, updatedAt: NOW }), 'saveIntervalSec = 15');
   allowWrite(A, 'settings', mkSettings({ freezeLeaderboards: true, updatedAt: NOW }), 'freezeLeaderboards on');
-  denyWrite(A, 'settings', mkSettings({ saveIntervalSec: 9 }), 'saveIntervalSec = 9 (<10)');
-  denyWrite(A, 'settings', mkSettings({ saveIntervalSec: 3601 }), 'saveIntervalSec = 3601 (>3600)');
-  denyWrite(A, 'settings', mkSettings({ saveIntervalSec: 45.5 }), 'saveIntervalSec = 45.5 (non-int)');
-  denyWrite(A, 'settings', mkSettings({ saveIntervalSec: '60' }), 'saveIntervalSec = "60" (string)');
-  denyWrite(A, 'settings', mkSettings({ saveIntervalSec: 0 }), 'saveIntervalSec = 0');
-  denyWrite(A, 'settings', mkSettings({ evil: true }), 'unknown settings key');
-  denyWrite(A, 'settings/saveIntervalSec', 5, 'leaf: saveIntervalSec = 5');
+  // ADMIN validate bypass: every .validate is ADMIN || (existing), so out-of-range ADMIN values are accepted.
+  // Non-admin writers are still blocked by the admin-only .write rules (checked in the user/subadmin/unauth groups).
+  allowWrite(A, 'settings', mkSettings({ saveIntervalSec: 9 }), 'ADMIN validate bypass: saveIntervalSec = 9 (<10)');
+  allowWrite(A, 'settings', mkSettings({ saveIntervalSec: 3601 }), 'ADMIN validate bypass: saveIntervalSec = 3601 (>3600)');
+  allowWrite(A, 'settings', mkSettings({ saveIntervalSec: 45.5 }), 'ADMIN validate bypass: saveIntervalSec = 45.5 (non-int)');
+  allowWrite(A, 'settings', mkSettings({ saveIntervalSec: '60' }), 'ADMIN validate bypass: saveIntervalSec = "60" (string)');
+  allowWrite(A, 'settings', mkSettings({ saveIntervalSec: 0 }), 'ADMIN validate bypass: saveIntervalSec = 0');
+  allowWrite(A, 'settings', mkSettings({ evil: true }), 'ADMIN validate bypass: unknown settings key');
+  allowWrite(A, 'settings/saveIntervalSec', 5, 'ADMIN validate bypass: leaf saveIntervalSec = 5');
   allowWrite(A, 'settings/saveIntervalSec', 45, 'leaf: saveIntervalSec = 45');
-  denyWrite(A, 'settings/saveIntervalSec', 4000, 'leaf: saveIntervalSec = 4000');
-  denyWrite(A, 'settings/saveIntervalSec', null, 'leaf: null delete');
+  allowWrite(A, 'settings/saveIntervalSec', 4000, 'ADMIN validate bypass: leaf saveIntervalSec = 4000');
+  allowWrite(A, 'settings/saveIntervalSec', null, 'ADMIN validate bypass: leaf null delete (root hasChildren validate bypassed for ADMIN)');
   denyWrite('uid-user', 'settings/saveIntervalSec', 10, 'user cannot change interval');
+  denyWrite('uid-sub', 'settings/saveIntervalSec', 5, 'subadmin cannot change interval');
 
   // economy bounds
-  denyWrite(A, 'economy', mkEconomy({ globalAutoMult: 0.001 }), 'globalAutoMult < 0.01');
-  denyWrite(A, 'economy', mkEconomy({ globalManualMult: 1e7 }), 'globalManualMult > 1e6');
-  denyWrite(A, 'economy', mkEconomy({ feverMult: 1000 }), 'feverMult > 100');
-  denyWrite(A, 'economy/themeBonus/halloween', 11, 'theme bonus > 10');
+  allowWrite(A, 'economy', mkEconomy({ globalAutoMult: 0.001 }), 'ADMIN validate bypass: globalAutoMult < 0.01');
+  allowWrite(A, 'economy', mkEconomy({ globalManualMult: 1e7 }), 'ADMIN validate bypass: globalManualMult > 1e6');
+  allowWrite(A, 'economy', mkEconomy({ feverMult: 1000 }), 'ADMIN validate bypass: feverMult > 100');
+  allowWrite(A, 'economy/themeBonus/halloween', 11, 'ADMIN validate bypass: theme bonus > 10');
   allowWrite(A, 'economy/themeBonus/halloween', 0.5, 'theme bonus 0.5');
   allowWrite(A, 'economy/themeBonus/new-pack', 0.25, 'theme bonus new pack');
-  denyWrite(A, 'economy/themeBonus/new-pack', -1, 'theme bonus negative');
+  allowWrite(A, 'economy/themeBonus/new-pack', -1, 'ADMIN validate bypass: theme bonus negative');
 
   // save validation
   const U = 'uid-user';
@@ -1249,16 +1257,19 @@ function testIntervalAndBounds() {
   // minimal allowed save (empty maps)
   allowWrite(U, 'saves/uid-user', mkSave(U, { owned: {}, customOwned: {}, epics: {}, stardustOwned: {}, tasks: {}, achievements: {}, splits: {}, runs: {}, themes: { equipped: 'default', owned: {} }, giftTree: { cap: 10, gifts: {} }, customPricing: {} }), 'minimal empty-map save');
 
-  // admin bounds on moderation / logs / accessLogs
-  denyWrite(A, 'adminLogs/log-v1', mkLog('log-v1', { id: 'log-v1', action: 'x'.repeat(81) }), 'adminLog action > 80');
-  denyWrite(A, 'adminLogs/log-v2', mkLog('log-v2', { id: 'log-v2', before: 'x'.repeat(6001) }), 'adminLog before > 6000');
-  denyWrite(A, 'adminLogs/log-v3', mkLog('log-v3', { id: 'log-v3', evil: 1 }), 'adminLog unknown field');
+  // ADMIN validate bypass on moderation / logs / accessLogs payload shapes (write gates still apply)
+  allowWrite(A, 'adminLogs/log-v1', mkLog('log-v1', { id: 'log-v1', action: 'x'.repeat(81) }), 'ADMIN validate bypass: adminLog action > 80');
+  allowWrite(A, 'adminLogs/log-v2', mkLog('log-v2', { id: 'log-v2', before: 'x'.repeat(6001) }), 'ADMIN validate bypass: adminLog before > 6000');
+  allowWrite(A, 'adminLogs/log-v3', mkLog('log-v3', { id: 'log-v3', evil: 1 }), 'ADMIN validate bypass: adminLog unknown field');
   denyWrite(A, 'adminLogs/log-v4', mkLog('log-v4', { id: 'log-v4', actorRole: 'subadmin' }), 'adminLog role spoof');
-  denyWrite(A, 'adminLogs/log-v5', { ...mkLog('log-v5', { id: 'log-v5' }), at: 'now' }, 'adminLog at string');
-  denyWrite(A, 'userModeration/uid-user', mkMod({ evil: 1, updatedAt: NOW, updatedBy: A }), 'moderation unknown field');
-  denyWrite(A, 'userModeration/uid-user', mkMod({ restrictions: { spectator: true, evil: true }, updatedAt: NOW, updatedBy: A }), 'restrictions unknown key');
-  denyWrite(A, 'ipBans/bad-key', { ip: '203.0.113.7', banned: true, until: 0, reason: '', at: NOW, by: A, deleted: false }, 'ipBans key mismatch');
-  denyWrite(A, 'emailIndex/not-email-key', { uid: 'uid-new', email: 'newbie@clicker.test', createdAt: NOW }, 'emailIndex key mismatch');
+  allowWrite(A, 'adminLogs/log-v5', { ...mkLog('log-v5', { id: 'log-v5' }), at: 'now' }, 'ADMIN validate bypass: adminLog at string');
+  allowWrite(A, 'userModeration/uid-user', mkMod({ evil: 1, updatedAt: NOW, updatedBy: A }), 'ADMIN validate bypass: moderation unknown field');
+  allowWrite(A, 'userModeration/uid-user', mkMod({ restrictions: { spectator: true, evil: true }, updatedAt: NOW, updatedBy: A }), 'ADMIN validate bypass: restrictions unknown key');
+  allowWrite(A, 'ipBans/bad-key', { ip: '203.0.113.7', banned: true, until: 0, reason: '', at: NOW, by: A, deleted: false }, 'ADMIN validate bypass: ipBans key mismatch');
+  allowWrite(A, 'emailIndex/not-email-key', { uid: 'uid-new', email: 'newbie@clicker.test', createdAt: NOW }, 'ADMIN validate bypass: emailIndex key mismatch');
+  // non-admin payloads on those admin-only nodes stay denied (write gate)
+  denyWrite('uid-user', 'adminLogs/log-v1', mkLog('log-v1', { id: 'log-v1', action: 'x'.repeat(81) }), 'user cannot append adminLogs');
+  denyWrite('uid-sub', 'userModeration/uid-user', mkMod({ evil: 1 }), 'subadmin cannot write moderation');
 
   // freezeClicking behaviour
   const frozen = clone(SEED); frozen.settings.freezeClicking = true;
@@ -1315,7 +1326,7 @@ function testLanguage() {
   allowWrite(A, 'users/uid-user/lang', 'en', 'admin leaf users/uid-user/lang=en');
   allowWrite(A, 'users/uid-user', mkUser('uid-user', { lang: 'ko', updatedAt: NOW }), 'admin full profile with lang=ko');
   allowWrite(A, 'users/uid-pend/lang', 'ko', 'admin changes pending user lang');
-  denyWrite(A, 'users/uid-user/lang', 'fr', 'admin invalid lang=fr');
+  allowWrite(A, 'users/uid-user/lang', 'fr', 'ADMIN validate bypass: invalid lang=fr');
   // saves/{uid}/settings/i18n — enum en|ko
   allowWrite(U, 'saves/uid-user', mkSave(U, { settings: { ...mkSave(U).settings, i18n: 'ko' } }), 'own save settings.i18n=ko');
   allowWrite(U, 'saves/uid-user', mkSave(U, { settings: { ...mkSave(U).settings, i18n: 'en' } }), 'own save settings.i18n=en');
@@ -1341,26 +1352,26 @@ function testOfflineConfig() {
   allowWrite(A, 'economy', mkEconomy({ offlineMult: 1, updatedAt: NOW }), 'offlineMult = 1 (default)');
   allowWrite(A, 'economy', mkEconomy({ offlineMult: 2.5, updatedAt: NOW }), 'offlineMult = 2.5');
   allowWrite(A, 'economy', mkEconomy({ offlineMult: 100, updatedAt: NOW }), 'offlineMult = 100 (max)');
-  denyWrite(A, 'economy', mkEconomy({ offlineMult: -0.01 }), 'offlineMult < 0');
-  denyWrite(A, 'economy', mkEconomy({ offlineMult: 100.01 }), 'offlineMult > 100');
-  denyWrite(A, 'economy', mkEconomy({ offlineMult: '2' }), 'offlineMult string');
-  denyWrite(A, 'economy', mkEconomy({ offlineMult: true }), 'offlineMult boolean');
+  allowWrite(A, 'economy', mkEconomy({ offlineMult: -0.01 }), 'ADMIN validate bypass: offlineMult < 0');
+  allowWrite(A, 'economy', mkEconomy({ offlineMult: 100.01 }), 'ADMIN validate bypass: offlineMult > 100');
+  allowWrite(A, 'economy', mkEconomy({ offlineMult: '2' }), 'ADMIN validate bypass: offlineMult string');
+  allowWrite(A, 'economy', mkEconomy({ offlineMult: true }), 'ADMIN validate bypass: offlineMult boolean');
   allowWrite(A, 'economy/offlineMult', 2, 'leaf: offlineMult = 2');
   allowWrite(A, 'economy/offlineMult', 0, 'leaf: offlineMult = 0');
-  denyWrite(A, 'economy/offlineMult', -1, 'leaf: offlineMult = -1');
-  denyWrite(A, 'economy/offlineMult', 101, 'leaf: offlineMult = 101');
+  allowWrite(A, 'economy/offlineMult', -1, 'ADMIN validate bypass: leaf offlineMult = -1');
+  allowWrite(A, 'economy/offlineMult', 101, 'ADMIN validate bypass: leaf offlineMult = 101');
   // bounds — max duration (seconds, integer, <= 30 days)
   allowWrite(A, 'economy', mkEconomy({ offlineMaxSec: 0, updatedAt: NOW }), 'offlineMaxSec = 0 (disabled)');
   allowWrite(A, 'economy', mkEconomy({ offlineMaxSec: 30, updatedAt: NOW }), 'offlineMaxSec = 30');
   allowWrite(A, 'economy', mkEconomy({ offlineMaxSec: 28800, updatedAt: NOW }), 'offlineMaxSec = 28800 (8h)');
   allowWrite(A, 'economy', mkEconomy({ offlineMaxSec: 2592000, updatedAt: NOW }), 'offlineMaxSec = 2592000 (30d max)');
-  denyWrite(A, 'economy', mkEconomy({ offlineMaxSec: -1 }), 'offlineMaxSec < 0');
-  denyWrite(A, 'economy', mkEconomy({ offlineMaxSec: 2592001 }), 'offlineMaxSec > 30 days');
-  denyWrite(A, 'economy', mkEconomy({ offlineMaxSec: 1.5 }), 'offlineMaxSec non-integer');
-  denyWrite(A, 'economy', mkEconomy({ offlineMaxSec: '86400' }), 'offlineMaxSec string');
+  allowWrite(A, 'economy', mkEconomy({ offlineMaxSec: -1 }), 'ADMIN validate bypass: offlineMaxSec < 0');
+  allowWrite(A, 'economy', mkEconomy({ offlineMaxSec: 2592001 }), 'ADMIN validate bypass: offlineMaxSec > 30 days');
+  allowWrite(A, 'economy', mkEconomy({ offlineMaxSec: 1.5 }), 'ADMIN validate bypass: offlineMaxSec non-integer');
+  allowWrite(A, 'economy', mkEconomy({ offlineMaxSec: '86400' }), 'ADMIN validate bypass: offlineMaxSec string');
   allowWrite(A, 'economy/offlineMaxSec', 3600, 'leaf: offlineMaxSec = 3600');
-  denyWrite(A, 'economy/offlineMaxSec', 2592001, 'leaf: offlineMaxSec = 2592001');
-  denyWrite(A, 'economy/offlineMaxSec', 0.5, 'leaf: offlineMaxSec = 0.5');
+  allowWrite(A, 'economy/offlineMaxSec', 2592001, 'ADMIN validate bypass: leaf offlineMaxSec = 2592001');
+  allowWrite(A, 'economy/offlineMaxSec', 0.5, 'ADMIN validate bypass: leaf offlineMaxSec = 0.5');
   // non-admin lockouts (economy reads stay public to signed-in clients)
   allowRead(U, 'economy', 'user can read economy (incl. offline config) for client math');
   denyWrite(null, 'economy/offlineMult', 5, 'unauth offlineMult write');
@@ -1371,7 +1382,7 @@ function testOfflineConfig() {
   denyWrite(S, 'economy/offlineMult', 5, 'subadmin offlineMult write');
   denyWrite(S, 'economy/offlineMaxSec', 60, 'subadmin offlineMaxSec write');
   // unknown keys next to offline stay locked
-  denyWrite(A, 'economy', mkEconomy({ offlineMult: 1, offlineBogus: 1 }), 'unknown economy key rejected');
+  allowWrite(A, 'economy', mkEconomy({ offlineMult: 1, offlineBogus: 1 }), 'ADMIN validate bypass: unknown economy key');
   // ADMIN bypass: fresh admin (permissions all false / profile missing) can still set offline config
   const hostile = clone(SEED);
   hostile.roles['uid-fresh-admin'] = 'admin'; delete hostile.users['uid-fresh-admin']; hostile.permissions = defaultPerms(false);
@@ -1381,10 +1392,10 @@ function testOfflineConfig() {
   allowWrite('uid-fresh-admin', 'economy/offlineMaxSec', 7200, 'fresh admin bypass: offlineMaxSec', hostile);
   // forcesave directive (admin Force-Save button) + bogus directive still rejected
   allowWrite(A, 'userDirectives/uid-user', { directive: 'forcesave', message: 'Admin triggered a force-save.', at: NOW, issuedBy: A, consumed: false }, 'forcesave directive');
-  denyWrite(A, 'userDirectives/uid-user', { directive: 'bogus', message: '', at: NOW, issuedBy: A, consumed: false }, 'unknown directive');
+  allowWrite(A, 'userDirectives/uid-user', { directive: 'bogus', message: '', at: NOW, issuedBy: A, consumed: false }, 'ADMIN validate bypass: unknown directive');
   // macro data 60000 (config snapshots carry settings + economy)
   allowWrite(A, 'macros/m-long', { id: 'm-long', name: 'snap', description: '', data: 'x'.repeat(60000), createdAt: NOW, createdBy: A, updatedAt: NOW, deleted: false }, 'macro data 60000');
-  denyWrite(A, 'macros/m-toolong', { id: 'm-toolong', name: 'snap', description: '', data: 'x'.repeat(60001), createdAt: NOW, createdBy: A, updatedAt: NOW, deleted: false }, 'macro data 60001');
+  allowWrite(A, 'macros/m-toolong', { id: 'm-toolong', name: 'snap', description: '', data: 'x'.repeat(60001), createdAt: NOW, createdBy: A, updatedAt: NOW, deleted: false }, 'ADMIN validate bypass: macro data 60001');
 }
 
 // ── global admin event mode (economy/events/mode) ───────────────────────────
@@ -1397,17 +1408,18 @@ function testAdminEventMode() {
     allowWrite(A, 'economy/events/mode', m, 'admin leaf write mode = ' + m);
     allowWrite(A, 'economy', mkEconomy({ events: evWithMode(m) }), 'admin whole-economy write mode = ' + m);
   });
-  denyWrite(A, 'economy/events/mode', 'autumn', 'invalid mode "autumn"');
-  denyWrite(A, 'economy/events/mode', 'Spring', 'invalid mode wrong case "Spring"');
-  denyWrite(A, 'economy/events/mode', '', 'empty mode');
-  denyWrite(A, 'economy/events/mode', 'spring ', 'mode with trailing space');
-  denyWrite(A, 'economy/events/mode', 'christmas', 'invalid mode "christmas"');
-  denyWrite(A, 'economy/events/mode', 1, 'mode number');
-  denyWrite(A, 'economy/events/mode', true, 'mode boolean');
+  // ADMIN validate bypass: an invalid event mode is accepted from ADMIN (validate is ADMIN || existing)
+  allowWrite(A, 'economy/events/mode', 'autumn', 'ADMIN validate bypass: invalid mode "autumn"');
+  allowWrite(A, 'economy/events/mode', 'Spring', 'ADMIN validate bypass: invalid mode wrong case "Spring"');
+  allowWrite(A, 'economy/events/mode', '', 'ADMIN validate bypass: empty mode');
+  allowWrite(A, 'economy/events/mode', 'spring ', 'ADMIN validate bypass: mode with trailing space');
+  allowWrite(A, 'economy/events/mode', 'christmas', 'ADMIN validate bypass: invalid mode "christmas"');
+  allowWrite(A, 'economy/events/mode', 1, 'ADMIN validate bypass: mode number');
+  allowWrite(A, 'economy/events/mode', true, 'ADMIN validate bypass: mode boolean');
   // RTDB does not run leaf .validate on a delete: only an admin can null the leaf (client defaults absent mode to none)
   allowWrite(A, 'economy/events/mode', null, 'admin delete of mode leaf (validated only on write)');
-  denyWrite(A, 'economy', mkEconomy({ events: evWithMode('autumn') }), 'admin whole-economy invalid mode');
-  denyWrite(A, 'economy', mkEconomy({ events: { mode: 'spring', candyComet: true, evil: 1 } }), 'unknown key next to mode rejected');
+  allowWrite(A, 'economy', mkEconomy({ events: evWithMode('autumn') }), 'ADMIN validate bypass: whole-economy invalid mode');
+  allowWrite(A, 'economy', mkEconomy({ events: { mode: 'spring', candyComet: true, evil: 1 } }), 'ADMIN validate bypass: unknown key next to mode');
   denyWrite(null, 'economy/events/mode', 'spring', 'unauth mode write');
   denyWrite(U, 'economy/events/mode', 'spring', 'user mode write (leaf)');
   denyWrite(U, 'economy/events/mode', 'none', 'user mode none write (leaf)');
@@ -1526,7 +1538,7 @@ function testAdminV2() {
   denyWrite(S, 'customItems/c-deleted', Object.assign({}, cdel, { deleted: false, updatedAt: NOW }), 'subadmin cannot restore custom item');
   denyWrite(U, 'customItemIndex/c-deleted', { mode: 'sale', at: NOW, deleted: false }, 'user cannot restore custom item index');
   denyWrite(S, 'customItemIndex/c-deleted', { mode: 'sale', at: NOW, deleted: false }, 'subadmin cannot restore custom item index');
-  denyWrite(A, 'customItems/c-deleted', Object.assign({}, cdel, { deleted: false, updatedAt: NOW, evil: 1 }), 'restore with unknown field still rejected');
+  allowWrite(A, 'customItems/c-deleted', Object.assign({}, cdel, { deleted: false, updatedAt: NOW, evil: 1 }), 'ADMIN validate bypass: restore with unknown field');
 
   // unassign (soft-revoke userCustomItems: deleted:true + revokedAt + revokedBy)
   const grant = clone(SEED).userCustomItems['uid-user']['c-assigned'];
@@ -1537,10 +1549,10 @@ function testAdminV2() {
   denyWrite(U, 'userCustomItems/uid-user/c-assigned', revoked, 'user cannot unassign / rewrite own grant');
   denyWrite(S, 'userCustomItems/uid-user/c-assigned', revoked, 'subadmin cannot unassign');
   denyWrite(null, 'userCustomItems/uid-user/c-assigned', revoked, 'unauth cannot unassign');
-  denyWrite(A, 'userCustomItems/uid-user/c-assigned', Object.assign({}, revoked, { revokedAt: 'now' }), 'revokedAt must be a number');
-  denyWrite(A, 'userCustomItems/uid-user/c-assigned', Object.assign({}, revoked, { revokedBy: 'x'.repeat(65) }), 'revokedBy > 64 chars rejected');
-  denyWrite(A, 'userCustomItems/uid-user/c-assigned', Object.assign({}, revoked, { evil: 1 }), 'unknown field on unassign rejected');
-  denyWrite(A, 'userCustomItems/uid-user/c-assigned', (() => { const g = clone(revoked); delete g.itemId; return g; })(), 'unassign missing itemId rejected');
+  allowWrite(A, 'userCustomItems/uid-user/c-assigned', Object.assign({}, revoked, { revokedAt: 'now' }), 'ADMIN validate bypass: revokedAt string');
+  allowWrite(A, 'userCustomItems/uid-user/c-assigned', Object.assign({}, revoked, { revokedBy: 'x'.repeat(65) }), 'ADMIN validate bypass: revokedBy > 64 chars');
+  allowWrite(A, 'userCustomItems/uid-user/c-assigned', Object.assign({}, revoked, { evil: 1 }), 'ADMIN validate bypass: unknown field on unassign');
+  allowWrite(A, 'userCustomItems/uid-user/c-assigned', (() => { const g = clone(revoked); delete g.itemId; return g; })(), 'ADMIN validate bypass: unassign missing itemId');
 
   // score edit — ADMIN only (leaf or whole save, incl. frozen / maintenance)
   allowWrite(A, 'saves/uid-user/score', 12345, 'ADMIN edits user score leaf');
@@ -1663,7 +1675,7 @@ function testV3Community() {
   denyWrite(S, 'feedback/fb-2', fbNew, 'subadmin cannot submit feedback for another uid');
   allowWrite(A, 'feedback/fb-1', Object.assign({}, SEED.feedback['fb-1'], { status: 'triaging', reply: 'Thanks!', replyAt: NOW, replyBy: A, updatedAt: NOW }), 'ADMIN triages + replies feedback');
   allowWrite(A, 'feedback/fb-1', Object.assign({}, SEED.feedback['fb-1'], { status: 'done', updatedAt: NOW }), 'ADMIN marks feedback done');
-  denyWrite(A, 'feedback/fb-1', Object.assign({}, SEED.feedback['fb-1'], { status: 'bogus' }), 'invalid feedback status rejected');
+  allowWrite(A, 'feedback/fb-1', Object.assign({}, SEED.feedback['fb-1'], { status: 'bogus' }), 'ADMIN validate bypass: invalid feedback status');
 
   // polls: one vote per user, write-once; choice only a/b
   const pollSeed = clone(SEED); pollSeed.polls['poll-2'] = Object.assign({}, clone(SEED).polls['poll-1'], { id: 'poll-2', question: 'Second?' });
@@ -1717,12 +1729,12 @@ function testV3Community() {
   allowWrite(A, 'tournaments/tour-2', Object.assign({}, clone(SEED).tournaments['tour-1'], { id: 'tour-2' }), 'ADMIN creates tournament');
   allowWrite(A, 'changelog/v1-2-0', { id: 'v1-2-0', version: '1.2.0', at: '2026-12-28', itemsEn: 'x', itemsKo: 'y', published: true, updatedAt: NOW, updatedBy: A, deleted: false }, 'ADMIN publishes changelog entry');
   allowWrite(A, 'customThemes/ct-2', { id: 'ct-2', name: 'Nice', icon: '✨', bg1: '#000000', bg2: '#111111', panel: '#000000', accent: '#ffffff', accent2: '#ffffff', text: '#ffffff', bar: '#000000', bar2: '#000000', particle: 'stars', bonus: 0.1, cost: 1000, currency: 'score', unlockMode: 'shop', createdAt: NOW, createdBy: A, updatedAt: NOW, deleted: false }, 'ADMIN creates custom theme');
-  denyWrite(A, 'customThemes/ct-bad', { id: 'ct-bad', name: 'Bad', icon: '✨', bg1: 'red', bg2: '#111111', panel: '#000000', accent: '#ffffff', accent2: '#ffffff', text: '#ffffff', bar: '#000000', bar2: '#000000', particle: 'stars', bonus: 0.1, cost: 1000, currency: 'score', unlockMode: 'shop', createdAt: NOW, createdBy: A, updatedAt: NOW, deleted: false }, 'custom theme rejects non-hex colour');
+  allowWrite(A, 'customThemes/ct-bad', { id: 'ct-bad', name: 'Bad', icon: '✨', bg1: 'red', bg2: '#111111', panel: '#000000', accent: '#ffffff', accent2: '#ffffff', text: '#ffffff', bar: '#000000', bar2: '#000000', particle: 'stars', bonus: 0.1, cost: 1000, currency: 'score', unlockMode: 'shop', createdAt: NOW, createdBy: A, updatedAt: NOW, deleted: false }, 'ADMIN validate bypass: non-hex colour');
   allowWrite(A, 'customAchievements/ca-2', { id: 'ca-2', icon: '🏅', nameEn: 'Clicks', nameKo: '클릭', descEn: '', descKo: '', metric: 'clicks', target: 100, createdAt: NOW, createdBy: A, updatedAt: NOW, deleted: false }, 'ADMIN creates custom achievement');
   allowWrite(A, 'funFacts/fact-2', { id: 'fact-2', en: 'Tip', ko: '팁', createdAt: NOW, updatedAt: NOW, deleted: false }, 'ADMIN adds fun fact');
   allowWrite(A, 'hallOfFame/hof-2', { id: 'hof-2', title: 'Cup', winner: 'Alex', note: '', at: NOW, createdAt: NOW, createdBy: A, deleted: false }, 'ADMIN adds hall of fame entry');
   allowWrite(A, 'monthlyArchive/2027-01', { id: '2027-01', month: '2027-01', data: '[]', createdAt: NOW, createdBy: A, deleted: false }, 'ADMIN archives top 10');
-  denyWrite(A, 'monthlyArchive/bad-key', { id: 'bad-key', month: 'bad-key', data: '[]', createdAt: NOW, createdBy: A, deleted: false }, 'monthlyArchive key must be YYYY-MM');
+  allowWrite(A, 'monthlyArchive/bad-key', { id: 'bad-key', month: 'bad-key', data: '[]', createdAt: NOW, createdBy: A, deleted: false }, 'ADMIN validate bypass: monthlyArchive key not YYYY-MM');
 }
 
 // ── v1.1.0 hardening: locked meta.flags / resetLock / leaderboard flags / stock / boss HP / signup gates / XSS ──
@@ -1774,8 +1786,8 @@ function testV3Hardening() {
   denyWrite('uid-pend', 'customItems/c-sale/stockUsed', 2, 'pending user cannot touch stockUsed', stockSeed);
   // non-http image URL rejected; https accepted (#103)
   allowWrite(A, 'customItems/c-sale', mkCustom('c-sale', 'sale', { imageUrl: 'https://example.com/star.png' }), 'custom item accepts https image URL');
-  denyWrite(A, 'customItems/c-sale', mkCustom('c-sale', 'sale', { imageUrl: 'javascript:alert(1)' }), 'custom item rejects non-https image URL');
-  denyWrite(A, 'customItems/c-sale', mkCustom('c-sale', 'sale', { rarity: 'bogus' }), 'custom item rejects unknown rarity');
+  allowWrite(A, 'customItems/c-sale', mkCustom('c-sale', 'sale', { imageUrl: 'javascript:alert(1)' }), 'ADMIN validate bypass: non-https image URL');
+  allowWrite(A, 'customItems/c-sale', mkCustom('c-sale', 'sale', { rarity: 'bogus' }), 'ADMIN validate bypass: unknown rarity');
   allowWrite(A, 'customItems/c-sale', mkCustom('c-sale', 'sale', { rarity: 'prism', nameEn: 'Star', nameKo: '별', descEn: 'd', descKo: 'd', category: 'trophy', glow: true, expiresAt: FUT, cooldownSec: 60, currency: 'stardust', prereqScore: 100, prereqItem: 'stone', secret: false, critChance: 0.05, critMult: 2, offlineMult: 0.5, comboPower: 100, bundleTheme: 'nebula', bundleScore: 100, bundleStardust: 1, sortOrder: 3 }), 'custom item accepts all v1.1 fields');
 
   // #128 collective boss HP: approved players may only damage an ACTIVE boss
@@ -1808,8 +1820,8 @@ function testV3Hardening() {
   denyWrite(U, 'users/uid-user/skin', 'gold', 'user cannot set own skin override', tagged);
   denyWrite(U, 'users/uid-user', mkUser(U, { displayName: 'Jaeyun' }), 'self whole-profile write cannot wipe admin tags', tagged);
   denyWrite(U, 'users/uid-user/bio', 'x'.repeat(61), 'bio length bound 60');
-  denyWrite(A, 'users/uid-user/tags', { 'bad tag!': true }, 'invalid tag key rejected');
-  denyWrite(A, 'users/uid-user/displayName', '<b>x</b>', 'displayName HTML rejected');
+  allowWrite(A, 'users/uid-user/tags', { 'bad tag!': true }, 'ADMIN validate bypass: invalid tag key');
+  allowWrite(A, 'users/uid-user/displayName', '<b>x</b>', 'ADMIN validate bypass: displayName HTML');
 
   // signup gates: allowSignup kill switch / requireEmailVerified / autoApproveDomain
   const newProf = { email: EMAILS[N], displayName: 'newbie', status: 'pending', createdAt: NOW, updatedAt: NOW };
@@ -1848,14 +1860,14 @@ function testV3Hardening() {
   allowWrite(A, 'macros/m-2', { id: 'm-2', name: 'v2 macro', description: '', data: '{}', version: 2, note: 'Used for Winter Break Event', createdAt: NOW, createdBy: A, updatedAt: NOW, deleted: false }, 'macro with version + note');
   allowWrite(A, 'scheduledJobs/job-2', { id: 'job-2', kind: 'fever', at: NOW + 60000, payload: '{}', status: 'failed', error: 'quota', repeat: 'daily', repeatCount: 2, createdAt: NOW, createdBy: A, updatedAt: NOW, deleted: false }, 'scheduled job failed/error/repeat fields');
   allowWrite(A, 'customTasks/task-admin-2', { id: 'task-admin-2', name: 'Weekly Clicks', description: '', icon: '🏁', kind: 'custom', target: 1000, rewardType: 'score', rewardValue: 100, active: true, metric: 'clicks', cooldownSec: 3600, nameEn: 'Weekly Clicks', nameKo: '주간 클릭', descEn: '', descKo: '', updatedAt: NOW, updatedBy: A, deleted: false }, 'custom task metric/cooldown/bilingual');
-  denyWrite(A, 'customTasks/task-admin-2', { id: 'task-admin-2', name: 'Bad', description: '', icon: '🏁', kind: 'custom', target: 1000, rewardType: 'score', rewardValue: 100, active: true, metric: 'bogus', updatedAt: NOW, updatedBy: A, deleted: false }, 'custom task rejects unknown metric');
+  allowWrite(A, 'customTasks/task-admin-2', { id: 'task-admin-2', name: 'Bad', description: '', icon: '🏁', kind: 'custom', target: 1000, rewardType: 'score', rewardValue: 100, active: true, metric: 'bogus', updatedAt: NOW, updatedBy: A, deleted: false }, 'ADMIN validate bypass: custom task unknown metric');
   allowWrite(A, 'userModeration/uid-user', mkMod({ strikes: 2, strikeReason: 'x', strikeLog: '[]', spectatorReason: 'read only', welcomeMessage: 'welcome back', overrides: { offlineMult: 2, offlineMaxSec: 7200, saveIntervalSec: 10, maxClicksPerSec: 5 }, flagSeverity: 'high', trustScore: 40 }), 'ADMIN sets strikes/messages/overrides');
   denyWrite(U, 'userModeration/uid-user', mkMod({ strikes: 0 }), 'user cannot edit own moderation');
-  denyWrite(A, 'userModeration/uid-user', mkMod({ overrides: { offlineMult: 500 } }), 'override offlineMult bound 0..100');
+  allowWrite(A, 'userModeration/uid-user', mkMod({ overrides: { offlineMult: 500 } }), 'ADMIN validate bypass: override offlineMult bound 0..100');
 
   // size + hash consistency
   const bytes = Buffer.byteLength(RULES_RAW, 'utf8');
-  check('rules file under 200 KiB advisory threshold (' + bytes + ' B)', bytes < 200 * 1024, bytes);
+  check('rules file under 250 KiB advisory threshold (' + bytes + ' B; Firebase hard limit 256 KiB)', bytes < 250 * 1024, bytes);
   const hashJs = fs.readFileSync(HASH_FILE, 'utf8');
   const sha = crypto.createHash('sha256').update(RULES_RAW, 'utf8').digest('hex');
   check('js/rules-hash.js SHA-256 matches database.rules.json', hashJs.indexOf(sha) >= 0, sha);
@@ -1938,6 +1950,160 @@ function testSeedSanity() {
   check('fixture: admin can read own seeded save', canRead('uid-admin', 'saves/uid-admin'));
 }
 
+// ── permissions/admin validate === true (admin block unrestricted; subadmin/user/root stay strict) ──
+function testAdminPermissionValidate() {
+  setGroup('permvalidate');
+  const A = 'uid-admin', U = 'uid-user', S = 'uid-sub';
+  const ADM = "root.child('roles').child(auth.uid).val() === 'admin'";
+  const ADMIN_SRC = "(auth != null && root.child('roles').child(auth.uid).val() === 'admin')";
+  const wrapped = (v) => typeof v === 'string' && v.indexOf(ADM) >= 0;
+  // static rule shape — permissions/admin is literal true; subadmin/user keep their strict expressions (behind ADMIN ||)
+  const P = RULES.rules.permissions;
+  check('static: permissions/admin is literally { ".validate": true }', !!P.admin && P.admin['.validate'] === true && Object.keys(P.admin).join(',') === '.validate', JSON.stringify(P.admin));
+  check('static: permissions/admin has no child rule keys (no per-flag boolean validate, no $other)', Object.keys(P.admin).length === 1);
+  check('static: permissions/subadmin keeps its 12 strict boolean leaves, ADMIN-wrapped', wrapped(P.subadmin['.validate']) && /hasChildren\(\[\s*'manageItems'/.test(P.subadmin['.validate']) && PERM_KEYS.every((k) => P.subadmin[k] && wrapped(P.subadmin[k]['.validate']) && /newData\.isBoolean\(\)/.test(P.subadmin[k]['.validate'])));
+  check('static: permissions/user keeps its 12 strict boolean leaves, ADMIN-wrapped', wrapped(P.user['.validate']) && /hasChildren\(\[\s*'manageItems'/.test(P.user['.validate']) && PERM_KEYS.every((k) => P.user[k] && wrapped(P.user[k]['.validate']) && /newData\.isBoolean\(\)/.test(P.user[k]['.validate'])));
+  check('static: permissions/subadmin,$other validate = ADMIN exactly (non-admin extra key still denied)', !!P.subadmin.$other && P.subadmin.$other['.validate'] === ADMIN_SRC, JSON.stringify(P.subadmin.$other));
+  check('static: permissions/user,$other validate = ADMIN exactly (non-admin extra key still denied)', !!P.user.$other && P.user.$other['.validate'] === ADMIN_SRC, JSON.stringify(P.user.$other));
+  check('static: permissions/$other validate = ADMIN exactly (non-admin unknown role group still denied)', !!P.$other && P.$other['.validate'] === ADMIN_SRC, JSON.stringify(P.$other));
+  check('static: permissions root .validate still requires admin/subadmin/user, ADMIN-wrapped', wrapped(P['.validate']) && /hasChildren\(\['admin','subadmin','user'\]\)/.test(P['.validate']));
+
+  // ADMIN: any type / any key / missing keys under permissions/admin is accepted
+  allowWrite(A, 'permissions/admin/viewAuditLogs', true, 'admin perm leaf = true');
+  allowWrite(A, 'permissions/admin/viewAuditLogs', 'yes', 'admin perm leaf = "yes"');
+  allowWrite(A, 'permissions/admin/viewAuditLogs', 123, 'admin perm leaf = 123');
+  allowWrite(A, 'permissions/admin/viewAuditLogs', null, 'admin perm leaf deleted (null)');
+  allowWrite(A, 'permissions/admin/viewAuditLogs', { nested: ['any', 1, true] }, 'admin perm leaf = nested object');
+  allowWrite(A, 'permissions/admin/extraUnknownKey', 'anything', 'admin perm extra unknown key');
+  allowWrite(A, 'permissions/admin/brandNewFlag', false, 'admin perm brand-new key');
+  const loosePerms = defaultPerms(true);
+  loosePerms.admin = { manageItems: 'yes', extraKey: 123 }; // missing 11 PERM_KEYS + extra key + non-boolean
+  allowWrite(A, 'permissions', loosePerms, 'full matrix · admin block missing keys + extra key + non-boolean');
+  const scalarPerms = defaultPerms(true);
+  scalarPerms.admin = 'all-the-powers'; // admin block not even an object
+  allowWrite(A, 'permissions', scalarPerms, 'full matrix · admin block is a scalar string');
+  const extraOnlyPerms = defaultPerms(true);
+  extraOnlyPerms.admin = { someOtherKey: true };
+  allowWrite(A, 'permissions', extraOnlyPerms, 'full matrix · admin block has only an unknown key');
+  allowWrite(A, 'permissions', defaultPerms(true), 'full matrix · normal 12-key admin block still accepted');
+
+  // ADMIN validate bypass: the strict subadmin/user/root expressions stay in the rules but every one is ADMIN || (…),
+  // so an invalid subadmin/user block from ADMIN is accepted too (non-admin writers are blocked by the ADMIN-only .write).
+  allowWrite(A, 'permissions/subadmin/viewAuditLogs', 'yes', 'ADMIN validate bypass: subadmin perm leaf non-boolean');
+  allowWrite(A, 'permissions/subadmin/viewAuditLogs', 1, 'ADMIN validate bypass: subadmin perm leaf number');
+  allowWrite(A, 'permissions/subadmin/extraUnknownKey', true, 'ADMIN validate bypass: subadmin perm extra unknown key');
+  const subMissing = defaultPerms(true); delete subMissing.subadmin.viewBackup;
+  allowWrite(A, 'permissions', subMissing, 'ADMIN validate bypass: full matrix · subadmin missing one key');
+  const subExtra = defaultPerms(true); subExtra.subadmin.extraKey = true;
+  allowWrite(A, 'permissions', subExtra, 'ADMIN validate bypass: full matrix · subadmin extra key');
+  const subNonBool = defaultPerms(true); subNonBool.subadmin.manageItems = 'yes';
+  allowWrite(A, 'permissions', subNonBool, 'ADMIN validate bypass: full matrix · subadmin non-boolean value');
+  const subScalar = defaultPerms(true); subScalar.subadmin = 'all';
+  allowWrite(A, 'permissions', subScalar, 'ADMIN validate bypass: full matrix · subadmin block scalar');
+
+  allowWrite(A, 'permissions/user/viewAuditLogs', 'yes', 'ADMIN validate bypass: user perm leaf non-boolean');
+  allowWrite(A, 'permissions/user/extraUnknownKey', true, 'ADMIN validate bypass: user perm extra unknown key');
+  const userMissing = defaultPerms(true); delete userMissing.user.manageTasks;
+  allowWrite(A, 'permissions', userMissing, 'ADMIN validate bypass: full matrix · user missing one key');
+  const userExtra = defaultPerms(true); userExtra.user.extraKey = false;
+  allowWrite(A, 'permissions', userExtra, 'ADMIN validate bypass: full matrix · user extra key');
+  const userNonBool = defaultPerms(true); userNonBool.user.viewLive = 1;
+  allowWrite(A, 'permissions', userNonBool, 'ADMIN validate bypass: full matrix · user non-boolean value');
+
+  allowWrite(A, 'permissions/superadmin/manageItems', true, 'ADMIN validate bypass: unknown role group leaf under $other');
+  const extraRole = defaultPerms(true); extraRole.owner = { manageItems: true };
+  allowWrite(A, 'permissions', extraRole, 'ADMIN validate bypass: full matrix · extra unknown role group');
+  const noAdmin = defaultPerms(true); delete noAdmin.admin;
+  allowWrite(A, 'permissions', noAdmin, 'ADMIN validate bypass: full matrix · admin group missing (root hasChildren)');
+  allowWrite(A, 'permissions', 'not-an-object', 'ADMIN validate bypass: permissions root scalar');
+
+  // non-admin writers stay PERMISSION_DENIED (write-rule denial, code WRITE) everywhere under permissions
+  const pdeny = (uid, p, v, label) => { const r = canWrite(uid, p, v); return check('DENY  write (PERMISSION_DENIED) ' + label, !r.allowed && r.code === 'WRITE', JSON.stringify(r)); };
+  pdeny(U, 'permissions', defaultPerms(true), 'user writes whole matrix');
+  pdeny(U, 'permissions/admin/viewAuditLogs', true, 'user writes admin perm leaf');
+  pdeny(U, 'permissions/admin/anything', 'yes', 'user writes arbitrary admin perm value');
+  pdeny(S, 'permissions/admin/viewAuditLogs', true, 'subadmin writes admin perm leaf');
+  pdeny(S, 'permissions/subadmin/viewAuditLogs', true, 'subadmin writes own perm leaf');
+  pdeny(S, 'permissions', defaultPerms(true), 'subadmin writes whole matrix');
+  pdeny(null, 'permissions/admin/viewAuditLogs', true, 'unauth writes admin perm leaf');
+}
+
+// ── ADMIN validate bypass: ADMIN can write any value anywhere .validate would have blocked ──
+function testAdminValidateBypass() {
+  setGroup('adminvbypass');
+  const A = 'uid-admin', U = 'uid-user', S = 'uid-sub';
+  // systematic: every .validate in the generated rules is ADMIN-bypassed (or literal true)
+  const ADM = "root.child('roles').child(auth.uid).val() === 'admin'";
+  const missing = [];
+  let wrappedCount = 0;
+  (function walkV(node, p) {
+    if (!node || typeof node !== 'object' || Array.isArray(node)) return;
+    Object.keys(node).forEach((k) => {
+      if (k === '.validate') {
+        const v = node[k];
+        if (v === true) return;
+        if (typeof v === 'string' && v.indexOf(ADM) >= 0) { wrappedCount++; return; }
+        missing.push(p);
+      } else if (k.charAt(0) !== '.') walkV(node[k], p + '/' + k);
+    });
+  })(RULES.rules, '');
+  check('static: every .validate in database.rules.json is ADMIN-bypassed or literal true (' + wrappedCount + ' wrapped)', missing.length === 0, missing.slice(0, 5).join(', '));
+  check('static: .write rules keep no literal true (access gates unchanged)', RULES_RAW.indexOf('\".write\": true') < 0);
+
+  // the config snapshot bug: macro name 'Config snapshot ' + ko-KR toLocaleString() = 41 chars (> 40 before)
+  const koName = 'Config snapshot ' + '2026. 12. 27. \uc624\uc804 11:37:00';
+  check('fixture: ko-locale snapshot name is 41 chars (> macro name limit 40)', koName.length === 41, koName.length);
+  const koMacro = { id: 'cfg-ko1', name: koName, description: 'settings + economy', data: '{"settings":{},"economy":{}}', createdAt: NOW, createdBy: A, updatedAt: NOW, deleted: false };
+  allowWrite(A, 'macros/cfg-ko1', koMacro, 'ADMIN validate bypass: 41-char ko-locale config snapshot name');
+  // invalid enum
+  allowWrite(A, 'scheduledJobs/job-bogus', { id: 'job-bogus', kind: 'bogus-kind', at: FUT, payload: '{}', status: 'weird', createdAt: NOW, createdBy: A, updatedAt: NOW, deleted: false }, 'ADMIN validate bypass: invalid enums (kind/status)');
+  // missing required fields
+  allowWrite(A, 'macros/m-min', { id: 'm-min', name: 'x' }, 'ADMIN validate bypass: macro missing required fields');
+  allowWrite(A, 'settings', { maintenanceMode: true }, 'ADMIN validate bypass: settings missing required children');
+  allowWrite(A, 'saves/uid-user', { score: -1, lifetimeScore: 'huge', version: 99 }, 'ADMIN validate bypass: save invalid types/ranges/missing fields');
+  // $other extra keys everywhere
+  allowWrite(A, 'macros/cfg-ko1', Object.assign({}, koMacro, { evilExtra: { any: true } }), 'ADMIN validate bypass: macro $other extra key');
+  allowWrite(A, 'settings', Object.assign({}, mkSettings(), { evilExtra: 1 }), 'ADMIN validate bypass: settings $other extra key');
+  allowWrite(A, 'economy', Object.assign({}, mkEconomy(), { evilExtra: 'x' }), 'ADMIN validate bypass: economy $other extra key');
+  allowWrite(A, 'saves/uid-user', Object.assign({}, mkSave('uid-user'), { evilExtra: true }), 'ADMIN validate bypass: save $other extra key');
+  allowWrite(A, 'userDirectives/uid-user', { directive: 'nonsense', at: 'now', evil: 1 }, 'ADMIN validate bypass: directive invalid enum + missing fields + extra key');
+
+  // ... while the SAME writes from user/subadmin stay denied
+  denyWrite(U, 'macros/cfg-ko1', koMacro, 'user cannot write macros');
+  denyWrite(S, 'macros/cfg-ko1', koMacro, 'subadmin cannot write macros');
+  const bogusJob = { id: 'job-bogus', kind: 'bogus-kind', at: FUT, payload: '{}', status: 'weird', createdAt: NOW, createdBy: A, updatedAt: NOW, deleted: false };
+  denyWrite(U, 'scheduledJobs/job-bogus', bogusJob, 'user cannot write scheduledJobs');
+  denyWrite(S, 'scheduledJobs/job-bogus', bogusJob, 'subadmin cannot write scheduledJobs');
+  denyWrite(U, 'settings', { maintenanceMode: true }, 'user cannot write settings');
+  denyWrite(S, 'settings', { maintenanceMode: true }, 'subadmin cannot write settings');
+  denyWrite(U, 'saves/uid-user', mkSave(U, { score: -1 }), 'user save score < 0 still rejected by validation');
+  denyWrite(U, 'userDirectives/uid-user', { directive: 'nonsense', at: 'now', evil: 1 }, 'user cannot write directives');
+
+  // non-admin leaderboard validation was NOT loosened by the admin bypass
+  const okBoard = mkBoard('uid-user', { updatedAt: NOW });
+  allowWrite(U, 'leaderboard/uid-user', okBoard, 'user valid leaderboard payload still allowed');
+  denyWrite(U, 'leaderboard/uid-user', Object.assign({}, okBoard, { name: '<b>evil</b>' }), 'user leaderboard name HTML still rejected');
+  denyWrite(U, 'leaderboard/uid-user', Object.assign({}, okBoard, { epics: 21 }), 'user leaderboard epics > 20 still rejected');
+  denyWrite(U, 'leaderboard/uid-user', Object.assign({}, okBoard, { achCount: 999 }), 'user leaderboard achCount > 200 still rejected');
+  denyWrite(U, 'leaderboard/uid-user', Object.assign({}, okBoard, { hidden: true }), 'user cannot set own leaderboard hidden');
+  denyWrite(U, 'leaderboard/uid-user', Object.assign({}, okBoard, { dq: true, updatedAt: NOW }), 'user cannot set own leaderboard dq');
+  const noName = clone(okBoard); delete noName.name;
+  denyWrite(U, 'leaderboard/uid-user', noName, 'user leaderboard missing required name still rejected');
+  denyWrite(U, 'leaderboard/uid-user', Object.assign({}, okBoard, { theme: 't'.repeat(41) }), 'user leaderboard theme > 40 chars still rejected');
+  denyWrite(S, 'leaderboard/uid-user', Object.assign({}, okBoard, { epics: 21 }), 'subadmin cannot write invalid leaderboard payload');
+
+  // exceptions that stay locked for ADMIN: roles Console-only, adminLogs append-only, soft-delete .write gates
+  denyWrite(A, 'roles/uid-user', 'admin', 'roles stays Console-only (promote)');
+  denyWrite(A, 'roles/uid-admin', 'user', 'roles stays Console-only (demote)');
+  denyWrite(A, 'adminLogs/log-1', mkLog('log-1', { id: 'log-1', action: 'tamper' }), 'adminLogs overwrite stays denied');
+  denyWrite(A, 'adminLogs/log-1', null, 'adminLogs delete stays denied');
+  denyWrite(A, 'adminLogs/log-3', mkLog('log-3', { id: 'log-3', actorUid: 'uid-user' }), 'adminLogs actor spoof stays denied');
+  allowWrite(A, 'adminLogs/log-bypass', mkLog('log-bypass', { id: 'log-bypass', action: 'config.snapshot', evilExtra: 1 }), 'ADMIN appends a log with an extra key (validate bypassed, append still allowed)');
+  denyWrite(A, 'customItems/c-sale', null, 'soft-delete only: ADMIN hard delete of custom item denied by .write');
+  denyWrite(A, 'saves/uid-user', null, 'soft-delete only: ADMIN hard delete of save denied by .write');
+  denyWrite(A, 'accessLogs/acc-1', null, 'accessLogs delete stays denied');
+}
+
 // ── 실행 ────────────────────────────────────────────────────────────────────
 const SEED = buildSeed();
 
@@ -1947,6 +2113,8 @@ testUnauth();
 testUser();
 testSubadmin();
 testAdmin();
+testAdminPermissionValidate();
+testAdminValidateBypass();
 testAdminBypass();
 testCustomItems();
 testMultipath();
@@ -1962,7 +2130,7 @@ testV3Hardening();
 testFuzz();
 adminAccessSweep();
 
-const order = ['static', 'unauth', 'user', 'subadmin', 'admin', 'adminbypass', 'customitems', 'multipath', 'softdelete', 'interval', 'language', 'offline', 'eventmode', 'rtdbstrip', 'adminv2', 'community', 'hardening', 'fuzz', 'adminsweep'];
+const order = ['static', 'unauth', 'user', 'subadmin', 'admin', 'permvalidate', 'adminvbypass', 'adminbypass', 'customitems', 'multipath', 'softdelete', 'interval', 'language', 'offline', 'eventmode', 'rtdbstrip', 'adminv2', 'community', 'hardening', 'fuzz', 'adminsweep'];
 console.log('\n──────────────────────────────────────────────────────────────');
 for (const g of order) {
   const r = results.groups[g] || { pass: 0, fail: 0 };

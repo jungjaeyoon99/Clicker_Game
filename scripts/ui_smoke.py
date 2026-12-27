@@ -336,6 +336,14 @@ def no_errors(errs, label=""):
     return errs
 
 
+def page_toast_has(page, text):
+    """Toast present in the DOM (even if the stack currently collapses it behind "+N earlier")."""
+    try:
+        return bool(page.evaluate("(t) => Array.from(document.querySelectorAll('#toastRoot .toast')).some(function (e) { return (e.textContent || '').indexOf(t) >= 0; })", text))
+    except Exception:
+        return False
+
+
 def wait_until(fn, timeout=8.0, interval=0.25):
     end = time.time() + timeout
     while time.time() < end:
@@ -749,6 +757,273 @@ def scenario_mobile(browser, base, shots):
     shots.append(os.path.join(DOWNLOADS, "clicker-game-mobile.png"))
     no_denied(page, "mobile")
     no_errors(errs, "mobile")
+    ctx.close()
+
+
+def scenario_leaderboard(browser, base):
+    """Leaderboard end-to-end: sync → entry → ranked in modal; admin hidden/DQ/flagged, freeze,
+    zero lifetime score, group filter, polling mode and write PERMISSION_DENIED diagnostics."""
+    C.set_group("leaderboard")
+
+    def lb_entry(uid, **kw):
+        e = {"uid": uid, "name": uid.replace("uid-", "Player "), "score": 5000, "lifetimeScore": 5000,
+             "manualCPS": 12.5, "autoCPS": 40, "stardust": 42, "updatedAt": T0,
+             "hidden": False, "dq": False, "pinned": False, "flagged": False}
+        e.update(kw)
+        return e
+
+    # 1) normal sync: entry written, ranked in the board modal, local mirror + row highlight
+    ctx, _ = make_context(browser, build_seed(), base)
+    errs = []
+    page = new_page(ctx, "uid-user", errs, base + "/index.html")
+    page.wait_for_selector("#gameView:not(.hidden)", timeout=8000)
+    page.wait_for_timeout(300)
+    page.click("#btnSyncNow")
+    ok = wait_until(lambda: (mock_get(page, "leaderboard/uid-user") or {}).get("score", 0) >= 5000, 5)
+    C.check("leaderboard: sync writes leaderboard/{uid} for a normal Wave 2 user", ok, mock_get(page, "leaderboard/uid-user"))
+    page.click("#btnBoard")
+    page.wait_for_selector("#modalBody .boardRow", timeout=4000)
+    C.check("leaderboard: board modal lists me (row.me) after sync", page.locator("#modalBody .boardRow.me").count() >= 1, page.inner_text("#modalBody")[:300])
+    st0 = page.inner_text("#modalBody .stickyMe")
+    C.check("leaderboard: sticky my-rank shows my rank (not 'save once to join')", "#" in st0 and "save once to join" not in st0, st0)
+    page.click("#modalClose")
+    # Wave-2 edge values in state must not break the mirror (long theme, pbScore > lifetimeScore, < in profile name/bio)
+    page.evaluate("(() => { var s = Clicker.state; s.lifetimeScore = 123456; s.score = 123456; s.pbScore = 99999999; s.dailyStreak = 3; s.themes.equipped = 'x'.repeat(60); if (Clicker.G.profile) { Clicker.G.profile.displayName = 'Jaeyun <3'; Clicker.G.profile.bio = 'a <b> bio'; } return 0; })()")
+    page.click("#btnSyncNow")
+    ok2 = wait_until(lambda: (mock_get(page, "leaderboard/uid-user") or {}).get("lifetimeScore", 0) > 123000, 5)
+    lbv = mock_get(page, "leaderboard/uid-user") or {}
+    C.check("leaderboard: long theme / oversized pbScore / < in name+bio still sync (clamped to rule caps)", ok2 and len(lbv.get("theme", "")) <= 40 and lbv.get("pbScore", 1e99) <= lbv.get("lifetimeScore", 0) and "<" not in lbv.get("name", "<") and "<" not in lbv.get("bio", "<"), lbv)
+    no_denied(page, "leaderboard normal flow")
+    no_errors(errs, "leaderboard normal flow")
+    ctx.close()
+
+    # 2) admin-set hidden / dq / flagged: write is skipped (admin state respected), modal says why
+    for flag, needle in [("hidden", "hidden by an admin"), ("dq", "disqualified (DQ)"), ("flagged", "flagged for review")]:
+        seed = build_seed()
+        seed["leaderboard"]["uid-user"] = lb_entry("uid-user", **{flag: True})
+        ctx, _ = make_context(browser, seed, base)
+        errs = []
+        page = new_page(ctx, "uid-user", errs, base + "/index.html")
+        page.wait_for_selector("#gameView:not(.hidden)", timeout=8000)
+        page.wait_for_timeout(300)
+        page.click("#btnSyncNow")
+        page.wait_for_timeout(500)
+        after = mock_get(page, "leaderboard/uid-user") or {}
+        C.check("leaderboard: admin-set " + flag + " is preserved (player never clears it)", after.get(flag) is True, after)
+        page.click("#btnBoard")
+        page.wait_for_selector("#modalBody .stickyMe", timeout=4000)
+        st = page.inner_text("#modalBody .stickyMe")
+        C.check("leaderboard: modal explains admin-set " + flag + " (not 'save once to join')", needle in st and "save once to join" not in st, st)
+        C.check("leaderboard: no join button shown for admin-set " + flag, page.locator("#btnBoardJoin").count() == 0)
+        page.click("#modalClose")
+        no_denied(page, "leaderboard admin-set " + flag)
+        ctx.close()
+
+    # 3) freezeLeaderboards: no mirror write (rules) and modal says frozen
+    seed = build_seed()
+    seed["settings"]["freezeLeaderboards"] = True
+    ctx, _ = make_context(browser, seed, base)
+    errs = []
+    page = new_page(ctx, "uid-user", errs, base + "/index.html")
+    page.wait_for_selector("#gameView:not(.hidden)", timeout=8000)
+    page.wait_for_timeout(300)
+    page.click("#btnSyncNow")
+    page.wait_for_timeout(600)
+    C.check("leaderboard: freezeLeaderboards → save OK but no leaderboard write (no denial)", (mock_get(page, "saves/uid-user") or {}).get("lastSavedAt", 0) > NOW and mock_get(page, "leaderboard/uid-user") is None and len(denied(page)) == 0, denied(page)[:2])
+    page.click("#btnBoard")
+    page.wait_for_selector("#modalBody .stickyMe", timeout=4000)
+    st = page.inner_text("#modalBody .stickyMe")
+    C.check("leaderboard: frozen modal says leaderboards are frozen by an admin", "frozen by an admin" in st and "save once to join" not in st, st)
+    page.click("#modalClose")
+    ctx.close()
+
+    # 4) lifetimeScore 0 → not eligible yet, modal says so
+    ctx, _ = make_context(browser, build_seed(), base)
+    errs = []
+    page = new_page(ctx, "uid-user", errs, base + "/index.html")
+    page.wait_for_selector("#gameView:not(.hidden)", timeout=8000)
+    page.evaluate("(() => { var s = Clicker.state; s.owned = {}; s.customOwned = {}; s.stardustOwned = {}; s.lifetimeScore = 0; s.score = 0; s.totalManualClicks = 0; Clicker.refresh(); return 0; })()")
+    page.wait_for_timeout(200)
+    page.click("#btnSyncNow")
+    page.wait_for_timeout(500)
+    C.check("leaderboard: lifetimeScore 0 → no leaderboard entry written", mock_get(page, "leaderboard/uid-user") is None)
+    page.click("#btnBoard")
+    page.wait_for_selector("#modalBody .stickyMe", timeout=4000)
+    st = page.inner_text("#modalBody .stickyMe")
+    C.check("leaderboard: modal says lifetime score is 0", "lifetime score is 0" in st and "save once to join" not in st, st)
+    page.click("#modalClose")
+    ctx.close()
+
+    # 5) group filter hides me → explains + Show Everyone restores my row
+    seed = build_seed()
+    seed["leaderboard"]["uid-user"] = lb_entry("uid-user", group="class-1-2")
+    seed["leaderboard"]["uid-other"] = lb_entry("uid-other", name="Friend", score=4000, lifetimeScore=4000, group="class-1-1")
+    ctx, _ = make_context(browser, seed, base)
+    errs = []
+    page = new_page(ctx, "uid-user", errs, base + "/index.html")
+    page.wait_for_selector("#gameView:not(.hidden)", timeout=8000)
+    page.wait_for_timeout(400)
+    page.click("#btnBoard")
+    page.wait_for_selector("#boardGroups", timeout=4000)
+    page.click('#boardGroups [data-board-group="class-1-1"]')
+    page.wait_for_timeout(200)
+    st = page.inner_text("#modalBody .stickyMe")
+    C.check("leaderboard: group filter hiding me is explained (not 'save once to join')", "group filter" in st and "save once to join" not in st, st)
+    page.click('#modalBody .stickyMe [data-board-group="all"]')
+    page.wait_for_timeout(250)
+    C.check("leaderboard: Show Everyone brings my row back", page.locator("#modalBody .boardRow.me").count() >= 1)
+    page.click("#modalClose")
+    # sync keeps admin-set group
+    old_upd = (mock_get(page, "leaderboard/uid-user") or {}).get("updatedAt", 0)
+    page.click("#btnSyncNow")
+    okg = wait_until(lambda: (mock_get(page, "leaderboard/uid-user") or {}).get("updatedAt", 0) > max(T0, NOW - 1), 5)
+    C.check("leaderboard: admin-set group is preserved across a player sync", okg and (mock_get(page, "leaderboard/uid-user") or {}).get("group") == "class-1-2", mock_get(page, "leaderboard/uid-user"))
+    no_errors(errs, "leaderboard group filter")
+    ctx.close()
+
+    # 6) leaderboardPollingSec > 0 polling mode: sync still writes + the modal shows me immediately
+    seed = build_seed()
+    seed["settings"]["leaderboardPollingSec"] = 5
+    ctx, _ = make_context(browser, seed, base)
+    errs = []
+    page = new_page(ctx, "uid-user", errs, base + "/index.html")
+    page.wait_for_selector("#gameView:not(.hidden)", timeout=8000)
+    page.wait_for_timeout(300)
+    page.click("#btnSyncNow")
+    okp = wait_until(lambda: (mock_get(page, "leaderboard/uid-user") or {}).get("score", 0) >= 5000, 5)
+    C.check("leaderboard: polling mode (leaderboardPollingSec=5) still writes my entry", okp)
+    page.click("#btnBoard")
+    page.wait_for_selector("#modalBody .boardRow", timeout=4000)
+    C.check("leaderboard: polling mode modal shows me ranked right after sync (local mirror updated)", page.locator("#modalBody .boardRow.me").count() >= 1, page.inner_text("#modalBody .stickyMe"))
+    page.click("#modalClose")
+    ctx.close()
+
+    # 7) write PERMISSION_DENIED is surfaced (status + toast + modal), and 'Join leaderboard' retries & recovers
+    ctx, _ = make_context(browser, build_seed(), base)
+    errs = []
+    page = new_page(ctx, "uid-user", errs, base + "/index.html")
+    page.wait_for_selector("#gameView:not(.hidden)", timeout=8000)
+    page.wait_for_timeout(300)
+    page.evaluate("window.__mockForceDeny = [{ prefix: 'leaderboard/', times: 1, code: 'PERMISSION_DENIED' }]; 0")
+    page.click("#btnSyncNow")
+    okd = wait_until(lambda: "Leaderboard write failed (PERMISSION_DENIED)" in page.inner_text("#syncStatus"), 5)
+    C.check("leaderboard: PERMISSION_DENIED is surfaced in sync status (not swallowed)", okd, page.inner_text("#syncStatus"))
+    ok_toast = wait_until(lambda: "PERMISSION_DENIED" in (page.inner_text("#toastRoot") or ""), 2)
+    toast_txt = page.inner_text("#toastRoot") if page.locator("#toastRoot").count() else ""
+    C.check("leaderboard: PERMISSION_DENIED raises an error toast", ok_toast, toast_txt[:200])
+    page.click("#btnBoard")
+    page.wait_for_selector("#modalBody .stickyMe", timeout=4000)
+    st = page.inner_text("#modalBody .stickyMe")
+    C.check("leaderboard: modal explains PERMISSION_DENIED and offers Join leaderboard", "PERMISSION_DENIED" in st and page.locator("#btnBoardJoin").count() == 1, st)
+    page.click("#btnBoardJoin")
+    okj = wait_until(lambda: (mock_get(page, "leaderboard/uid-user") or {}).get("score", 0) >= 5000, 5)
+    C.check("leaderboard: 'Sync now / Join leaderboard' retries and writes my entry", okj, mock_get(page, "leaderboard/uid-user"))
+    page.wait_for_timeout(300)
+    C.check("leaderboard: after Join, modal shows me ranked", page.locator("#modalBody .boardRow.me").count() >= 1, page.inner_text("#modalBody .stickyMe"))
+    page.click("#modalClose")
+    no_errors(errs, "leaderboard denied flow")
+    ctx.close()
+
+
+def scenario_bulk2(browser, base):
+    """Bulk Ops 2.0: 👤 Specific users target (search + checkbox picker, picked survives re-render) and
+    real-time delivery to an open player page (saves/{uid}/updatedAt bump → live adoption, inbox message
+    toast live, CSV score bump live, unpicked users untouched)."""
+    C.set_group("bulk2")
+    ctx, _ = make_context(browser, build_seed(), base, bridge=True)
+    e1, e2 = [], []
+    game = new_page(ctx, "uid-user", e1, base + "/index.html")
+    game.wait_for_selector("#gameView:not(.hidden)", timeout=8000)
+    game.wait_for_timeout(450)
+    admin = new_page(ctx, "uid-admin", e2, base + "/admin/index.html")
+    admin.wait_for_selector("#adminApp:not(.hidden)", timeout=8000)
+    admin.wait_for_timeout(300)
+
+    admin.click('#groupTabs [data-group="wave2"]'); admin.wait_for_timeout(110)
+    admin.click('#subTabs [data-sub="w2bulk"]'); admin.wait_for_timeout(150)
+    C.check("bulk2: scope select offers 👤 Specific users", admin.locator('#w2BulkScope option[value="users"]').count() == 1)
+
+    # switch scope to users via quick button → picker appears
+    admin.click('[data-w2="bulk-scope"][data-scope="users"]'); admin.wait_for_timeout(150)
+    C.check("bulk2: Specific users scope shows the searchable picker", admin.input_value("#w2BulkScope") == "users" and admin.locator("#w2BulkPicker").count() == 1 and admin.locator("[data-w2-bulkpick]").count() >= 2, admin.locator("[data-w2-bulkpick]").count())
+    # search narrows the list
+    admin.fill("#w2BulkPickSearch", "Friend")
+    wait_until(lambda: admin.locator("[data-w2-bulkpick]").count() == 1, 4, 0.1)
+    admin.wait_for_timeout(250)
+    C.check("bulk2: picker search filters by name/email/uid (Friend → 1)", admin.locator("[data-w2-bulkpick]").count() == 1 and admin.locator('[data-w2-bulkpick="uid-other"]').count() == 1, admin.locator("[data-w2-bulkpick]").count())
+    admin.fill("#w2BulkPickSearch", "")
+    wait_until(lambda: admin.locator("[data-w2-bulkpick]").count() > 1, 4, 0.1)
+    admin.wait_for_timeout(200)
+    # Preview with none picked → clear warning toast, no plan, Apply stays disabled
+    admin.click('[data-w2="bulk-preview"]'); admin.wait_for_timeout(150)
+    C.check("bulk2: Preview with no user picked warns clearly", "pick at least one user" in admin.inner_text("#adminToastRoot") and admin.locator("#w2BulkApply").is_disabled(), admin.inner_text("#adminToastRoot")[:120])
+    # select all shown only picks the filtered match, then clear
+    admin.fill("#w2BulkPickSearch", "uid-other")
+    wait_until(lambda: admin.locator("[data-w2-bulkpick]").count() == 1, 4, 0.1)
+    admin.wait_for_timeout(200)
+    admin.click('[data-w2="bulk-pick-all"]'); admin.wait_for_timeout(150)
+    C.check("bulk2: Select all shown picks only the filtered match (1 picked)", "1 picked" in admin.inner_text("#w2BulkPickCount"), admin.inner_text("#w2BulkPickCount"))
+    admin.click('[data-w2="bulk-pick-clear"]'); admin.wait_for_timeout(150)
+    C.check("bulk2: Clear resets the picked set", "0 picked" in admin.inner_text("#w2BulkPickCount"), admin.inner_text("#w2BulkPickCount"))
+    admin.fill("#w2BulkPickSearch", "")
+    wait_until(lambda: admin.locator("[data-w2-bulkpick]").count() > 1, 4, 0.1)
+    admin.wait_for_timeout(200)
+    # pick exactly 2: uid-user + uid-other
+    admin.check('[data-w2-bulkpick="uid-user"]')
+    admin.check('[data-w2-bulkpick="uid-other"]')
+    admin.wait_for_timeout(150)
+    C.check("bulk2: live count pills update to 2 picked / 2 users selected", "2 picked" in admin.inner_text("#w2BulkPickCount") and "2 users" in admin.inner_text("#w2BulkCountPill"), admin.inner_text("#w2BulkPickCount") + " | " + admin.inner_text("#w2BulkCountPill"))
+    # re-render keeps the picked set
+    admin.click('#subTabs [data-sub="w2accounts"]'); admin.wait_for_timeout(120)
+    admin.click('#subTabs [data-sub="w2bulk"]'); admin.wait_for_timeout(120)
+    C.check("bulk2: picked users survive re-render", admin.is_checked('[data-w2-bulkpick="uid-user"]') and admin.is_checked('[data-w2-bulkpick="uid-other"]'))
+
+    admin_before = mock_get(admin, "saves/uid-admin") or {}
+    admin_upd_before = admin_before.get("updatedAt")
+
+    # op: personal multiplier (manual ×3) on the 2 picked users → preview shows picked rows → apply
+    admin.select_option("#w2BulkOp", "mult"); admin.wait_for_timeout(120)
+    admin.select_option("#w2BulkMultKind", "manual")
+    admin.fill("#w2BulkMultVal", "3")
+    admin.click('[data-w2="bulk-preview"]'); admin.wait_for_timeout(150)
+    dry = admin.inner_text("#w2DryRun")
+    C.check("bulk2: dry-run preview shows 2 target users and both picked rows", "2 target users" in dry and "Jaeyun" in dry and "Friend" in dry and "uid-sub" not in dry, dry[:200])
+    upd_before = mock_get(admin, "saves/uid-user/updatedAt")
+    admin.click("#w2BulkApply"); admin.wait_for_timeout(110); admin.click("#w2ConfirmOk"); admin.wait_for_timeout(200)
+    C.check("bulk2: Specific users mult applied to exactly uid-user + uid-other", mock_get(admin, "saves/uid-user/personalManualMult") == 3 and mock_get(admin, "saves/uid-other/personalManualMult") == 3, [mock_get(admin, "saves/uid-user/personalManualMult"), mock_get(admin, "saves/uid-other/personalManualMult")])
+    C.check("bulk2: unpicked users untouched (uid-admin save updatedAt unchanged, no uid-sub save created)", mock_get(admin, "saves/uid-admin/personalManualMult") == 1 and (mock_get(admin, "saves/uid-admin") or {}).get("updatedAt") == admin_upd_before and mock_get(admin, "saves/uid-sub") is None, [admin_upd_before, (mock_get(admin, "saves/uid-admin") or {}).get("updatedAt"), mock_get(admin, "saves/uid-admin/personalManualMult"), mock_get(admin, "saves/uid-sub")])
+    C.check("bulk2: saves/uid-user/updatedAt bumped above the previous value", (mock_get(admin, "saves/uid-user/updatedAt") or 0) > (upd_before or 0) + 500, [upd_before, mock_get(admin, "saves/uid-user/updatedAt")])
+    C.check("bulk2: bulk op audit log unchanged (w2.bulk.mult)", any((l or {}).get("action") == "w2.bulk.mult" for l in (mock_get(admin, "adminLogs") or {}).values()))
+
+    # LIVE: the open player page adopts the bumped save without reload
+    ok_live = wait_until(lambda: abs((game.evaluate("Clicker.state.personalManualMult") or 0) - 3) < 1e-9, 6)
+    C.check("bulk2: open player page adopts the bulk multiplier LIVE (no reload)", ok_live, game.evaluate("Clicker.state.personalManualMult"))
+    ok_ct = wait_until(lambda: page_toast_has(game, "newer cloud save"), 8)
+    C.check("bulk2: player page shows the newer-cloud-save toast", ok_ct, game.inner_text("#toastRoot")[:160])
+
+    # op: inbox message → delivered live to the open page (toast + inbox), unpicked user untouched
+    admin.select_option("#w2BulkOp", "message"); admin.wait_for_timeout(120)
+    admin.fill("#w2BulkMsgTitle", "Specific hello"); admin.fill("#w2BulkMsg", "Only for the picked users")
+    admin.click('[data-w2="bulk-preview"]'); admin.wait_for_timeout(150)
+    admin.click("#w2BulkApply"); admin.wait_for_timeout(110); admin.click("#w2ConfirmOk"); admin.wait_for_timeout(250)
+    ok_msg = wait_until(lambda: any((m or {}).get("title") == "Specific hello" for m in (mock_get(admin, "inbox/uid-user") or {}).values()), 4)
+    C.check("bulk2: inbox message delivered to picked uid-user + uid-other only", ok_msg and any((m or {}).get("title") == "Specific hello" for m in (mock_get(admin, "inbox/uid-other") or {}).values()) and mock_get(admin, "inbox/uid-admin") is None and mock_get(admin, "inbox/uid-sub") is None)
+    ok_inbox = wait_until(lambda: "Specific hello" in str(game.evaluate("JSON.stringify(Clicker.G.inbox || {})")) and game.evaluate("(() => { var b = document.getElementById('inboxBadge'); return !!(b && !b.classList.contains('hidden') && Number(b.textContent) >= 1); })()"), 6)
+    ok_toast = wait_until(lambda: page_toast_has(game, "New message from admin"), 1.2)
+    C.check("bulk2: open player page gets the inbox message LIVE (inbox list + unread badge)", ok_inbox, [ok_inbox, ok_toast, list((game.evaluate("Clicker.G.inbox") or {}).keys()), game.evaluate("(document.getElementById('inboxBadge') || {}).textContent || ''")])
+
+    # CSV score import also bumps updatedAt → live adoption on the open player page
+    before_score = game.evaluate("Clicker.state.score")
+    admin.select_option("#w2CsvKind", "score")
+    admin.fill("#w2CsvInput", "uid-user,5000")
+    admin.click('[data-w2="csv-preview"]'); admin.wait_for_timeout(150)
+    admin.click("#w2CsvApply"); admin.wait_for_timeout(110); admin.click("#w2ConfirmOk"); admin.wait_for_timeout(200)
+    C.check("bulk2: CSV score import grants +5000 to uid-user", (mock_get(admin, "saves/uid-user/score") or 0) >= 6000, mock_get(admin, "saves/uid-user/score"))
+    ok_csv = wait_until(lambda: game.evaluate("Clicker.state.score") > before_score + 1000, 6)
+    C.check("bulk2: open player page adopts the CSV score grant LIVE", ok_csv, [before_score, game.evaluate("Clicker.state.score")])
+
+    C.check("bulk2: bulk ops raised 0 PERMISSION_DENIED (admin page)", len(no_denied(admin, "bulk2 admin")) == 0)
+    no_errors(e2, "bulk2 admin")
     ctx.close()
 
 
@@ -1171,16 +1446,24 @@ def scenario_admin(browser, base, shots):
     bk = page.input_value("#backupOut")
     C.check("sanitized backup JSON generated", "CLICKER_ADMIN_BACKUP" in bk and "eventStartUtc" in bk)
     C.check("backup does not include raw user emails", "user@clicker.test" not in bk)
+    # ko-KR locale timestamp: '2026. 12. 27. 오전 11:37:00' (25 chars) → 'Config snapshot ' + it = 41 chars.
+    # That used to exceed the macro name validate (max 40) → PERMISSION_DENIED. The snapshot must now save
+    # with a locale-independent name ≤ 40 chars.
+    page.evaluate("() => { window.__origTLocale = Date.prototype.toLocaleString; Date.prototype.toLocaleString = function () { return '2026. 12. 27. 오전 11:37:00'; }; }")
     page.click("#btnSaveConfigSnapshot")
     page.wait_for_timeout(288)
     cfg = [m for m in (mock_get(page, "macros") or {}).values() if str(m.get("id", "")).startswith("cfg-")]
-    C.check("config snapshot saved as macro cfg-*", len(cfg) == 1)
+    C.check("config snapshot saved as macro cfg-* with ko-style long toLocaleString (PERMISSION_DENIED fixed)", len(cfg) == 1, cfg)
+    C.check("config snapshot name is locale-independent and <= 40 chars", bool(cfg) and str(cfg[0].get("name", "")).startswith("Config snapshot ") and len(str(cfg[0].get("name", ""))) <= 40, cfg[0].get("name") if cfg else None)
+    page.evaluate("() => { Date.prototype.toLocaleString = window.__origTLocale; }")
     # change interval then restore snapshot (threshold: snapshot had saveIntervalSec=20)
     mock_update(page, "settings/saveIntervalSec", 99)
     page.wait_for_timeout(432)
     wait_until(lambda: page.locator("#restoreConfigSelect option").count() >= 2, 5)
     page.click('#subTabs [data-sub="backup"]') if page.locator('#subTabs [data-sub="backup"]').count() == 0 else None
     page.wait_for_timeout(300)
+    opt_texts = page.locator("#restoreConfigSelect option").all_inner_texts()
+    C.check("config snapshot appears in the restore list with its name", any("Config snapshot" in tx for tx in opt_texts), opt_texts)
     sel_val = page.locator("#restoreConfigSelect option").nth(1).get_attribute("value")
     page.select_option("#restoreConfigSelect", sel_val)
     page.click("#btnRestoreConfig")
@@ -2581,6 +2864,118 @@ def scenario_wave2_game(browser, base, shots):
     ctx3.close()
 
 
+def scenario_wave2_ux(browser, base, shots):
+    """Wave 2 usability: 🌊 Wave 2 entry points (HUD chip + toolbar button), tab/section descriptions,
+    global quick-find across all tabs (Go → jump + ▶ Run), on/off state labels, toast feedback,
+    mobile 390x844 tap targets + no overflow (hub screenshot)."""
+    C.set_group("wave2-ux")
+    ctx, _ = make_context(browser, build_seed(), base)
+    errs = []
+    page = new_page(ctx, "uid-user", errs, base + "/index.html")
+    page.wait_for_selector("#gameView:not(.hidden)", timeout=12000)
+    page.wait_for_timeout(500)
+
+    # ── entry points ────────────────────────────────────────────────────────
+    C.check("ux: 🌊 Wave 2 Hub chip visible in the HUD bar", page.is_visible("#w2BarHubBtn") and "Wave 2" in page.inner_text("#w2BarHubBtn"), page.inner_text("#w2BarHubBtn") if page.locator("#w2BarHubBtn").count() else "missing")
+    C.check("ux: toolbar Wave 2 button labeled 🌊 Wave 2", page.locator("#w2BtnHub").count() == 1 and "🌊" in page.inner_text("#w2BtnHub") and "Wave 2" in page.inner_text("#w2BtnHub"), page.inner_text("#w2BtnHub"))
+    page.click("#w2BarHubBtn"); page.wait_for_timeout(200)
+    C.check("ux: HUD chip opens the Wave 2 Hub in one tap", page.locator("#w2HubBody").count() == 1 and "Wave 2" in page.inner_text("#modalTitle"), page.inner_text("#modalTitle"))
+    C.check("ux: active tab shows a one-line description", len(page.inner_text("#w2HubTabDesc").strip()) > 10, page.inner_text("#w2HubTabDesc"))
+    page.click('[data-w2g="tab"][data-tab="cosmetics"]'); page.wait_for_timeout(150)
+    C.check("ux: cosmetics tab describes every section (6+ .w2Desc lines)", page.locator("#w2HubBody .w2Desc").count() >= 6, page.locator("#w2HubBody .w2Desc").count())
+
+    # ── global quick-find across tabs ───────────────────────────────────────
+    page.fill("#w2HubSearch", "speedrun"); page.wait_for_timeout(250)
+    C.check("ux: quick-find finds a tool on ANOTHER tab (speedrun from Cosmetics)", page.locator('#w2HubResults [data-w2tool="speedrun"]').count() == 1, page.inner_text("#w2HubResults")[:120])
+    page.click('#w2HubResults [data-w2tool="speedrun"] [data-w2g="hub-jump"]'); page.wait_for_timeout(300)
+    C.check("ux: 'Go →' jumps to the tool's tab + section", page.locator('#w2HubBody [data-w2sec="actions"]').count() == 1 and "Tools" in page.inner_text("#w2HubBody .w2HubTabs button.active"), page.inner_text("#w2HubBody .w2HubTabs button.active"))
+
+    # every registry tool is findable and its Go → shows the right tab/section
+    tools = page.evaluate("ClickerW2.tools().map(function (t) { return { id: t.id, tab: t.tab, sec: t.sec, act: t.act || '' }; })")
+    C.check("ux: tool registry lists >= 25 Wave 2 tools", len(tools) >= 25, len(tools))
+    missing_find = []
+    for t in tools:
+        page.fill("#w2HubSearch", t["id"]); page.wait_for_timeout(25)
+        if page.locator('#w2HubResults [data-w2tool="' + t["id"] + '"]').count() != 1:
+            missing_find.append(t["id"])
+    C.check("ux: every Wave 2 tool is found by the quick-find box (" + str(len(tools)) + " tools)", len(missing_find) == 0, missing_find[:5])
+    jump_fail = []
+    for t in tools:
+        page.fill("#w2HubSearch", t["id"]); page.wait_for_timeout(25)
+        btn = page.locator('#w2HubResults [data-w2tool="' + t["id"] + '"] [data-w2g="hub-jump"]')
+        if btn.count() != 1:
+            jump_fail.append(t["id"] + ":no-jump"); continue
+        btn.click(); page.wait_for_timeout(90)
+        if page.locator('#w2HubBody [data-w2sec="' + t["sec"] + '"]').count() != 1:
+            jump_fail.append(t["id"] + ":" + t["sec"])
+    C.check("ux: every tool's Go → opens its tab and shows its section", len(jump_fail) == 0, jump_fail[:5])
+
+    # ── ▶ Run buttons produce visible feedback (toast / modal / state change) ──
+    def snap():
+        return page.evaluate("JSON.stringify([document.getElementById('modalTitle') ? document.getElementById('modalTitle').textContent : '', document.getElementById('toastRoot').textContent, document.body.className, ClickerW2.P.freezeArmed, ClickerW2.P.eraBookmark, ClickerW2.P.rotOn, document.querySelectorAll('.w2Crate').length, document.querySelectorAll('.w2Reaction').length, (document.getElementById('w2SelfOut') || {}).textContent || '', ClickerW2.P.skin, document.getElementById('w2HubBody') ? document.getElementById('w2HubBody').textContent.slice(0, 80) : ''])")
+    run_ids = ["speedrun", "glossary", "freeze", "bookmark", "rotation", "selftest", "diag", "clean", "showcase", "play-crate", "play-reaction"]
+    run_fail = []
+    for rid in run_ids:
+        if page.locator("#w2HubBody").count() == 0:
+            page.evaluate("ClickerW2.openHub('tools')"); page.wait_for_timeout(120)
+        page.fill("#w2HubSearch", rid); page.wait_for_timeout(40)
+        rb = page.locator('#w2HubResults [data-w2tool="' + rid + '"] [data-w2g="hub-run"]')
+        if rb.count() != 1:
+            run_fail.append(rid + ":no-run-btn"); page.evaluate("ClickerW2.openHub('tools')"); continue
+        before = snap()
+        rb.click(); page.wait_for_timeout(260)
+        after = snap()
+        if before == after:
+            run_fail.append(rid + ":no-feedback")
+        # clean up per tool so the next Run starts from a known state
+        if rid in ("speedrun", "glossary"):
+            if page.locator("#modalClose").count(): page.click("#modalClose")
+            page.wait_for_timeout(80)
+        elif rid == "clean":
+            page.evaluate("Clicker.G.cleanMode = false; document.body.classList.remove('clean-mode'); 0")
+        elif rid == "showcase":
+            page.click("#w2ShowExit"); page.wait_for_timeout(120)
+        elif rid == "play-crate":
+            if page.locator(".w2Crate").count(): page.locator(".w2Crate").first.evaluate("el => el.click()"); page.wait_for_timeout(120)
+        elif rid == "play-reaction":
+            if page.locator(".w2Reaction").count(): page.locator(".w2Reaction").first.evaluate("el => el.click()"); page.wait_for_timeout(120)
+    C.check("ux: ▶ Run produces visible feedback for every runnable tool (" + str(len(run_ids)) + " tools)", len(run_fail) == 0, run_fail[:6])
+
+    # on/off state labels on one-tap toggles
+    if page.locator("#w2HubBody").count() == 0:
+        page.evaluate("ClickerW2.openHub('tools')"); page.wait_for_timeout(150)
+    page.evaluate("(() => { var i = document.getElementById('w2HubSearch'); if (i) { i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); } })()")
+    page.fill("#w2HubSearch", ""); page.wait_for_timeout(150)
+    C.check("ux: clean screenshot button shows its state label (OFF)", "OFF" in page.inner_text('[data-w2g="clean-toggle"]') or "ON" in page.inner_text('[data-w2g="clean-toggle"]'), page.inner_text('[data-w2g="clean-toggle"]'))
+    page.click('[data-w2g="clean-toggle"]'); page.wait_for_timeout(200)
+    C.check("ux: clean screenshot mode toggles on with a toast", "clean-mode" in page.evaluate("document.body.className") and "Clean frame on" in page.inner_text("#toastRoot"), page.inner_text("#toastRoot")[:120])
+    page.evaluate("Clicker.G.cleanMode = false; document.body.classList.remove('clean-mode'); 0")
+    no_denied(page, "wave2 ux")
+    no_errors(errs, "wave2 ux")
+    ctx.close()
+
+    # ── mobile 390x844: new entry point, hub tap targets, no overflow + screenshot ──
+    ctx3, _ = make_context(browser, build_seed(), base, viewport={"width": 390, "height": 844})
+    errs3 = []
+    mp = new_page(ctx3, "uid-user", errs3, base + "/index.html")
+    mp.wait_for_selector("#gameView:not(.hidden)", timeout=12000); mp.wait_for_timeout(500)
+    C.check("ux mobile: 🌊 Wave 2 HUD chip visible", mp.is_visible("#w2BarHubBtn") and mp.locator("#w2BarHubBtn").bounding_box()["height"] >= 36, mp.locator("#w2BarHubBtn").bounding_box() if mp.locator("#w2BarHubBtn").count() else None)
+    C.check("ux mobile: no horizontal overflow with the new chip", mp.evaluate("document.documentElement.scrollWidth") <= 392, mp.evaluate("document.documentElement.scrollWidth"))
+    mp.click("#w2BarHubBtn"); mp.wait_for_timeout(300)
+    C.check("ux mobile: hub opens from the chip", mp.locator("#w2HubBody").count() == 1)
+    tab_h = mp.evaluate("(() => { var b = document.querySelector('#w2HubBody .w2HubTabs button'); return b ? Math.round(b.getBoundingClientRect().height) : 0; })()")
+    C.check("ux mobile: hub tabs have 40px+ tap targets", tab_h >= 40, tab_h)
+    C.check("ux mobile: hub has no horizontal overflow", mp.evaluate("document.documentElement.scrollWidth") <= 392, mp.evaluate("document.documentElement.scrollWidth"))
+    mp.fill("#w2HubSearch", "crate"); mp.wait_for_timeout(250)
+    C.check("ux mobile: quick-find works on mobile (crate found)", mp.locator('#w2HubResults [data-w2tool="play-crate"]').count() == 1)
+    mp.fill("#w2HubSearch", ""); mp.wait_for_timeout(200)
+    mp.screenshot(path=os.path.join(DOWNLOADS, "clicker-wave2-hub-mobile.png"))
+    shots.append(os.path.join(DOWNLOADS, "clicker-wave2-hub-mobile.png"))
+    C.check("ux mobile: 0 horizontal overflow after closing screenshot", mp.evaluate("document.documentElement.scrollWidth") <= 392, mp.evaluate("document.documentElement.scrollWidth"))
+    no_errors(errs3, "wave2 ux mobile")
+    ctx3.close()
+
+
 def scenario_wave2_admin(browser, base, shots):
     """Wave 2 Admin Power Pack: new ⚡ Wave 2 group (4 sub-tabs), bulk dry-run + apply,
     tag chip targeting, CSV import preview/apply, accounts 2.0 (columns, sticky col, copy UID,
@@ -3090,6 +3485,8 @@ def main():
                          ("gate", lambda: scenario_pending_and_banned(browser, base)),
                          ("user", lambda: scenario_user(browser, base, shots)),
                          ("mobile", lambda: scenario_mobile(browser, base, shots)),
+                         ("leaderboard", lambda: scenario_leaderboard(browser, base)),
+                         ("bulk2", lambda: scenario_bulk2(browser, base)),
                          ("admin", lambda: scenario_admin(browser, base, shots)),
                          ("admin-extra", lambda: scenario_admin_extra(browser, base, shots)),
                          ("game-rules", lambda: scenario_game_rules(browser, base)),
@@ -3103,6 +3500,7 @@ def main():
                          ("ui-crawl", lambda: scenario_ui_crawl(browser, base)),
                          ("cps-test", lambda: scenario_cps_test(browser, base)),
                          ("wave2-game", lambda: scenario_wave2_game(browser, base, shots)),
+                         ("wave2-ux", lambda: scenario_wave2_ux(browser, base, shots)),
                          ("wave2-admin", lambda: scenario_wave2_admin(browser, base, shots))]:
             if only and name not in only:
                 continue

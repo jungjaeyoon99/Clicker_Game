@@ -158,6 +158,7 @@
       if (!$('w2Bar')) {
         var bar = document.createElement('div'); bar.id = 'w2Bar'; bar.className = 'w2Bar';
         bar.innerHTML =
+          '<button type="button" class="w2Chip w2BarHub" id="w2BarHubBtn" data-w2g="open-hub" title="' + tr('Open the Wave 2 Hub — skins, events, tools', '웨이브 2 허브 열기 — 스킨, 이벤트, 도구') + '">🌊 ' + tr('Wave 2 Hub', '웨이브 2 허브') + '</button>' +
           '<button type="button" class="w2Chip" id="w2EventChip" data-w2g="open-hub" data-tab="events" title="Seasonal event">' + tr('🎉 Event: None', '🎉 이벤트: 없음') + '</button>' +
           '<span class="w2Chip" id="w2ComboChip" title="Combo tier">🔥 ' + tr('Combo ×1.00', '콤보 ×1.00') + '</span>' +
           '<span class="w2Chip" id="w2CapChip" title="Keycap wear tier">⌨️ ' + tr('Keycap: Bronze', '키캡: 브론즈') + '</span>' +
@@ -175,7 +176,9 @@
       if (!$('w2BtnHub')) {
         var tb = $('toolRow'); if (tb) {
           var btn = document.createElement('button'); btn.type = 'button'; btn.id = 'w2BtnHub'; btn.className = 'toolBtn';
-          btn.innerHTML = '🌟 <span>Wave 2</span> <span id="w2UnreadDot" class="dotBadge"></span>';
+          btn.title = tr('Open the Wave 2 Hub — skins, events, tools & settings', '웨이브 2 허브 열기 — 스킨, 이벤트, 도구, 설정');
+          btn.setAttribute('aria-label', tr('Open the Wave 2 Hub', '웨이브 2 허브 열기'));
+          btn.innerHTML = '🌊 <span>Wave 2</span> <span id="w2UnreadDot" class="dotBadge"></span>';
           tb.appendChild(btn);
         }
       }
@@ -756,9 +759,19 @@
   /* ══════════════════════════════════════════════════════════════════════
      WAVE 2 HUB MODAL (#161–#162, #179–#183, #243, #275)
      ══════════════════════════════════════════════════════════════════════ */
-  function sec(id, title, inner) {
+  function sec(id, title, inner, desc) {
     var collapsed = !!(P.hubCollapsed && P.hubCollapsed[id]);
-    return '<div class="w2HubSec' + (collapsed ? ' w2Collapsed' : '') + '" data-w2sec="' + esc(id) + '"><h4 data-w2g="sec-toggle" data-sec="' + esc(id) + '" role="button" tabindex="0">' + (collapsed ? '▸ ' : '▾ ') + title + '</h4><div class="w2SecBody">' + inner + '</div></div>';
+    return '<div class="w2HubSec' + (collapsed ? ' w2Collapsed' : '') + '" data-w2sec="' + esc(id) + '"><h4 data-w2g="sec-toggle" data-sec="' + esc(id) + '" role="button" tabindex="0">' + (collapsed ? '▸ ' : '▾ ') + title + '</h4>' + (desc ? '<p class="w2Desc">' + desc + '</p>' : '') + '<div class="w2SecBody">' + inner + '</div></div>';
+  }
+  function hubTabDescHtml(tab) {
+    var d = {
+      events: tr('Seasonal event status — set by your admin. See the bonus and collect tokens.', '계절 이벤트 현황 — 관리자가 설정합니다. 보너스 확인과 토큰 모으기.'),
+      cosmetics: tr('Spacebar skins, keycap tier, combo tiers, era sky, theme rotation and accent hue.', '스페이스바 스킨, 키캡 등급, 콤보 등급, 시대 하늘, 테마 순환, 강조 색조.'),
+      tools: tr('Play now (crates, reactions, showcase) plus mini-challenges, streak freeze, bookmark, rhythm, rival, backup and test tools.', '지금 해보기(상자, 반응, 쇼케이스)와 미니 챌린지, 연속 출석 보호, 북마크, 리듬, 라이벌, 백업·테스트 도구.'),
+      settings: tr('Display & accessibility, input & audio, and preferences backup.', '화면·접근성, 입력·오디오, 설정 백업.'),
+      about: tr('What Wave 2 includes and the full feature list.', '웨이브 2 구성과 전체 기능 목록.')
+    };
+    return '<p class="w2Desc w2TabDesc" id="w2HubTabDesc">' + (d[tab] || '') + '</p>';
   }
   function hubTabsHtml(tab) {
     return [['events', '🎉 ' + tr('Events', '이벤트')], ['cosmetics', '🎨 ' + tr('Cosmetics', '꾸미기')], ['tools', '🧰 ' + tr('Tools', '도구')], ['settings', '⚙️ ' + tr('Settings', '설정')], ['about', 'ℹ️ ' + tr('About', '정보')]]
@@ -767,10 +780,11 @@
   function hubEventsHtml() {
     /* Read-only: the event mode is set globally by the admin (economy/events/mode) — players cannot change it. */
     var cur = curEventKey(); var e = curEvent();
+    var evDesc = tr('What today’s seasonal event is, its bonus and your token progress — set globally by the admin.', '오늘의 계절 이벤트, 보너스, 토큰 진행도 — 관리자가 전체에 설정합니다.');
     var adminNote = '<p class="w2HubMsg" id="w2EvAdminNote">🌍 ' + tr('Event mode is set globally by the admin for all players.', '이벤트 모드는 관리자가 모든 플레이어에게 일괄 설정합니다.') + '</p>';
     if (cur === 'none') {
       return sec('ev-mode', '🎉 ' + tr('Seasonal event mode', '계절 이벤트 모드'), adminNote +
-        '<p class="w2HubMsg" id="w2EvNone">' + tr('No event running — your admin sets event mode for everyone.', '진행 중인 이벤트가 없습니다 — 관리자가 모든 플레이어의 이벤트 모드를 설정합니다.') + '</p>');
+        '<p class="w2HubMsg" id="w2EvNone">' + tr('No event running — your admin sets event mode for everyone.', '진행 중인 이벤트가 없습니다 — 관리자가 모든 플레이어의 이벤트 모드를 설정합니다.') + '</p>', evDesc);
     }
     var pct = Math.round((e.bonus - 1) * 100); var pts = evPoints(cur);
     var curHtml = '<div class="w2HubMsg" id="w2EvCurrent"><span style="font-size:22px">' + e.icon + '</span> <b>' + esc(tr(e.name, e.ko)) + '</b> <span class="pill">' + tr('set by admin', '관리자 설정') + '</span></div>' +
@@ -778,7 +792,7 @@
       '<div class="w2DryMeta"><span class="pill" id="w2EvBonus">🎁 ' + tr('Bonus', '보너스') + ' +' + pct + '%</span><span class="pill" id="w2EvGoal">🎯 ' + tr('Goal ', '목표 ') + e.goal + '</span><span class="pill" id="w2EvProgress">' + e.icon + ' ' + pts + ' / ' + e.goal + (evDone(cur) ? ' ✓' : '') + '</span> ' + snowmanMeter() +
       ' <button type="button" class="btn small" data-w2g="spawn-token">' + tr('✨ Spawn a token now', '✨ 토큰 하나 띄우기') + '</button></div>' +
       '<p class="w2HubMsg">' + tr('Collectible tokens spawn every ~10 s; each gives a small bonus and counts toward the goal.', '약 10초마다 수집 토큰이 나타나며, 모을 때마다 작은 보너스와 목표 진행도가 쌓입니다.') + '</p>';
-    return sec('ev-mode', '🎉 ' + tr('Seasonal event mode', '계절 이벤트 모드'), adminNote + curHtml);
+    return sec('ev-mode', '🎉 ' + tr('Seasonal event mode', '계절 이벤트 모드'), adminNote + curHtml, evDesc);
   }
   function hubCosmeticsHtml() {
     var s = st(); var skins = SKINS.map(function (sk) {
@@ -796,12 +810,12 @@
       '<div class="w2HubGrid">' + owned.map(function (t) { var on = P.favThemes.indexOf(t.id) >= 0; return '<button type="button" class="w2Swatch' + (on ? ' active' : '') + '" data-w2g="rot-fav" data-theme="' + esc(t.id) + '">' + (on ? '★ ' : '☆ ') + esc((t.icon || '🎨') + ' ' + (lang() === 'ko' ? (t.ko || t.en) : t.en)) + '</button>'; }).join('') + '</div>';
     var hue = (s && s.settings && s.settings.accentHue) || 0;
     var hueRow = '<div class="w2RangeRow">🌈 ' + tr('Accent hue', '강조 색조') + ' <input type="range" id="w2AccentHue" min="0" max="360" step="5" value="' + hue + '"><b id="w2AccentHueVal">' + hue + '°</b></div>';
-    return sec('skins', '⌨️ ' + tr('Spacebar Skin Gallery', '스페이스바 스킨 갤러리'), '<div class="w2HubGrid">' + skins + '</div>') +
-      sec('keycap', '⌨️ ' + tr('Keycap wear & glow tier', '키캡 마모 · 글로우 등급'), cap) +
-      sec('combo', '🔥 ' + tr('Combo tiers', '콤보 등급'), combos) +
-      sec('sky', '🌤️ ' + tr('Era sky evolution', '시대 하늘 진화'), sky) +
-      sec('rotation', '🎨 ' + tr('Favourite themes rotation', '즐겨찾기 테마 순환'), rot) +
-      sec('hue', '🌈 ' + tr('Custom accent hue', '강조 색조 조절'), hueRow);
+    return sec('skins', '⌨️ ' + tr('Spacebar Skin Gallery', '스페이스바 스킨 갤러리'), '<div class="w2HubGrid">' + skins + '</div>', tr('Tap a skin to change your spacebar look instantly.', '스킨을 누르면 스페이스바 모양이 바로 바뀝니다.')) +
+      sec('keycap', '⌨️ ' + tr('Keycap wear & glow tier', '키캡 마모 · 글로우 등급'), cap, tr('Your keycap tier grows with total clicks — higher tiers glow.', '총 클릭 수에 따라 키캡 등급이 올라가고 더 빛납니다.')) +
+      sec('combo', '🔥 ' + tr('Combo tiers', '콤보 등급'), combos, tr('Keep clicking fast to raise your combo tier — each tier adds extra score per click.', '빠르게 계속 클릭하면 콤보 등급이 올라가고 클릭마다 보너스 점수가 붙습니다.')) +
+      sec('sky', '🌤️ ' + tr('Era sky evolution', '시대 하늘 진화'), sky, tr('The background sky evolves as you unlock new eras.', '새 시대를 해금할수록 배경 하늘도 변합니다.')) +
+      sec('rotation', '🎨 ' + tr('Favourite themes rotation', '즐겨찾기 테마 순환'), rot, tr('Tick favourite themes, then let the game rotate them automatically every few seconds.', '즐겨찾는 테마를 고르면 몇 초마다 자동으로 순환합니다.')) +
+      sec('hue', '🌈 ' + tr('Custom accent hue', '강조 색조 조절'), hueRow, tr('Drag to tune the accent colour of buttons and highlights.', '드래그해서 버튼과 강조 색을 바꿉니다.'));
   }
   function hubToolsHtml() {
     miniEnsure();
@@ -818,9 +832,16 @@
     var rival = '<p class="w2HubMsg">' + esc(r ? r.text : tr('No leaderboard data yet.', '아직 순위표 데이터가 없습니다.')) + (r && r.rank > 1 ? ' · ' + tr('Rank #', '순위 #') + r.rank : '') + '</p>';
     var corrupt = (W2.corruptQuarantined && W2.corruptQuarantined.length) ? '<div class="w2HubMsg">🛟 ' + tr('Quarantined corrupt local saves: ', '분리된 손상 로컬 세이브: ') + esc(W2.corruptQuarantined.join(', ')) + ' <button type="button" class="btn tiny" data-w2g="corrupt-clear">' + tr('Delete backups', '백업 삭제') + '</button></div>' : '';
     var saved = P.lastBackupAt ? tr('Last backup: ', '마지막 백업: ') + new Date(P.lastBackupAt).toLocaleString() : tr('No backup exported yet.', '아직 백업을 내보내지 않았습니다.');
+    var showOn = !!W2.showcase; var cleanOn = !!(G() && G().cleanMode);
+    var play = '<div class="rowGap">' +
+      '<button type="button" class="btn small btn-primary" data-w2g="spawn-crate">🎁 ' + tr('Open a Lucky Drop crate', '행운 상자 열기') + '</button>' +
+      '<button type="button" class="btn small" data-w2g="spawn-reaction">⚡ ' + tr('Start a Reaction Flash', '반응 플래시 시작') + '</button>' +
+      '<button type="button" class="btn small ' + (showOn ? 'btn-primary' : '') + '" data-w2g="showcase-toggle">🎬 ' + (showOn ? tr('Showcase mode: ON (tap to exit)', '쇼케이스 모드: 켜짐 (눌러서 종료)') : tr('Showcase mode: OFF', '쇼케이스 모드: 꺼짐')) + '</button>' +
+      '</div>' +
+      '<p class="w2HubMsg">' + tr('Lucky Drop crates and Reaction Flash also appear on their own while you click. Showcase mode turns the screen into a big classroom TV counter.', '행운 상자와 반응 플래시는 클릭 중에 저절로도 나타납니다. 쇼케이스 모드는 화면을 전광판용 큰 점수판으로 바꿉니다.') + '</p>';
     var actions = '<div class="rowGap">' +
       '<button type="button" class="btn small btn-primary" data-w2g="speedrun-card">🖨️ ' + tr('Speedrun Card (print)', '스피드런 카드 (인쇄)') + '</button>' +
-      '<button type="button" class="btn small" data-w2g="clean-toggle">📸 ' + tr('Clean screenshot mode', '깔끔 스크린샷 모드') + '</button>' +
+      '<button type="button" class="btn small ' + (cleanOn ? 'btn-primary' : '') + '" data-w2g="clean-toggle">📸 ' + (cleanOn ? tr('Clean screenshot mode: ON (tap to exit)', '깔끔 스크린샷 모드: 켜짐 (눌러서 종료)') : tr('Clean screenshot mode: OFF', '깔끔 스크린샷 모드: 꺼짐')) + '</button>' +
       '<button type="button" class="btn small" data-w2g="glossary">📖 ' + tr('Error-code glossary', '오류 코드 용어집') + '</button>' +
       '<button type="button" class="btn small" data-w2g="backup-export">💾 ' + tr('Export versioned backup', '버전 백업 내보내기') + '</button>' +
       '<button type="button" class="btn small" data-w2g="copy-diag">📋 ' + tr('Copy diagnostics', '진단 정보 복사') + '</button>' +
@@ -828,13 +849,14 @@
       '<button type="button" class="btn small btn-danger" data-w2g="reset-prefs">↺ ' + tr('Reset Wave 2 prefs', '웨이브 2 설정 초기화') + '</button></div>' +
       '<p class="w2HubMsg">' + esc(saved) + '</p>' + corrupt + '<div id="w2SelfOut" class="w2HubMsg">' + (W2.selfTestOut || '') + '</div>';
     var stats = '<div class="w2Grid3" id="w2HubStats">' + hubStatsHtml() + '</div>';
-    return sec('mini', '🏅 ' + tr('Mini-challenge badges (daily)', '미니 챌린지 배지 (매일)'), '<div class="w2HubGrid">' + miniCards + '</div>') +
-      sec('freeze', '🧊 ' + tr('Daily streak freeze', '연속 출석 보호'), freeze) +
-      sec('bookmark', '⭐ ' + tr('Era bookmark & jump', '시대 북마크 · 이동'), bm) +
-      sec('rhythm', '📈 ' + tr('Click rhythm — 60 s bar chart', '클릭 리듬 — 60초 막대 그래프'), rhythm) +
-      sec('rival', '🥇 ' + tr('Rival tracker', '라이벌 추적'), rival) +
-      sec('actions', '🧰 ' + tr('Tools & backup', '도구 · 백업'), actions) +
-      sec('stats', '📊 ' + tr('Wave 2 stats', '웨이브 2 통계'), stats);
+    return sec('play', '🎮 ' + tr('Play now', '지금 해보기'), play, tr('Open a Lucky Drop crate or start a Reaction Flash right now — no waiting for a random spawn. Toggle Showcase mode here too.', '지금 바로 행운 상자를 열거나 반응 플래시를 시작합니다 — 무작위 등장을 기다리지 않아도 됩니다. 쇼케이스 모드도 여기서 켜고 끕니다.')) +
+      sec('mini', '🏅 ' + tr('Mini-challenge badges (daily)', '미니 챌린지 배지 (매일)'), '<div class="w2HubGrid">' + miniCards + '</div>', tr('Six daily mini-challenges — bars fill as you play.', '매일 6개의 미니 챌린지 — 플레이할수록 게이지가 차오릅니다.')) +
+      sec('freeze', '🧊 ' + tr('Daily streak freeze', '연속 출석 보호'), freeze, tr('Arm a streak freeze to protect your daily streak for one missed day.', '연속 출석 보호권을 켜 두면 하루 빠져도 연속 접속이 유지됩니다.')) +
+      sec('bookmark', '⭐ ' + tr('Era bookmark & jump', '시대 북마크 · 이동'), bm, tr('Bookmark the era you are on and jump back to it (or the newest era) with one tap.', '현재 시대를 북마크해 두고 한 번에 돌아오거나 최신 시대로 이동합니다.')) +
+      sec('rhythm', '📈 ' + tr('Click rhythm — 60 s bar chart', '클릭 리듬 — 60초 막대 그래프'), rhythm, tr('One bar per second — see your clicking rhythm over the last minute.', '1초에 막대 하나 — 최근 1분 동안의 클릭 리듬을 보여줍니다.')) +
+      sec('rival', '🥇 ' + tr('Rival tracker', '라이벌 추적'), rival, tr('The player directly above you on the leaderboard and how far ahead they are.', '리더보드에서 바로 위에 있는 플레이어와 점수 차이를 보여줍니다.')) +
+      sec('actions', '🧰 ' + tr('Tools & backup', '도구 · 백업'), actions, tr('One-tap tools: speedrun card, clean screenshot mode, glossary, backup, diagnostics, self-test and reset.', '원탭 도구: 스피드런 카드, 깔끔 스크린샷 모드, 용어집, 백업, 진단, 자가 테스트, 초기화.')) +
+      sec('stats', '📊 ' + tr('Wave 2 stats', '웨이브 2 통계'), stats, tr('Today’s Wave 2 counters at a glance.', '오늘의 웨이브 2 기록을 한눈에.'));
   }
   function hubStatsHtml() {
     var s = st() || {};
@@ -856,18 +878,18 @@
     return sec('display', '🖥️ ' + tr('Display & accessibility', '화면 · 접근성'),
       range('w2SetFontScale', '🔠 ' + tr('Font size', '글자 크기'), font, 90, 120, 5) +
       '<div class="w2RangeRow">⌨️ ' + tr('Spacebar size', '스페이스바 크기') + ' <select id="w2SetSpacebarSize" class="w2Chip"><option value="compact"' + (sbSize === 'compact' ? ' selected' : '') + '>' + tr('Compact', '작게') + '</option><option value="normal"' + (sbSize === 'normal' ? ' selected' : '') + '>' + tr('Normal', '보통') + '</option><option value="giant"' + (sbSize === 'giant' ? ' selected' : '') + '>' + tr('Giant', '크게') + '</option></select></div>' +
-      '<label class="chk"><input type="checkbox" id="w2SetReduceMotion"' + (stt.reduceMotion === true ? ' checked' : '') + '> 🎞️ ' + tr('Reduce motion (prefers-reduced-motion)', '움직임 줄이기') + '</label>') +
+      '<label class="chk"><input type="checkbox" id="w2SetReduceMotion"' + (stt.reduceMotion === true ? ' checked' : '') + '> 🎞️ ' + tr('Reduce motion (prefers-reduced-motion)', '움직임 줄이기') + '</label>', tr('Font size, spacebar size and reduced motion — applied immediately.', '글자 크기, 스페이스바 크기, 움직임 줄이기 — 바로 적용됩니다.')) +
       sec('input', '🎮 ' + tr('Input & audio', '입력 · 오디오'),
         '<label class="chk"><input type="checkbox" id="w2SetDualKey"' + (stt.dualKey !== false ? ' checked' : '') + '> ⌨️ ' + tr('Dual-key mode (Space + F)', '듀얼 키 모드 (스페이스 + F)') + '</label>' +
         '<div class="w2RangeRow">⌨️ ' + tr('Main key bind', '주 키 설정') + ' <select id="w2SetKeybind" class="w2Chip">' + kbs.map(function (k) { return '<option value="' + k + '"' + (kb === k ? ' selected' : '') + '>' + (k === 'Space' ? 'Space' : k.toUpperCase()) + '</option>'; }).join('') + reservedKbs.map(function (k) { return '<option value="' + k + '"' + (kb === k ? ' selected' : '') + '>' + k.toUpperCase() + ' (reserved)</option>'; }).join('') + '</select> <small class="muted">' + tr('B/T/S/U/M/P are reserved hotkeys', 'B/T/S/U/M/P는 예약 단축키') + '</small></div>' +
         range('w2SetVolClick', '🖱️ ' + tr('Click volume', '클릭 음량'), Math.round((stt.volClick === undefined ? 0.6 : stt.volClick) * 100), 0, 100, 5) +
         range('w2SetVolUi', '🔔 ' + tr('UI volume', 'UI 음량'), Math.round((stt.volUi === undefined ? 0.7 : stt.volUi) * 100), 0, 100, 5) +
         range('w2SetVolFanfare', '🎺 ' + tr('Fanfare volume', '팡파레 음량'), Math.round((stt.volFanfare === undefined ? 0.8 : stt.volFanfare) * 100), 0, 100, 5) +
-        '<button type="button" class="btn small" data-w2g="mute1h">🔇 ' + tr('Quick mute 1 hour', '1시간 빠른 음소거') + '</button>') +
+        '<button type="button" class="btn small" data-w2g="mute1h">🔇 ' + tr('Quick mute 1 hour', '1시간 빠른 음소거') + '</button>', tr('Dual-key mode, main key bind, click/UI/fanfare volumes and a 1-hour quick mute.', '듀얼 키 모드, 주 키 설정, 클릭·UI·팡파레 음량, 1시간 빠른 음소거.')) +
       sec('prefs', '🗂️ ' + tr('Wave 2 preferences', '웨이브 2 설정 파일'),
         '<div class="rowGap"><button type="button" class="btn small" data-w2g="prefs-export">📤 ' + tr('Export prefs', '설정 내보내기') + '</button><button type="button" class="btn small" data-w2g="prefs-import">📥 ' + tr('Import prefs', '설정 가져오기') + '</button></div>' +
         '<textarea id="w2PrefsOut" rows="2" class="w2Chip" style="width:100%" readonly placeholder="' + tr('Exported prefs JSON appears here', '내보낸 설정 JSON이 여기에 표시됩니다') + '"></textarea>' +
-        '<textarea id="w2PrefsIn" rows="2" class="w2Chip" style="width:100%" placeholder="' + tr('Paste prefs JSON here, then Import', '설정 JSON을 붙여넣고 가져오기') + '"></textarea>');
+        '<textarea id="w2PrefsIn" rows="2" class="w2Chip" style="width:100%" placeholder="' + tr('Paste prefs JSON here, then Import', '설정 JSON을 붙여넣고 가져오기') + '"></textarea>', tr('Back up or restore your Wave 2 settings as JSON.', '웨이브 2 설정을 JSON으로 백업하거나 복원합니다.'));
   }
   function hubAboutHtml() {
     var s = st() || {};
@@ -878,7 +900,7 @@
       '<li>♿ ' + tr('Polish, accessibility, performance & testing tools: §201–§300', '다듬기·접근성·성능·테스트 도구: §201–§300') + '</li>' +
       '<li>📄 <a href="../FEATURES_WAVE2_300.md" target="_blank" rel="noopener">FEATURES_WAVE2_300.md</a></li></ul>' +
       '<p class="w2HubMsg">' + tr('Offline note: there is no service worker — progress is kept locally and synced when back online.', '오프라인 안내: 서비스 워커는 없습니다 — 진행 상황은 로컬에 보관되고 다시 연결되면 동기화됩니다.') + '</p>' +
-      '<p class="w2HubMsg">' + tr('Player stats: lifetime ', '플레이어 통계: 누적 ') + fmt(s.lifetimeScore || 0) + ' · ' + fmt(s.totalManualClicks || 0) + ' ' + tr('clicks', '클릭') + '</p>');
+      '<p class="w2HubMsg">' + tr('Player stats: lifetime ', '플레이어 통계: 누적 ') + fmt(s.lifetimeScore || 0) + ' · ' + fmt(s.totalManualClicks || 0) + ' ' + tr('clicks', '클릭') + '</p>', tr('What Wave 2 includes and where the full 300-row list lives.', '웨이브 2 구성과 300행 전체 목록 위치 안내.'));
   }
   /* #254 emoji-only hub: every icon is an emoji glyph — zero external image requests */
   function hubHtml() {
@@ -887,8 +909,10 @@
     var body = tab === 'events' ? hubEventsHtml() : tab === 'cosmetics' ? hubCosmeticsHtml() : tab === 'tools' ? hubToolsHtml() : tab === 'settings' ? hubSettingsHtml() : hubAboutHtml();
     return '<div class="w2HubBody" id="w2HubBody">' +
       '<div class="w2HubTabs">' + hubTabsHtml(tab) + '</div>' +
-      '<div class="w2RowGap" style="display:flex;gap:8px;align-items:center;margin-bottom:8px"><span class="w2SearchWrap"><input type="search" id="w2HubSearch" class="w2Chip" style="min-width:180px;padding:6px 26px 6px 10px" placeholder="🔍 ' + tr('Filter settings…', '설정 검색…') + '" value="' + esc(W2.hubSearch || '') + '"><button type="button" id="w2HubSearchClear" class="w2SearchClear" aria-label="' + tr('Clear', '지우기') + '">×</button></span>' +
+      '<div class="w2RowGap" style="display:flex;gap:8px;align-items:center;margin-bottom:8px"><span class="w2SearchWrap"><input type="search" id="w2HubSearch" class="w2Chip" style="min-width:180px;padding:6px 26px 6px 10px" placeholder="🔍 ' + tr('Search all Wave 2 tools…', '모든 웨이브 2 도구 검색…') + '" value="' + esc(W2.hubSearch || '') + '"><button type="button" id="w2HubSearchClear" class="w2SearchClear" aria-label="' + tr('Clear', '지우기') + '">×</button></span>' +
       '<span class="muted" style="font-size:11.5px">v1.1.1 · Wave 2</span></div>' +
+      '<div id="w2HubResults" class="w2HubResults hidden"></div>' +
+      hubTabDescHtml(tab) +
       body + '</div>';
   }
   function rerenderHub() {
@@ -910,6 +934,38 @@
     updateHubDynamic();
     focusHubTab();
   }
+  /* Global quick-find registry: every Wave 2 tool, on any tab, searchable in one box (keyword EN + KO). */
+  function hubToolRegistry() {
+    return [
+      { id: 'events', tab: 'events', sec: 'ev-mode', en: 'Event status', ko: '이벤트 상태', descEn: 'Today’s seasonal event, bonus and token progress', descKo: '오늘의 계절 이벤트·보너스·토큰 진행도', kw: 'event token seasonal spring summer chuseok winter newyear aprilfools 이벤트 토큰' },
+      { id: 'play-crate', tab: 'tools', sec: 'play', en: 'Lucky Drop crate', ko: '행운 상자', descEn: 'Open a crate right now', descKo: '지금 바로 상자 열기', kw: 'crate box drop lucky 상자 박스', act: 'spawn-crate' },
+      { id: 'play-reaction', tab: 'tools', sec: 'play', en: 'Reaction Flash', ko: '반응 플래시', descEn: 'Start the reaction mini-game right now', descKo: '지금 바로 반응 미니게임 시작', kw: 'reaction flash minigame 반응', act: 'spawn-reaction' },
+      { id: 'showcase', tab: 'tools', sec: 'play', en: 'Showcase mode', ko: '쇼케이스 모드', descEn: 'Big-screen classroom TV counter', descKo: '전광판용 큰 점수 화면', kw: 'showcase tv classroom big screen 전광판', act: 'showcase-toggle' },
+      { id: 'skins', tab: 'cosmetics', sec: 'skins', en: 'Spacebar skins', ko: '스페이스바 스킨', descEn: '12 keycap skins — tap to apply', descKo: '키캡 스킨 12종 — 눌러서 적용', kw: 'skin keycap spacebar look 스킨 키캡' },
+      { id: 'keycap', tab: 'cosmetics', sec: 'keycap', en: 'Keycap wear tier', ko: '키캡 등급', descEn: 'Bronze → Silver → Gold → Diamond → Cosmic', descKo: '브론즈 → 실버 → 골드 → 다이아 → 코스믹', kw: 'keycap tier wear glow 등급 마모' },
+      { id: 'combo', tab: 'cosmetics', sec: 'combo', en: 'Combo tiers', ko: '콤보 등급', descEn: 'Higher combo tiers add more score per click', descKo: '콤보 등급이 높을수록 점수 보너스', kw: 'combo tier streak 콤보' },
+      { id: 'sky', tab: 'cosmetics', sec: 'sky', en: 'Era sky evolution', ko: '시대 하늘 진화', descEn: 'Sky changes with unlocked eras', descKo: '시대 해금에 따라 하늘 변화', kw: 'sky background era 하늘 배경' },
+      { id: 'rotation', tab: 'cosmetics', sec: 'rotation', en: 'Theme rotation', ko: '테마 순환', descEn: 'Auto-rotate favourite themes', descKo: '즐겨찾기 테마 자동 순환', kw: 'theme rotation favourite rotate 테마 순환 즐겨찾기', act: 'rot-toggle' },
+      { id: 'hue', tab: 'cosmetics', sec: 'hue', en: 'Accent hue', ko: '강조 색조', descEn: 'Tune the accent colour of the UI', descKo: 'UI 강조 색을 조절', kw: 'accent hue color colour 색조 색상' },
+      { id: 'mini', tab: 'tools', sec: 'mini', en: 'Mini challenges', ko: '미니 챌린지', descEn: 'Six daily mini-challenges and badges', descKo: '매일 6개 미니 챌린지와 배지', kw: 'mini challenge badge daily 미니 챌린지 배지' },
+      { id: 'freeze', tab: 'tools', sec: 'freeze', en: 'Streak freeze', ko: '연속 출석 보호', descEn: 'Protect your daily streak for one missed day', descKo: '하루 빠져도 연속 출석 유지', kw: 'streak freeze shield 연속 출석 보호', act: 'freeze' },
+      { id: 'bookmark', tab: 'tools', sec: 'bookmark', en: 'Era bookmark', ko: '시대 북마크', descEn: 'Bookmark and jump to an era', descKo: '시대를 북마크하고 이동', kw: 'era bookmark jump 시대 북마크 이동', act: 'bookmark-set' },
+      { id: 'rhythm', tab: 'tools', sec: 'rhythm', en: 'Rhythm chart', ko: '리듬 그래프', descEn: 'Clicks per second over the last 60 seconds', descKo: '최근 60초 초당 클릭 막대그래프', kw: 'rhythm chart graph cps 막대 그래프 리듬' },
+      { id: 'rival', tab: 'tools', sec: 'rival', en: 'Rival tracker', ko: '라이벌 추적', descEn: 'The player right above you on the board', descKo: '순위표에서 바로 위 플레이어', kw: 'rival rank leaderboard competitive 라이벌 순위' },
+      { id: 'speedrun', tab: 'tools', sec: 'actions', en: 'Speedrun card', ko: '스피드런 카드', descEn: 'Printable stats card', descKo: '인쇄용 스탯 카드', kw: 'speedrun card print pdf 스피드런 카드 인쇄', act: 'speedrun-card' },
+      { id: 'clean', tab: 'tools', sec: 'actions', en: 'Clean screenshot mode', ko: '깔끔 스크린샷 모드', descEn: 'Hide the UI for a clean screenshot', descKo: 'UI를 숨긴 깔끔한 스크린샷', kw: 'clean screenshot photo mode 스크린샷 캡처', act: 'clean-toggle' },
+      { id: 'glossary', tab: 'tools', sec: 'actions', en: 'Error-code glossary', ko: '오류 코드 용어집', descEn: 'What each error code means', descKo: '오류 코드 설명', kw: 'glossary error code help 용어집 오류', act: 'glossary' },
+      { id: 'backup', tab: 'tools', sec: 'actions', en: 'Versioned backup export', ko: '버전 백업 내보내기', descEn: 'Download a versioned backup file', descKo: '버전 백업 파일 내려받기', kw: 'backup export save 백업 내보내기', act: 'backup-export' },
+      { id: 'diag', tab: 'tools', sec: 'actions', en: 'Copy diagnostics', ko: '진단 정보 복사', descEn: 'Copy version + state info for bug reports', descKo: '버그 신고용 진단 정보 복사', kw: 'diagnostics copy diag bug 진단 복사', act: 'copy-diag' },
+      { id: 'selftest', tab: 'tools', sec: 'actions', en: 'Self-test', ko: '자가 테스트', descEn: 'Run the Wave 2 self-test', descKo: '웨이브 2 자가 테스트 실행', kw: 'self test check 진단 자가 테스트', act: 'self-test' },
+      { id: 'resetprefs', tab: 'tools', sec: 'actions', en: 'Reset Wave 2 prefs', ko: '웨이브 2 설정 초기화', descEn: 'Back to default Wave 2 preferences', descKo: '웨이브 2 설정을 기본값으로', kw: 'reset clear prefs 초기화 리셋', act: 'reset-prefs' },
+      { id: 'stats', tab: 'tools', sec: 'stats', en: 'Wave 2 stats', ko: '웨이브 2 통계', descEn: 'Today’s Wave 2 counters', descKo: '오늘의 웨이브 2 기록', kw: 'stats statistics 통계' },
+      { id: 'display', tab: 'settings', sec: 'display', en: 'Display & accessibility', ko: '화면 · 접근성', descEn: 'Font size, spacebar size, reduce motion', descKo: '글자 크기, 스페이스바 크기, 움직임 줄이기', kw: 'font size text spacebar size reduce motion accessibility 글자 접근성' },
+      { id: 'input', tab: 'settings', sec: 'input', en: 'Input & audio', ko: '입력 · 오디오', descEn: 'Dual-key, key bind, volumes, quick mute', descKo: '듀얼 키, 주 키, 음량, 빠른 음소거', kw: 'keybind key dual key volume mute audio 키 설정 음량 음소거' },
+      { id: 'prefs', tab: 'settings', sec: 'prefs', en: 'Export / import prefs', ko: '설정 내보내기 / 가져오기', descEn: 'Back up or restore Wave 2 settings JSON', descKo: '웨이브 2 설정 JSON 백업·복원', kw: 'prefs export import json 설정' },
+      { id: 'about', tab: 'about', sec: 'about', en: 'About Wave 2', ko: '웨이브 2 정보', descEn: 'Feature list and version info', descKo: '기능 목록과 버전 정보', kw: 'about info features version 정보 소개' }
+    ];
+  }
   function applyHubSearch() {
     var inp = $('w2HubSearch'); if (!inp) return;
     W2.hubSearch = inp.value || '';
@@ -918,6 +974,18 @@
     Array.prototype.forEach.call(document.querySelectorAll('#w2HubBody .w2HubSec'), function (s) {
       s.style.display = (!q || (s.textContent || '').toLowerCase().indexOf(q) >= 0) ? '' : 'none';
     });
+    var box = $('w2HubResults'); if (!box) return;
+    if (!q) { box.innerHTML = ''; box.classList.add('hidden'); return; }
+    var hits = hubToolRegistry().filter(function (t) {
+      return ((t.id + ' ' + t.en + ' ' + t.ko + ' ' + t.descEn + ' ' + t.descKo + ' ' + t.kw).toLowerCase()).indexOf(q) >= 0;
+    }).slice(0, 24);
+    box.classList.remove('hidden');
+    box.innerHTML = hits.length ? ('<div class="w2ResHead">🔎 ' + tr('Quick results — jump straight to a tool:', '빠른 결과 — 도구로 바로 이동:') + '</div>' +
+      hits.map(function (t) {
+        return '<div class="w2ToolRow" data-w2tool="' + esc(t.id) + '"><div class="w2ToolTxt"><b>' + esc(tr(t.en, t.ko)) + '</b><span>' + esc(tr(t.descEn, t.descKo)) + '</span></div>' +
+          '<button type="button" class="btn small w2ToolGo" data-w2g="hub-jump" data-tab="' + esc(t.tab) + '" data-sec="' + esc(t.sec) + '">' + tr('Go', '이동') + ' →</button>' +
+          (t.act ? '<button type="button" class="btn small btn-primary w2ToolRun" data-w2g="hub-run" data-act="' + esc(t.act) + '">▶ ' + tr('Run', '실행') + '</button>' : '') + '</div>';
+      }).join('')) : ('<div class="w2ResHead">' + tr('No Wave 2 tool matches — try: skin, combo, crate, freeze, showcase…', '일치하는 웨이브 2 도구가 없습니다 — 스킨, 콤보, 상자, 보호권, 쇼케이스…') + '</div>');
   }
 
   /* ── update hub dynamic parts (rhythm chart, stats, event progress) ──────── */
@@ -1154,6 +1222,47 @@
     var el = t.closest('[data-w2g]'); if (!el) return;
     var act = el.getAttribute('data-w2g');
     if (act === 'open-hub') { openHub(el.getAttribute('data-tab') || 'events'); return; }
+    if (act === 'hub-jump') {
+      P.hubTab = el.getAttribute('data-tab') || 'events';
+      var jsec = el.getAttribute('data-sec') || '';
+      if (jsec) { P.hubCollapsed = P.hubCollapsed || {}; P.hubCollapsed[jsec] = false; }
+      savePrefs(); rerenderHub();
+      setTimeout(function () {
+        var node = document.querySelector('#w2HubBody [data-w2sec="' + jsec + '"]');
+        if (node && node.scrollIntoView) { try { node.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (e) { node.scrollIntoView(); } }
+        if (node) { node.classList.add('w2JumpFlash'); setTimeout(function () { node.classList.remove('w2JumpFlash'); }, 1400); }
+      }, 30);
+      return;
+    }
+    if (act === 'hub-run') {
+      var runAct = el.getAttribute('data-act');
+      if (runAct) {
+        var tmpBtn = document.createElement('button'); tmpBtn.type = 'button'; tmpBtn.setAttribute('data-w2g', runAct); tmpBtn.style.display = 'none';
+        document.body.appendChild(tmpBtn); tmpBtn.click(); document.body.removeChild(tmpBtn);
+      }
+      return;
+    }
+    if (act === 'spawn-crate') {
+      if (W2.crate) { w2toast('🎁 ' + tr('A crate is already on screen — click it!', '화면에 이미 상자가 있습니다 — 눌러서 열어 보세요!'), 'warn', 2400); return; }
+      spawnCrate(); try { C.closeModal(); } catch (e) { }
+      try { window.scrollTo(0, 0); } catch (e2) { }
+      w2toast('🎁 ' + tr('Lucky Drop crate is on screen — click it!', '행운 상자가 화면에 나타났습니다 — 눌러서 여세요!'), 'ok', 2400);
+      return;
+    }
+    if (act === 'spawn-reaction') {
+      if (W2.reaction) { w2toast('⚡ ' + tr('A Reaction Flash is already active — hit it!', '반응 플래시가 이미 진행 중입니다 — 눌러 보세요!'), 'warn', 2400); return; }
+      startReaction(); try { C.closeModal(); } catch (e) { }
+      try { window.scrollTo(0, 0); } catch (e2) { }
+      w2toast('⚡ ' + tr('Reaction Flash started — hit it before it disappears!', '반응 플래시 시작 — 사라지기 전에 누르세요!'), 'ok', 2400);
+      return;
+    }
+    if (act === 'showcase-toggle') {
+      if (W2.showcase) { exitShowcase(); } else {
+        W2.showcase = true; document.body.classList.add('w2-showcase'); try { C.closeModal(); } catch (e) { }
+        updateShowcase();
+      }
+      return;
+    }
     if (act === 'show-exit') { exitShowcase(); return; }
     if (act === 'jump-bookmark') { if (P.eraBookmark) jumpToEra(P.eraBookmark); return; }
     if (act === 'jump-newest') { jumpNewest(); return; }
@@ -1166,11 +1275,17 @@
       var sid = el.getAttribute('data-sec'); P.hubCollapsed = P.hubCollapsed || {};
       P.hubCollapsed[sid] = !P.hubCollapsed[sid]; savePrefs(); rerenderHub(); return;
     }
-    if (act === 'rot-toggle') { P.rotOn = !P.rotOn; savePrefs(); W2.themeRotNext = nowMs() + (Number(P.rotSec) || 120) * 1000; rerenderHub(); return; }
+    if (act === 'rot-toggle') {
+      P.rotOn = !P.rotOn; savePrefs(); W2.themeRotNext = nowMs() + (Number(P.rotSec) || 120) * 1000; rerenderHub();
+      w2toast(P.rotOn ? '▶️ ' + tr('Auto-rotate favourites: ON (every ' + (P.rotSec || 120) + ' s)', '즐겨찾기 자동 순환: 켜짐 (매 ' + (P.rotSec || 120) + '초)') : '⏸️ ' + tr('Auto-rotate favourites: OFF', '즐겨찾기 자동 순환: 꺼짐'), P.rotOn ? 'ok' : '', 2000);
+      return;
+    }
     if (act === 'rot-fav') {
       var tid = el.getAttribute('data-theme'); var i = P.favThemes.indexOf(tid);
       if (i >= 0) P.favThemes.splice(i, 1); else P.favThemes.push(tid);
-      savePrefs(); rerenderHub(); return;
+      savePrefs(); rerenderHub();
+      w2toast((i >= 0 ? '☆ ' + tr('Removed from rotation: ', '순환에서 제외: ') : '★ ' + tr('Added to rotation: ', '순환에 추가: ')) + tid, 'ok', 1600);
+      return;
     }
     if (act === 'freeze') { armFreeze(); rerenderHub(); return; }
     if (act === 'bookmark-set') { setBookmark(); rerenderHub(); return; }
@@ -1310,7 +1425,7 @@
   window.ClickerW2 = {
     P: P, W2: W2, version: '2.0', openHub: openHub, eventMode: curEventKey, applySkin: applySkin, setBookmark: setBookmark,
     jumpNewest: jumpNewest, compact: toggleShopCompact, miniProgress: miniProgress, selfTest: selfTest, diag: diagText,
-    spawnCrate: spawnCrate, startReaction: startReaction, collapseToasts: collapseToasts, hubHtml: hubHtml,
+    spawnCrate: spawnCrate, startReaction: startReaction, collapseToasts: collapseToasts, hubHtml: hubHtml, tools: hubToolRegistry,
     comboIndexOf: comboIndexOf, capIndexOf: capIndexOf, skyStageOf: skyStageOf, rivalInfo: rivalInfo, selftest: selfTest
   };
 })();

@@ -63,6 +63,7 @@
   window.__mockReads = [];
   window.__mockDenied = [];
   window.__mockPathErrors = [];
+  window.__mockForceDeny = []; // 테스트 전용: [{ prefix: 'leaderboard/', times: 1, code: 'PERMISSION_DENIED' }]
   window.__mockRuleChecks = 0;
   let listeners = [];
   let pushSeq = 0;
@@ -168,6 +169,16 @@
   }
   function checkWrite(path, value, now) {
     window.__mockRuleChecks++;
+    // 테스트 전용 강제 거부 훅 (규칙 엔진 앞): 실제 PERMISSION_DENIED 흐름을 재현할 때만 사용
+    var fd = window.__mockForceDeny || [];
+    for (var fi = 0; fi < fd.length; fi++) {
+      if (fd[fi] && fd[fi].times > 0 && normPath(path).indexOf(fd[fi].prefix) === 0) {
+        fd[fi].times--;
+        var forced = { allowed: false, code: fd[fi].code || 'PERMISSION_DENIED', path: path, detail: 'forced by __mockForceDeny' };
+        recordDenied('write', path, forced.code, 'forced by test hook');
+        return forced;
+      }
+    }
     const res = ENGINE.checkWrite(path, value, { auth: authCtx(), root: DB, now: now });
     if (!res.allowed) recordDenied('write', path, res.code, res.detail || res.path || '');
     return res;

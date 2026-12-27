@@ -288,3 +288,30 @@ body.low-power .w2Token, body.low-power .w2Crate, body.low-power #w2SkyLayer { a
 /* #249 long-press callout guard on the spacebar */
 #spacebar { -webkit-touch-callout: none; }
 .w2RawMem summary { cursor: pointer; font-size: 12.5px; }
+
+/* ── Wave 2 usability: hub descriptions, global quick-find, bigger mobile tap targets ── */
+#w2BarHubBtn { font-weight: 800; border-color: var(--accent, #2f7d32); }
+.w2Desc { font-size: 12px; line-height: 1.45; color: var(--muted, #64748b); margin: -2px 0 8px; }
+.w2TabDesc { margin: 0 0 8px; }
+.w2HubSec h4 { padding: 2px 0; }
+.w2HubResults { margin: 0 0 10px; padding: 8px 10px; border: 1px solid var(--accent, #2f7d32); border-radius: 12px; background: color-mix(in srgb, var(--accent, #2f7d32) 8%, transparent); }
+.w2HubResults.hidden { display: none; }
+.w2ResHead { font-size: 12px; font-weight: 800; margin-bottom: 6px; }
+.w2ToolRow { display: flex; align-items: center; gap: 6px; padding: 6px 4px; border-top: 1px dashed var(--line, #cbd5e1); flex-wrap: wrap; }
+.w2ToolRow:first-of-type { border-top: 0; }
+.w2ToolTxt { flex: 1 1 160px; display: flex; flex-direction: column; gap: 1px; font-size: 12.5px; min-width: 0; }
+.w2ToolTxt span { font-size: 11.5px; color: var(--muted, #64748b); }
+.w2ToolGo, .w2ToolRun { min-height: 30px; }
+.w2HubSec.w2JumpFlash { outline: 3px solid var(--accent, #2f7d32); outline-offset: 2px; }
+@media (max-width: 640px) {
+  .w2Chip { min-height: 40px; padding: 8px 12px; font-size: 12.5px; }
+  .w2HubTabs button { min-height: 42px; padding: 8px 12px; font-size: 13px; }
+  .w2HubSec { padding: 10px 12px; }
+  .w2HubSec h4 { padding: 10px 2px; font-size: 15px; }
+  .w2HubBody .btn.small, .w2ToolGo, .w2ToolRun { min-height: 42px; padding: 8px 12px; font-size: 13px; }
+  .w2HubBody select, .w2HubBody input[type="search"], .w2HubBody input[type="text"], .w2HubBody textarea { min-height: 40px; font-size: 14px; }
+  #w2HubSearch { min-width: 0 !important; width: 100%; }
+  .w2SearchWrap { flex: 1 1 100%; }
+  .w2ToolTxt { flex-basis: 100%; }
+  .w2ToolGo, .w2ToolRun { flex: 1 1 auto; }
+}

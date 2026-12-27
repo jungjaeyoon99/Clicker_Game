@@ -47,6 +47,7 @@
     // v1.1 additions
     serverOffset: 0, dirty: false, lastDirtyAt: 0, pulseId: '', bossRewardId: '', storm: null, lastAutoBuy: 0, lastBossHitAt: 0,
     lastBoardAt: 0, retryAt: 0, retryDelay: 0, offline: false, lastRank: 0, tipIndex: 0, zen: false, cleanMode: false,
+    boardError: '', boardDeniedToastAt: 0,
     critic: { lastChainAt: 0 }, held: null, introGuide: -1, muteCheckAt: 0, welcomeShownMsg: '', lastMilestoneIdx: 0,
     lastCpsModalAt: 0, cpsTest: null, fxPool: [], favThemes: {}, previewSoundEl: null, lastSyncReason: '', lastHudFaviconAt: 0, lastTickVisibleAt: 0
   };
@@ -720,6 +721,7 @@
 
   function attachRealtime(user) {
     var uid = user.uid;
+    G.listenersAt = nowMs();
     // #181 clock-skew protection: listen to .info/serverTimeOffset (wrapped — the local mock rejects .info paths)
     try {
       // The local mock (scripts/mock_firebase.js) rejects '.'-segments in paths, so only the real SDK listens.
@@ -762,8 +764,11 @@
       if (!v) return;
       var prevName = G.profile && G.profile.displayName;
       var prevStatus = G.profile && G.profile.status;
+      var prevTags = G.profile && G.profile.tags ? JSON.stringify(G.profile.tags) : '';
       G.profile = v;
       if (v.displayName !== prevName) renderUserChip();
+      // live admin tag change (e.g. Bulk Ops add/remove tag) — keep the board group filter in sync
+      if ((v.tags ? JSON.stringify(v.tags) : '') !== prevTags && G.modal === 'board') renderModalBody();
       // live approval status change by an admin: pending/rejected instantly hits the gate screen
       if (G.role !== 'admin' && prevStatus && v.status !== prevStatus) {
         if (v.status === 'pending') { showStatus('⏳', t('statusWaiting'), t('pendingMsg')); return; }
@@ -784,8 +789,10 @@
       var localJson = JSON.stringify(stripTransient(G.state));
       if (JSON.stringify(stripTransient(incoming)) === localJson) return;
       if (incoming.updatedAt > G.state.updatedAt || Math.abs(incoming.updatedAt - G.state.updatedAt) <= 5 && incoming.score !== G.state.score) {
-        // #243 newer server state (e.g. an Admin edit) wins over our local copy — tell the player
-        adoptServerSave(v, !(incoming.updatedAt > G.state.updatedAt + 1500));
+        // #243 newer server state (e.g. an Admin edit) wins over our local copy — tell the player.
+        // Live edits arriving after boot always toast; a big gap right at initial load (another device's save) stays silent.
+        var liveEdit = (incoming.updatedAt <= G.state.updatedAt + 1500) || !G.listenersAt || (nowMs() - G.listenersAt > 1500);
+        adoptServerSave(v, !liveEdit);
       } else if (incoming.settings && (incoming.settings.i18n === 'ko' || incoming.settings.i18n === 'en') && incoming.settings.i18n !== G.state.settings.i18n) {
         // admin changed only the save's language leaf → apply it live (unless it conflicts with the account preference users/{uid}/lang)
         if (!G.accountLang || incoming.settings.i18n === G.accountLang) {
@@ -815,7 +822,17 @@
     onList('changelog', function (v) { G.changelogLive = v; updateBadges(); });
     onList('polls', function (v) { G.polls = v; });
     onList('pollVotes/' + uid, function (v) { G.myVotes = v; });
-    onList('inbox/' + uid, function (v) { G.inbox = v; updateBadges(); if (G.modal === 'inbox') renderModalBody(); });
+    onList('inbox/' + uid, function (v) {
+      var prevInbox = G.inbox || {};
+      if (G._inboxInit) {
+        Object.keys(v || {}).forEach(function (k) {
+          var m = v[k];
+          if (m && m.deleted !== true && m.read !== true && !prevInbox[k]) toast('📬 ' + tr('New message from admin: ', '관리자 새 메시지: ') + (m.title || ''), '', 3200);
+        });
+      }
+      G._inboxInit = true;
+      G.inbox = v; updateBadges(); if (G.modal === 'inbox') renderModalBody();
+    });
     onList('friends/' + uid, function (v) { G.friends = v; });
     onList('tournaments', function (v) { G.tournaments = v; });
     onList('hallOfFame', function (v) { G.hallOfFame = v; });
@@ -1745,6 +1762,88 @@
     if (s.tasks && typeof s.tasks === 'object') { /* schema ok */ }
     return { save: s, now: now };
   }
+  /* ── Leaderboard mirror write (#245 + admin diagnostics) ───────────────
+     Returns { ok, skipped?, why?, error? }. Blocking reasons: frozen / hidden / dq / flagged / zero / throttled.
+     Never swallows a PERMISSION_DENIED: it is logged, toasted (throttled) and recorded in G.boardError for the board modal. */
+  function boardBlockedReason(mine) {
+    if (mine && mine.hidden === true) return 'hidden';
+    if (mine && mine.dq === true) return 'dq';
+    if (mine && mine.flagged === true) return 'flagged';
+    if (G.freezeLeaderboards) return 'frozen';
+    if (!(G.state && G.state.lifetimeScore > 0)) return 'zero';
+    return '';
+  }
+  function buildBoardPayload(uid, mine, nowTs, lifeCap) {
+    var prof = G.profile || {};
+    var autoItemsOwned = 0; window.CATALOG.forEach(function (it) { if ((it.cps || 0) > 0) autoItemsOwned += (G.state.owned[it.id] || 0); });
+    var rawName = G.state.settings.anonymous === true
+      ? ('Player #' + String(uid).slice(-4))
+      : (((prof.displayName) || (G.user.email || 'player').split('@')[0]).slice(0, 30) || 'player');
+    // rules: name safe_text(30,1) / bio safe_text(60) reject < and > — strip them so a profile bio/name can never break the mirror
+    var safeName = String(rawName).replace(/[<>]/g, '').slice(0, 30) || 'player';
+    var life = Math.max(0, Number(G.state.lifetimeScore) || 0);
+    // board_user_write requires score/lifetimeScore <= saves/{uid}.lifetimeScore — cap at the value actually saved
+    // (the game ticks between the save write and this write, so G.state.lifetimeScore can be a few points higher)
+    if (typeof lifeCap === 'number' && lifeCap >= 0 && lifeCap < life) life = lifeCap;
+    var clamp = function (v, max) { v = Number(v) || 0; return v < 0 ? 0 : (v > max ? max : v); };
+    var payload = {
+      uid: uid, name: safeName, score: life, lifetimeScore: life,
+      manualCPS: clamp(G.derived.manualCPS, 1e15), autoCPS: clamp(G.derived.autoCPS, 1e15),
+      stardust: clamp(G.state.stardust, 1e15), updatedAt: Math.min(1e15, nowTs),
+      hidden: false, dq: false, pinned: false, flagged: false,
+      streak: Math.min(100000, Math.floor(Number(G.state.dailyStreak) || 0)),
+      pbScore: Math.max(0, Math.min(Number(G.state.pbScore) || 0, life)),
+      peakManualCPS: clamp(G.state.peakManualCPS, 1e15),
+      pureScore: autoItemsOwned === 0 ? life : 0,
+      epics: Math.min(20, Math.floor(Number(G.derived.epicsCount) || 0)),
+      achCount: Math.min(200, Object.keys(G.state.achievements || {}).length),
+      theme: String((G.state.themes && G.state.themes.equipped) || 'default').slice(0, 40),
+      bio: String(prof.bio || '').replace(/[<>]/g, '').slice(0, 60),
+      weekGained: Math.max(0, life - (G.state.weekLife0 || 0)),
+      anon: G.state.settings.anonymous === true
+    };
+    // #183 keep admin-set fields (rules allow keeping, never editing/clearing them)
+    if (mine) ['hidden', 'dq', 'pinned', 'flagged', 'group', 'badge'].forEach(function (k) { if (mine[k] !== undefined) payload[k] = mine[k]; });
+    return payload;
+  }
+  async function writeLeaderboardEntry(opts) {
+    opts = opts || {};
+    var uid = G.user && G.user.uid; if (!uid || !G.state || G.guest) return { ok: false, skipped: true, why: 'guest' };
+    var nowTs = opts.now || nowMs();
+    if (!opts.force && opts.reason === 'auto' && (nowTs - (G.lastBoardAt || 0) < 60000)) return { ok: true, skipped: true, why: 'throttled' };
+    var mine = G.leaderboard && G.leaderboard[uid];
+    if (mine === undefined) {
+      // the live listener / poll may not have delivered our entry yet — read it so admin-set hidden/dq/flagged/group/badge are preserved
+      try { var fetched = await S.get('leaderboard/' + uid); if (fetched && typeof fetched === 'object') { mine = fetched; G.leaderboard = G.leaderboard || {}; G.leaderboard[uid] = fetched; } } catch (eM) { }
+    }
+    var blocked = boardBlockedReason(mine);
+    if (blocked) return { ok: false, skipped: true, why: blocked };
+    var lifeCap = opts.lifeCap;
+    if (lifeCap === undefined) {
+      // standalone call (e.g. Join button): cap at the last saved lifetimeScore so the write rule (score <= saves) passes
+      try { var sv = await S.get('saves/' + uid); if (sv && typeof sv.lifetimeScore === 'number') lifeCap = sv.lifetimeScore; } catch (eS) { }
+      if (!(lifeCap > 0)) return { ok: false, skipped: true, why: 'zero' };
+    }
+    var payload = buildBoardPayload(uid, mine, nowTs, lifeCap);
+    try {
+      await S.set('leaderboard/' + uid, payload);
+      G.lastBoardAt = nowTs; G.boardError = '';
+      // update the local mirror immediately (essential in polling mode where onValue is off)
+      G.leaderboard = G.leaderboard || {}; G.leaderboard[uid] = payload;
+      if (G.modal === 'board') renderModalBody();
+      return { ok: true, payload: payload };
+    } catch (eL) {
+      var code = (eL && eL.code) || 'ERROR';
+      G.lastBoardAt = nowTs; // back off auto retries for 60 s; manual Sync now / Join always retries
+      G.boardError = code;
+      console.warn('leaderboard write failed: ' + code, eL && eL.message ? eL.message : eL);
+      if (code === 'PERMISSION_DENIED' && (!G.boardDeniedToastAt || nowMs() - G.boardDeniedToastAt > 30000)) {
+        G.boardDeniedToastAt = nowMs();
+        toast(tr('Leaderboard write blocked by rules (PERMISSION_DENIED) — your score was saved, but your leaderboard entry was not updated.', '리더보드 쓰기가 규칙에 의해 차단되었습니다 (PERMISSION_DENIED) — 점수는 저장됐지만 리더보드 항목은 갱신되지 않았습니다.'), 'err', 5000);
+      }
+      return { ok: false, error: code };
+    }
+  }
   function setSyncBusy(on) {
     var b = $('btnSyncNow'); if (!b) return;
     b.disabled = !!on; b.classList.toggle('spinning', !!on);
@@ -1803,35 +1902,15 @@
       await S.set('saves/' + uid, p.save);
       G.lastSavedOkAt = p.now; G.syncBlocked = false; G.lastSaveError = ''; G.retryAt = 0; G.retryDelay = 0; G.dirty = false;
       // leaderboard mirror (#245 separate throttle: at most 1 write / 60 s for auto saves)
-      try {
-        var mine = G.leaderboard && G.leaderboard[uid];
-        var canBoard = !G.freezeLeaderboards && !(mine && (mine.hidden === true || mine.dq === true || mine.flagged === true)) && G.state.lifetimeScore > 0;
-        var boardDue = (reason !== 'auto') || (p.now - (G.lastBoardAt || 0) >= 60000);
-        if (canBoard && boardDue) {
-          G.lastBoardAt = p.now;
-          var prof = G.profile || {};
-          var autoItemsOwned = 0; window.CATALOG.forEach(function (it) { if ((it.cps || 0) > 0) autoItemsOwned += (G.state.owned[it.id] || 0); });
-          var name = G.state.settings.anonymous === true
-            ? ('Player #' + String(uid).slice(-4))
-            : (((prof.displayName) || (G.user.email || 'player').split('@')[0]).slice(0, 30) || 'player');
-          var payload = {
-            uid: uid, name: name, score: G.state.lifetimeScore, lifetimeScore: G.state.lifetimeScore,
-            manualCPS: G.derived.manualCPS, autoCPS: G.derived.autoCPS, stardust: G.state.stardust || 0, updatedAt: p.now,
-            hidden: false, dq: false, pinned: false, flagged: false,
-            streak: G.state.dailyStreak || 0, pbScore: G.state.pbScore || 0, peakManualCPS: G.state.peakManualCPS || 0,
-            pureScore: autoItemsOwned === 0 ? G.state.lifetimeScore : 0,
-            epics: G.derived.epicsCount || 0, achCount: Object.keys(G.state.achievements || {}).length,
-            theme: (G.state.themes && G.state.themes.equipped) || 'default', bio: String(prof.bio || '').slice(0, 60),
-            weekGained: Math.max(0, (G.state.lifetimeScore || 0) - (G.state.weekLife0 || 0)), anon: G.state.settings.anonymous === true
-          };
-          // #183 keep admin-set fields (rules allow keeping, never editing/clearing them)
-          if (mine) ['hidden', 'dq', 'pinned', 'flagged', 'group', 'badge'].forEach(function (k) { if (mine[k] !== undefined) payload[k] = mine[k]; });
-          await S.set('leaderboard/' + uid, payload);
-        }
-      } catch (eL) { if (!(eL && eL.code === 'PERMISSION_DENIED')) console.warn('leaderboard write failed', eL); }
+      var boardRes = await writeLeaderboardEntry({ reason: reason, now: p.now, lifeCap: p.save.lifetimeScore });
+      if (boardRes && boardRes.error) {
+        setSyncStatus(tr('Saved ', '저장됨 ') + stamp(p.now) + ' · ' + tr(reasonLabelEn, reasonLabelKo) + ' · ⚠ ' + tr('Leaderboard write failed (' + boardRes.error + ')', '리더보드 쓰기 실패 (' + boardRes.error + ')'), 'err');
+        saveLocal();
+        return { ok: true, boardError: boardRes.error };
+      }
       setSyncStatus(tr('Saved ', '저장됨 ') + stamp(p.now) + ' · ' + tr(reasonLabelEn, reasonLabelKo), 'ok');
       saveLocal();
-      return { ok: true };
+      return { ok: true, boardSkipped: (boardRes && boardRes.skipped) ? (boardRes.why || 'skipped') : '' };
     } catch (e) {
       var code = e && e.code ? e.code : '';
       G.lastSaveError = code || (e && e.message) || 'error';
@@ -3066,7 +3145,29 @@
       html += '<div class="stickyMe"><span>#' + (myIdx + 1) + ' ' + esc(myEntry.name) + ' · ' + f(boardValue(myEntry, tab)) + '</span>' +
         (rival ? '<span class="rival">⚔️ ' + tr('Rival: ', '라이벌: ') + esc(rival.name) + ' +' + f(boardValue(rival, tab) - boardValue(myEntry, tab)) + '</span>' : '<span class="rival">👑 ' + tr('You are #1!', '1위입니다!') + '</span>') + '</div>';
     } else {
-      html += '<div class="stickyMe"><span>' + tr('You are not on this board yet — save once to join.', '아직 이 보드에 없습니다 — 한 번 저장하면 참가합니다.') + '</span></div>';
+      var myRaw = G.leaderboard && G.leaderboard[myUid];
+      var inBoardUnfiltered = !!myUid && boardEntries().some(function (e) { return e.uid === myUid; });
+      var statusMsg = '', joinBtn = false;
+      if (myRaw && myRaw.hidden === true) {
+        statusMsg = tr('🔒 Your leaderboard entry is hidden by an admin. Your score is saved, but you are not shown until an admin restores it.', '🔒 관리자가 내 리더보드 항목을 숨겼습니다. 점수는 저장되지만 관리자가 복원할 때까지 표시되지 않습니다.');
+      } else if (myRaw && myRaw.dq === true) {
+        statusMsg = tr('⛔ Your leaderboard entry is disqualified (DQ) by an admin.', '⛔ 관리자가 내 리더보드 항목을 실격(DQ) 처리했습니다.');
+      } else if (myRaw && myRaw.flagged === true) {
+        statusMsg = tr('🚩 Your leaderboard entry is flagged for review by an admin.', '🚩 관리자가 내 리더보드 항목을 검토 대상으로 표시했습니다.');
+      } else if (G.freezeLeaderboards) {
+        statusMsg = tr('🧊 Leaderboards are frozen by an admin — scores cannot be posted right now. Try Sync now again once they are unfrozen.', '🧊 관리자가 리더보드를 동결했습니다 — 지금은 점수를 등록할 수 없습니다. 동결이 풀린 뒤 지금 동기화를 다시 눌러 주세요.');
+      } else if (inBoardUnfiltered && gf !== 'all') {
+        statusMsg = tr('👥 You are on the board, but not in the "' + esc(gf) + '" group filter.', '👥 보드에 있지만 "' + esc(gf) + '" 그룹 필터에 없습니다.') + ' <button type="button" class="btn small" data-board-group="all">' + tr('Show Everyone', '전체 보기') + '</button>';
+      } else if (!(G.state && G.state.lifetimeScore > 0)) {
+        statusMsg = tr('Your lifetime score is 0 — score once to appear on the board.', '누적 점수가 0입니다 — 점수를 올리면 보드에 나타납니다.');
+      } else if (G.boardError === 'PERMISSION_DENIED') {
+        statusMsg = tr('⚠ Your leaderboard write was blocked by rules (PERMISSION_DENIED). Your save succeeded — try again.', '⚠ 리더보드 쓰기가 규칙에 의해 차단되었습니다 (PERMISSION_DENIED). 저장은 됐습니다 — 다시 시도해 주세요.');
+        joinBtn = true;
+      } else {
+        statusMsg = tr('You are not on this board yet — save once to join.', '아직 이 보드에 없습니다 — 한 번 저장하면 참가합니다.');
+        joinBtn = true;
+      }
+      html += '<div class="stickyMe"><span id="boardJoinStatus">' + statusMsg + '</span>' + (joinBtn ? ' <button type="button" class="btn small btn-primary" id="btnBoardJoin">🔄 ' + tr('Sync now / Join leaderboard', '지금 동기화 / 리더보드 참가') + '</button>' : '') + '</div>';
     }
     if (G.boardInspect && G.leaderboard[G.boardInspect]) {
       var ie = G.leaderboard[G.boardInspect];
@@ -3990,6 +4091,18 @@
       if ((el = tgt.closest('[data-theme-tab]'))) { G.tabs.themes = el.getAttribute('data-theme-tab'); renderThemesModal(); return; }
       if ((el = tgt.closest('[data-board-tab]'))) { G.tabs.board = el.getAttribute('data-board-tab'); renderBoardModal(); return; }
       if ((el = tgt.closest('[data-board-group]'))) { G.boardGroup = el.getAttribute('data-board-group'); renderBoardModal(); return; }
+      if ((el = tgt.closest('#btnBoardJoin'))) {
+        if (el.disabled) return;
+        el.disabled = true; el.textContent = '⏳ ' + tr('Syncing…', '동기화 중…');
+        doSync('manual').then(function (r) {
+          if (r && r.boardError) toast(tr('Leaderboard write failed (' + r.boardError + ')', '리더보드 쓰기 실패 (' + r.boardError + ')'), 'err', 4000);
+          else if (r && r.ok && r.boardSkipped) toast(tr('Leaderboard entry not updated (' + r.boardSkipped + ')', '리더보드 항목이 갱신되지 않았습니다 (' + r.boardSkipped + ')'), 'warn', 4000);
+          else if (r && r.ok) toast(tr('Leaderboard entry updated', '리더보드 항목을 갱신했습니다'), 'ok');
+          else toast(tr('Sync failed (' + ((r && r.error) || (r && r.reason) || 'error') + ')', '동기화 실패 (' + ((r && r.error) || (r && r.reason) || 'error') + ')'), 'err', 4000);
+          if (G.modal === 'board') renderBoardModal();
+        });
+        return;
+      }
       if ((el = tgt.closest('[data-inspect]'))) { var iu = el.getAttribute('data-inspect'); G.boardInspect = (G.boardInspect === iu) ? '' : iu; renderBoardModal(); return; }
       if ((el = tgt.closest('[data-claim]'))) { if (!el.disabled) claimTask(el.getAttribute('data-claim')); return; }
       if ((el = tgt.closest('#btnClaimAll'))) { claimAllTasks(); return; }

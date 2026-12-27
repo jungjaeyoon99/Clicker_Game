@@ -78,7 +78,7 @@
   /* ── admin log helper ─────────────────────────────────────────────────── */
   function logRec(action, target, before, after, note, targetUid) {
     var k = S.pushKey('adminLogs'); var u = A.user;
-    var rec = { id: k, at: now(), action: String(action).slice(0, 80), actorUid: u.uid, actorEmail: u.email || '', actorRole: 'admin',
+    var rec = { id: k, at: now(), action: String(action).slice(0, 80), actorUid: u.uid, actorEmail: String(u.email || '').slice(0, 120), actorRole: 'admin',
       target: String(target || '').slice(0, 200), before: typeof before === 'string' ? before.slice(0, 6000) : JSON.stringify(before === undefined ? null : before).slice(0, 6000),
       after: typeof after === 'string' ? after.slice(0, 6000) : JSON.stringify(after === undefined ? null : after).slice(0, 6000), deleted: false };
     if (targetUid) rec.targetUid = String(targetUid).slice(0, 64);
@@ -2086,7 +2086,12 @@
   }
   async function saveConfigSnapshot(silent) {
     var id = 'cfg-' + now().toString(36);
-    var rec = { id: id, name: 'Config snapshot ' + new Date().toLocaleString(), description: 'settings + economy', data: JSON.stringify({ settings: A.data.settings || {}, economy: A.data.economy || {} }).slice(0, 60000), createdAt: now(), createdBy: A.user.uid, updatedAt: now(), deleted: false };
+    // Locale-independent, fixed-length name (toISOString → 'Config snapshot YYYY-MM-DD HH:MM:SS', 35 chars).
+    // A ko-KR toLocaleString() timestamp made 'Config snapshot ' + stamp 41+ chars → failed the macro name
+    // validate (max 40) with PERMISSION_DENIED. Slice keeps it ≤ 40 no matter what.
+    var stamp = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    var snapName = ('Config snapshot ' + stamp).slice(0, 40);
+    var rec = { id: id, name: snapName, description: 'settings + economy', data: JSON.stringify({ settings: A.data.settings || {}, economy: A.data.economy || {} }).slice(0, 60000), createdAt: now(), createdBy: A.user.uid, updatedAt: now(), deleted: false };
     try { await S.set('macros/' + id, rec); await logAdmin('config.snapshot', 'macros/' + id, null, { name: rec.name }); if (!silent) toast('Config snapshot saved', 'ok'); return rec; } catch (e) { if (!silent) toast('Failed: ' + (e.code || e.message), 'err'); return null; }
   }
   async function restoreConfig() {
@@ -3467,7 +3472,7 @@
 
   var W4 = {
     busy: false, tab: '', confirmRes: null,
-    bulk: { scope: 'all', scopeTag: '', op: 'addTag' },
+    bulk: { scope: 'all', scopeTag: '', op: 'addTag', picked: [], pickSearch: '' },
     dry: null, csvPlan: null,
     acc: { search: '', filter: 'all', page: 1, pageSize: Number(pget('acc_pagesize', '10')) || 10, sortKey: pget('acc_sortkey', 'email'), sortDir: Number(pget('acc_sortdir', '1')) || 1, selected: {}, drawer: '', colsOpen: false },
     giftUid: '', snapUid: '', snapA: '', snapB: '',
@@ -3588,15 +3593,42 @@
   /* ══════════════════════════════════════════════════════════════════════
      BULK OPS 2.0  (#3–#18)
      ══════════════════════════════════════════════════════════════════════ */
-  function bulkScopeUsers() {
+  function bulkScopeUsers(fromDom) {
     var b = W4.bulk; var users = usersList();
-    var scope = $('w2BulkScope') ? $('w2BulkScope').value : b.scope;
-    var tag = $('w2BulkScopeTag') ? $('w2BulkScopeTag').value : b.scopeTag;
-    b.scope = scope; b.scopeTag = tag;
+    if (fromDom !== false) {
+      var scope = $('w2BulkScope') ? $('w2BulkScope').value : b.scope;
+      var tag = $('w2BulkScopeTag') ? $('w2BulkScopeTag').value : b.scopeTag;
+      b.scope = scope; b.scopeTag = tag;
+    }
+    var scope = b.scope, tag = b.scopeTag;
     if (scope === 'approved') return users.filter(function (u) { return u.status === 'approved'; });
     if (scope === 'online') return users.filter(function (u) { return isOnline(u.uid); });
     if (scope === 'tag') return users.filter(function (u) { return tag && (u.tags || {})[tag] === true; });
+    if (scope === 'users') { var pk = b.picked || []; return users.filter(function (u) { return pk.indexOf(u.uid) >= 0; }); }
     return users;
+  }
+  function bulkPickCandidates() {
+    var q = String(W4.bulk.pickSearch || '').toLowerCase().trim();
+    return usersList().filter(function (u) {
+      if (!q) return true;
+      return ((u.displayName || '') + ' ' + (u.email || '') + ' ' + u.uid).toLowerCase().indexOf(q) >= 0;
+    });
+  }
+  function bulkPickRefreshKeepFocus() {
+    var el = $('w2BulkPickSearch'); var a = 0, b = 0; try { a = el.selectionStart; b = el.selectionEnd; } catch (e) { }
+    API.forceRender();
+    var el2 = $('w2BulkPickSearch'); if (el2) { try { el2.focus(); el2.setSelectionRange(a, b); } catch (e2) { } }
+  }
+  function bulkPickHtml() {
+    if (W4.bulk.scope !== 'users') return '';
+    var cand = bulkPickCandidates(); var pk = W4.bulk.picked || [];
+    var shown = cand.slice(0, 120);
+    return '<div class="w2BulkPicker" id="w2BulkPicker" style="margin-top:8px">' +
+      '<div class="inline"><div class="field" style="flex:1;min-width:220px"><label>Search users (name · email · uid)</label><input type="text" id="w2BulkPickSearch" value="' + esc(W4.bulk.pickSearch || '') + '" placeholder="e.g. Jaeyun or user@clicker.test"></div>' +
+      '<div class="rowGap" style="align-items:flex-end"><button type="button" class="btn small" data-w2="bulk-pick-all">Select all shown</button><button type="button" class="btn small" data-w2="bulk-pick-clear">Clear</button><span class="pill" id="w2BulkPickCount">✅ ' + pk.length + ' picked</span></div></div>' +
+      '<div class="w2BulkPickList" style="max-height:210px;overflow:auto;margin-top:6px;border:1px solid var(--border,#333);border-radius:8px;padding:4px">' +
+      (shown.length ? shown.map(function (u) { var on = pk.indexOf(u.uid) >= 0; return '<label class="chk" style="display:block;padding:3px 4px"><input type="checkbox" data-w2-bulkpick="' + esc(u.uid) + '"' + (on ? ' checked' : '') + '> ' + esc(u.displayName || '(no name)') + ' <span class="muted">· ' + esc(u.email || '') + ' · <code>' + esc(u.uid) + '</code></span></label>'; }).join('') : '<span class="muted">No users match this search.</span>') +
+      '</div>' + (cand.length > shown.length ? '<p class="muted" style="font-size:11px">… and ' + (cand.length - shown.length) + ' more — refine the search.</p>' : '') + '</div>';
   }
   function renderW2Bulk() {
     var tags = allTagCounts();
@@ -3616,14 +3648,16 @@
       '<option value="all"' + (W4.bulk.scope === 'all' ? ' selected' : '') + '>All accounts</option>' +
       '<option value="approved"' + (W4.bulk.scope === 'approved' ? ' selected' : '') + '>Approved only</option>' +
       '<option value="online"' + (W4.bulk.scope === 'online' ? ' selected' : '') + '>Online (5 min)</option>' +
-      '<option value="tag"' + (W4.bulk.scope === 'tag' ? ' selected' : '') + '>🏷️ User Group tag</option></select></div>' +
+      '<option value="tag"' + (W4.bulk.scope === 'tag' ? ' selected' : '') + '>🏷️ User Group tag</option>' +
+      '<option value="users"' + (W4.bulk.scope === 'users' ? ' selected' : '') + '>👤 Specific users</option></select></div>' +
       '<div class="field"><label>Tag</label><select id="w2BulkScopeTag">' + scopeTags + '</select></div>' +
-      '<span class="pill" id="w2BulkCountPill">👥 ' + bulkScopeUsers().length + ' users selected</span></div>' +
+      '<span class="pill" id="w2BulkCountPill">👥 ' + bulkScopeUsers(false).length + ' users selected</span></div>' +
       '<div class="w2TagChipRow" id="w2BulkTagList">' + tagChips + '</div>' +
       '<div class="rowGap" style="margin-top:8px">' +
       '<button type="button" class="btn small" data-w2="bulk-scope" data-scope="all">All</button>' +
       '<button type="button" class="btn small" data-w2="bulk-scope" data-scope="approved">Approved</button>' +
-      '<button type="button" class="btn small" data-w2="bulk-scope" data-scope="online">Online</button></div></div>' +
+      '<button type="button" class="btn small" data-w2="bulk-scope" data-scope="online">Online</button>' +
+      '<button type="button" class="btn small" data-w2="bulk-scope" data-scope="users">👤 Specific users</button></div>' + bulkPickHtml() + '</div></div>' +
 
       /* operation picker + parameters */
       '<div class="card"><h3 class="subTitle" style="margin-top:0">🧰 Operation</h3>' +
@@ -3677,9 +3711,13 @@
     var op = $('w2BulkOp') ? $('w2BulkOp').value : 'addTag';
     W4.bulk.op = op;
     var targets = bulkScopeUsers();
+    if (W4.bulk.scope === 'users' && !targets.length) { toast('👤 Specific users scope: pick at least one user first', 'err'); return null; }
     var updates = {}, rows = [], beforeMap = {}, afterMap = {}, note = '', action = 'w2.bulk.' + op;
     var actor = A.user.uid, at = now();
     var skipped = 0;
+    // Real-time: bump saves/{uid}/updatedAt (clearly newer than the existing save) whenever a bulk op changes
+    // any field of the save, so the player's open tab (saves/{uid} onValue → adoptServerSave) picks it up at once.
+    function touchSave(uid, sv) { var prev = Number(sv && sv.updatedAt) || 0; updates['saves/' + uid + '/updatedAt'] = Math.max(at, prev + 1000); }
     function addRow(uid, before, after) { var u = (A.data.users || {})[uid] || {}; rows.push({ uid: uid, email: u.email || '', name: u.displayName || '', before: before, after: after }); }
     if (op === 'addTag' || op === 'rmTag') {
       var tag = ($('w2BulkTag') ? $('w2BulkTag').value : '').trim();
@@ -3720,6 +3758,7 @@
         var b = [], a = [];
         if (kind === 'manual' || kind === 'both') { updates['saves/' + u.uid + '/personalManualMult'] = mv; b.push('man ' + (sv.personalManualMult == null ? 1 : sv.personalManualMult)); a.push('man ' + mv); }
         if (kind === 'auto' || kind === 'both') { updates['saves/' + u.uid + '/personalAutoMult'] = mv; b.push('auto ' + (sv.personalAutoMult == null ? 1 : sv.personalAutoMult)); a.push('auto ' + mv); }
+        touchSave(u.uid, sv);
         addRow(u.uid, b.join(' · '), a.join(' · '));
       });
       beforeMap = { mult: kind }; afterMap = { mult: mv }; note = 'Bulk multiplier ×' + mv + ' (' + kind + ')';
@@ -3749,6 +3788,7 @@
         var sv = API.saveOf(u.uid); if (!sv) { skipped++; return; }
         var owned = !!((sv.themes || {}).owned || {})[themeId];
         updates['saves/' + u.uid + '/themes/owned/' + themeId] = act === 'grant';
+        touchSave(u.uid, sv);
         addRow(u.uid, owned ? 'owned' : 'not owned', act === 'grant' ? 'owned' : 'not owned');
       });
       beforeMap = { theme: themeId }; afterMap = { theme: themeId, action: act }; note = 'Bulk theme ' + act + ' ' + themeId;
@@ -3761,6 +3801,7 @@
         var next = smode === 'add' ? curv + sval : sval;
         next = Math.min(100000, Math.max(0, Math.round(next)));
         updates['saves/' + u.uid + '/dailyStreak'] = next;
+        touchSave(u.uid, sv);
         addRow(u.uid, 'streak ' + curv, 'streak ' + next);
       });
       beforeMap = { streak: smode }; afterMap = { streak: sval }; note = 'Bulk streak ' + smode + ' ' + sval;
@@ -3779,6 +3820,7 @@
         add = Math.max(0, Math.floor(add));
         updates['saves/' + u.uid + '/score'] = score + add;
         updates['saves/' + u.uid + '/lifetimeScore'] = Math.max(life, score + add);
+        touchSave(u.uid, sv);
         addRow(u.uid, f(score), f(score + add) + ' (+' + f(add) + ')');
       });
       beforeMap = { mode: cmode }; afterMap = { flat: flat, pct: pct, cap: cap }; note = 'Bulk compensate (' + cmode + ')';
@@ -3834,6 +3876,7 @@
         var sc = Number(sv.score) || 0, lf = Number(sv.lifetimeScore) || 0;
         updates['saves/' + uid + '/score'] = sc + add;
         updates['saves/' + uid + '/lifetimeScore'] = Math.max(lf, sc + add);
+        updates['saves/' + uid + '/updatedAt'] = Math.max(at, (Number(sv.updatedAt) || 0) + 1000);
         rows.push({ uid: uid, before: f(sc), after: f(sc + add) + ' (+' + f(add) + ')' });
       }
     });
@@ -4704,6 +4747,12 @@
     var id = el.getAttribute('data-id') || '';
 
     /* bulk */
+    if (act === 'bulk-pick-all') {
+      var pka = W4.bulk.picked || (W4.bulk.picked = []);
+      bulkPickCandidates().forEach(function (u) { if (pka.indexOf(u.uid) < 0) pka.push(u.uid); });
+      W4.dry = null; API.forceRender(); return;
+    }
+    if (act === 'bulk-pick-clear') { W4.bulk.picked = []; W4.dry = null; API.forceRender(); return; }
     if (act === 'bulk-tagchip') { W4.bulk.scope = 'tag'; W4.bulk.scopeTag = el.getAttribute('data-tag') || ''; API.forceRender(); return; }
     if (act === 'bulk-scope') { W4.bulk.scope = el.getAttribute('data-scope') || 'all'; API.forceRender(); return; }
     if (act === 'bulk-preview') { ev.preventDefault(); previewBulk(); return; }
@@ -4883,7 +4932,19 @@
     if (t.id === 'w2CiCat') { W4.ci.category = t.value; API.forceRender(); return; }
     if (t.id === 'w2CiRarity') { W4.ci.rarity = t.value; API.forceRender(); return; }
     if (t.id === 'w2CiSort') { W4.ci.sort = t.value; API.forceRender(); return; }
-    if (t.id === 'w2BulkScope' || t.id === 'w2BulkScopeTag' || t.id === 'w2BulkOp') { if (t.id === 'w2BulkOp') W4.bulk.op = t.value; W4.dry = null; API.forceRender(); return; }
+    if (t.matches('[data-w2-bulkpick]')) {
+      var pu = t.getAttribute('data-w2-bulkpick'); var pk2 = W4.bulk.picked || (W4.bulk.picked = []);
+      var pxi = pk2.indexOf(pu);
+      if (t.checked && pxi < 0) pk2.push(pu); else if (!t.checked && pxi >= 0) pk2.splice(pxi, 1);
+      W4.dry = null;
+      var pcount = $('w2BulkPickCount'); if (pcount) pcount.textContent = '✅ ' + pk2.length + ' picked';
+      updateBulkCount();
+      var apb = $('w2BulkApply'); if (apb) apb.disabled = true;
+      return;
+    }
+    if (t.id === 'w2BulkScope') { W4.bulk.scope = t.value; W4.dry = null; API.forceRender(); return; }
+    if (t.id === 'w2BulkScopeTag') { W4.bulk.scopeTag = t.value; W4.dry = null; API.forceRender(); return; }
+    if (t.id === 'w2BulkOp') { W4.bulk.op = t.value; W4.dry = null; API.forceRender(); return; }
     if (t.id === 'w2SoundCue') { pset('soundcue', t.checked ? '1' : '0'); if (t.checked) w2Beep('ok'); return; }
     if (t.id === 'w2DefaultTab') { pset('defaulttab', t.value || ''); toast(t.value ? 'Default admin tab saved' : 'Default tab cleared', 'ok'); return; }
     if (t.id === 'w2DesktopNotif') {
@@ -4899,6 +4960,7 @@
   }, true);
   document.addEventListener('input', function (ev) {
     var t = ev.target; if (!t || !t.id) return;
+    if (t.id === 'w2BulkPickSearch') { W4.bulk.pickSearch = t.value; clearTimeout(W4._pickT); W4._pickT = setTimeout(function () { bulkPickRefreshKeepFocus(); }, 160); return; }
     if (t.id === 'w2AccSearch') { W4.acc.search = t.value; W4.acc.page = 1; clearTimeout(W4._accT); W4._accT = setTimeout(function () { accRefreshKeepFocus('w2AccSearch'); }, 160); return; }
     scheduleDirtyUpdate();
   });
