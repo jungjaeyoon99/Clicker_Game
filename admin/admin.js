@@ -20,12 +20,12 @@
   var RARITIES = ['common', 'rare', 'epic', 'legendary', 'mythic'];
 
   var GROUPS = [
-    { id: 'overview', label: '📊 현황 · Overview', subs: [['overview', '📊 KPI · Kill Switches · RTDB Sync']] },
-    { id: 'economy', label: '💰 경제 · 게임', subs: [['multipliers', '🎚️ Global Multipliers'], ['offline', '🌙 오프라인 수익 · Offline Earnings'], ['shopBalance', '🏪 Shop Balance Editor'], ['events', '🎉 Events · Theme Bonus'], ['automation', '⚙️ Macros · Scheduled Jobs'], ['simulator', '🧪 Impact Simulator']] },
-    { id: 'custom', label: '✨ 특별 아이템', subs: [['creator', '✨ Custom Items (Create / Manage)'], ['explorer', '🗂️ All Items Explorer']] },
-    { id: 'users', label: '👥 사용자', subs: [['accounts', '📋 All Accounts (Excel)'], ['approvals', '✅ Signup Approvals'], ['rawEditor', '✏️ Raw Value Editor'], ['bulk', '🧹 Bulk Actions · Directives']] },
-    { id: 'live', label: '📡 실시간 · 부정방지', subs: [['sessions', '📡 Live Sessions'], ['flags', '🚩 Flag Review Queue'], ['fingerprint', '🔗 IP / Device Linker'], ['leaderboard', '🏆 Leaderboard Manager']] },
-    { id: 'mod', label: '🛡️ 제재 · 권한 · 기록', subs: [['moderation', '🚫 UID / IP Bans'], ['permissions', '🔐 Permission Matrix'], ['tasks', '📜 Task & Tournament Manager'], ['audit', '📋 Audit Logs (adminLogs)'], ['access', '📈 Access Logs'], ['backup', '💾 Backup · Config Restore'], ['extras', '👑 Head-Admin Extras']] }
+    { id: 'overview', label: '📊 Overview', subs: [['overview', '📊 KPI · Kill Switches · RTDB Sync']] },
+    { id: 'economy', label: '💰 Economy · Game', subs: [['multipliers', '🎚️ Global Multipliers'], ['offline', '🌙 Offline Earnings'], ['shopBalance', '🏪 Shop Balance Editor'], ['events', '🎉 Events · Theme Bonus'], ['automation', '⚙️ Macros · Scheduled Jobs'], ['simulator', '🧪 Impact Simulator'], ['tuning', '🔧 Economy Tuning'], ['liveops', '🎯 Live Ops'], ['redeem', '🎟️ Redeem · Polls']] },
+    { id: 'custom', label: '✨ Special Items', subs: [['creator', '✨ Custom Items (Create / Manage)'], ['explorer', '🗂️ All Items Explorer'], ['themes', '🎨 Custom Themes'], ['achievements', '🎓 Custom Achievements'], ['qr', '📱 QR Code']] },
+    { id: 'users', label: '👥 Users', subs: [['accounts', '📋 All Accounts (Excel)'], ['approvals', '✅ Signup Approvals'], ['rawEditor', '✏️ Raw Value Editor'], ['bulk', '🧹 Bulk Actions · Directives'], ['tags', '🏷️ Groups · Tags'], ['timeline', '🧭 User Timeline'], ['inbox', '📬 Inbox · Feedback']] },
+    { id: 'live', label: '📡 Live · Anti-Cheat', subs: [['sessions', '📡 Live Sessions'], ['flags', '🚩 Flag Review Queue'], ['fingerprint', '🔗 IP / Device Linker'], ['leaderboard', '🏆 Leaderboard Manager'], ['scanners', '🧹 Health Scanners'], ['usage', '📈 RTDB Usage Estimator']] },
+    { id: 'mod', label: '🛡️ Moderation · Permissions · Logs', subs: [['moderation', '🚫 UID / IP Bans'], ['permissions', '🔐 Permission Matrix'], ['tasks', '📜 Task & Tournament Manager'], ['audit', '📋 Audit Logs (adminLogs)'], ['access', '📈 Access Logs'], ['backup', '💾 Backup · Config Restore'], ['extras', '👑 Head-Admin Extras'], ['content', '🧩 Live Content'], ['governance', '🧭 Governance · Security']] }
   ];
 
   var A = {
@@ -83,6 +83,13 @@
       after: typeof after === 'string' ? after.slice(0, 6000) : JSON.stringify(after === undefined ? null : after).slice(0, 6000), deleted: false };
     if (targetUid) rec.targetUid = String(targetUid).slice(0, 64);
     if (note) rec.note = String(note).slice(0, 300);
+    // #185 append-only hash chain: prev = latest chain (or GENESIS), chain = fnv1a(prev|at|action|target|actor)
+    try {
+      var _logs = A.data.adminLogs || {}; var _prev = 'GENESIS', _latest = -1;
+      Object.keys(_logs).forEach(function (kk) { var l = _logs[kk]; if (l && (l.at || 0) >= _latest) { _latest = l.at || 0; _prev = l.chain || l.id || 'GENESIS'; } });
+      rec.prev = String(_prev).slice(0, 64);
+      rec.chain = M.fnv1a(rec.prev + '|' + rec.at + '|' + rec.action + '|' + rec.target + '|' + rec.actorUid);
+    } catch (eChain) { }
     return { key: k, rec: rec };
   }
   async function logAdmin(action, target, before, after, note, targetUid) {
@@ -126,7 +133,9 @@
   }
   async function loadAll() {
     var paths = ['roles', 'permissions', 'users', 'saves', 'customItems', 'customItemIndex', 'userCustomItems', 'userItems', 'settings', 'economy',
-      'macros', 'scheduledJobs', 'customTasks', 'userModeration', 'ipBans', 'adminMemo', 'saveSnapshots', 'leaderboard', 'userDirectives'];
+      'macros', 'scheduledJobs', 'customTasks', 'userModeration', 'ipBans', 'adminMemo', 'saveSnapshots', 'leaderboard', 'userDirectives',
+      'feedback', 'inbox', 'redeemCodes', 'redeemClaims', 'polls', 'changelog', 'customThemes', 'customAchievements', 'funFacts', 'hallOfFame',
+      'monthlyArchive', 'tournaments', 'appeals', 'accountRequests', 'surveys', 'friends', 'referrals'];
     var res = await Promise.all(paths.map(function (p) { return S.get(p).catch(function () { return null; }); }));
     paths.forEach(function (p, i) { A.data[p] = res[i] || {}; });
     A.data.adminLogs = await S.get('adminLogs').catch(function () { return {}; }) || {};
@@ -135,7 +144,9 @@
   }
   function attachListeners() {
     var live = ['roles', 'permissions', 'users', 'saves', 'customItems', 'customItemIndex', 'userCustomItems', 'userItems', 'settings', 'economy',
-      'macros', 'scheduledJobs', 'customTasks', 'userModeration', 'ipBans', 'adminMemo', 'saveSnapshots', 'leaderboard', 'userDirectives'];
+      'macros', 'scheduledJobs', 'customTasks', 'userModeration', 'ipBans', 'adminMemo', 'saveSnapshots', 'leaderboard', 'userDirectives',
+      'feedback', 'inbox', 'redeemCodes', 'pollVotesAdminSkip', 'polls', 'changelog', 'customThemes', 'customAchievements', 'funFacts', 'hallOfFame',
+      'monthlyArchive', 'tournaments', 'appeals', 'accountRequests', 'surveys', 'referrals'];
     live.forEach(function (p) {
       A.unsub.push(S.onValue(p, function (v) { A.data[p] = v || {}; queueRender(); }, function () {}));
     });
@@ -232,7 +243,7 @@
     if (s && s.settings && (s.settings.i18n === 'ko' || s.settings.i18n === 'en')) return s.settings.i18n;
     return 'en';
   }
-  function langLabel(l) { return l === 'ko' ? 'ko · 한국어' : 'en · English'; }
+  function langLabel(l) { return l === 'ko' ? 'ko · Korean' : 'en · English'; }
 
   /* ══════════════════════════════════════════════════════════════════════
      RENDER SHELL
@@ -264,6 +275,7 @@
     // capture user-modified form fields before the DOM is replaced
     var dirty = A.dropDirtyOnce ? null : collectDirtyFields();
     A.dropDirtyOnce = false;
+    var _sx = window.scrollX || 0, _sy = window.scrollY || 0; // #264 scroll-position preservation
     $('groupTabs').innerHTML = gHtml;
     $('subTabs').innerHTML = sHtml;
     $('tabContent').innerHTML = cHtml;
@@ -271,6 +283,7 @@
     captureBaseline();          // pristine values rendered from current data (dirty comparison reference)
     if (dirty) applyDirtyFields(dirty);
     wireAfterRender();
+    try { window.scrollTo(_sx, _sy); } catch (eScroll) { }
     if (keepId) { var el = $(keepId); if (el) { try { el.focus(); if (keepSel) el.setSelectionRange(keepSel[0], keepSel[1]); } catch (e2) {} } }
   }
   function groupBadge(gid) {
@@ -310,6 +323,7 @@
       case 'backup': return renderBackup();
       case 'extras': return renderExtras();
     }
+    if (window.ClickerAdminV3 && window.ClickerAdminV3.render && window.ClickerAdminV3.render[sub]) return window.ClickerAdminV3.render[sub]();
     return '<p class="muted">Unknown tab.</p>';
   }
 
@@ -363,7 +377,7 @@
       '<button class="btn small" data-interval="15">15s</button><button class="btn small" data-interval="30">30s</button><button class="btn small" data-interval="60">60s</button><button class="btn small" data-interval="120">120s</button><button class="btn small" data-interval="300">300s</button></div>' +
       '<div class="muted" style="font-size:12px;margin-top:8px">Current: <b id="curInterval">' + (st.saveIntervalSec || 60) + ' s</b> · last changed ' + ago(st.updatedAt) + ' by ' + esc(st.updatedBy || '—') + '</div></div>';
 
-    return '<h2 class="secTitle">📊 현황 · Overview</h2>' + kpi + '<div class="grid cols-2" style="margin-top:12px">' + ks + interval + '</div>' + '<div style="margin-top:12px">' + chart + '</div>';
+    return '<h2 class="secTitle">📊 Overview</h2>' + kpi + '<div class="grid cols-2" style="margin-top:12px">' + ks + interval + '</div>' + '<div style="margin-top:12px">' + chart + '</div>';
   }
   function kpiCard(k, v, s, id) { return '<div class="card kpi"><div class="k">' + esc(k) + '</div><div class="v" id="' + (id || '') + '">' + esc(v) + '</div><div class="s">' + esc(s || '') + '</div></div>'; }
 
@@ -407,7 +421,7 @@
       '<div class="field" style="margin-top:8px"><label>Expires at (local time, optional — empty = permanent until changed)</label><input type="datetime-local" id="ecExp" value="' + esc(exp) + '"></div>' +
       '<p class="muted" style="font-size:12px;margin:0 0 6px">' + (e.multiplierExpiresAt ? (e.multiplierExpiresAt > now() ? ('Active until ' + dt(e.multiplierExpiresAt)) : ('Expired ' + dt(e.multiplierExpiresAt) + ' — reset to ×1')) : 'No expiry set — multipliers stay active until changed.') + '</p>' +
       '<div class="rowBtns"><button class="btn btn-primary" id="btnSaveMultipliers">Apply multipliers</button><button class="btn" id="btnResetMultipliers">Reset to ×1</button></div>' +
-      '<p class="muted" style="font-size:12px;margin:8px 0 0">🌙 Offline earnings: <b id="offlineSummary">' + (oc.enabled ? ('×' + oc.mult + ' · ' + Math.round(oc.rate * 1000) / 10 + '% rate · cap ' + Big.fmtDuration(oc.maxSec * 1000)) : 'OFF (disabled)') + '</b> — edit in the 🌙 오프라인 수익 · Offline Earnings sub-tab.</p></div>' +
+      '<p class="muted" style="font-size:12px;margin:8px 0 0">🌙 Offline earnings: <b id="offlineSummary">' + (oc.enabled ? ('×' + oc.mult + ' · ' + Math.round(oc.rate * 1000) / 10 + '% rate · cap ' + Big.fmtDuration(oc.maxSec * 1000)) : 'OFF (disabled)') + '</b> — edit in the 🌙 Offline Earnings sub-tab.</p></div>' +
       '<div class="card"><h3 class="subTitle" style="margin-top:0">🔥 Global Fever Time</h3>' +
       '<div class="inline"><div class="field"><label>Fever multiplier</label><input type="number" id="feverMultIn" step="0.5" min="1" max="100" value="' + (e.feverMult || 2) + '"></div>' +
       '<div class="field"><label>Minutes from now</label><input type="number" id="feverMin" step="1" min="1" max="240" value="15"></div>' +
@@ -462,7 +476,7 @@
     var enabled = o.mult > 0 && o.maxSec > 0;
     var ratePct = Math.round(M.OFFLINE_BASE_RATE * o.mult * 1000) / 10;
     var capTxt = Big.fmtDuration(o.maxSec * 1000);
-    return '<h2 class="secTitle">🌙 오프라인 수익 · Offline Earnings</h2>' +
+    return '<h2 class="secTitle">🌙 Offline Earnings</h2>' +
       '<div class="grid cols-2"><div class="card"><h3 class="subTitle" style="margin-top:0">Global offline earnings — <code>economy/offlineMult</code> · <code>economy/offlineMaxSec</code></h3>' +
       '<p class="muted" style="font-size:12.5px;margin-top:0">When a player returns after being away (≥ 30 s) they receive <b>Auto CPS × time away × 50% × offline multiplier</b>, capped at the max duration. Set <b>multiplier 0</b> or <b>max duration 0</b> to disable offline earnings completely. Game clients read this live on sign-in and show it in the “Welcome back” modal.</p>' +
       '<div class="inline">' +
@@ -700,7 +714,7 @@
       var grants = activeAssignees(c._id);
       var grantedHtml = grants.length ? grants.map(function (g) {
         return '<span class="pill" style="margin:1px;display:inline-flex;align-items:center;gap:4px">' + esc(unameOf(g.uid)) + ' <span class="muted">(' + esc(g.uid) + ')</span> ×' + g.count +
-          ' <button class="btn small btn-danger" style="padding:0 5px;font-size:10px" data-ci-unassign="' + esc(c._id) + '" data-ci-uid="' + esc(g.uid) + '">Unassign · 취소</button></span>';
+          ' <button class="btn small btn-danger" style="padding:0 5px;font-size:10px" data-ci-unassign="' + esc(c._id) + '" data-ci-uid="' + esc(g.uid) + '">Unassign</button></span>';
       }).join(' ') : '—';
       return '<tr><td><b>' + esc(c.emoji || '✨') + ' ' + esc(c.name) + '</b><div class="muted" style="font-size:11px">' + esc(c.id) + ' · ' + esc(c.rarity) + '</div></td>' +
         '<td><span class="pill ' + (c.mode === 'sale' ? 'ok' : (c.mode === 'assigned' ? 'info' : 'warn')) + '">' + esc(c.mode) + '</span>' + (idx ? ' <span class="muted" style="font-size:11px">indexed</span>' : ' <span class="muted" style="font-size:11px">not listed</span>') + '</td>' +
@@ -718,9 +732,9 @@
       return '<tr data-ci-deleted-row="' + esc(c._id) + '"><td><b>' + esc(c.emoji || '✨') + ' ' + esc(c.name) + '</b><div class="muted" style="font-size:11px">' + esc(c.id) + ' · ' + esc(c.rarity) + '</div></td>' +
         '<td><span class="pill">' + esc(c.mode) + '</span></td>' +
         '<td>' + esc(dt(c.deletedAt)) + '</td><td class="muted">' + esc(c.deletedBy || '—') + '</td>' +
-        '<td><button class="btn small btn-ok" data-ci-restore="' + esc(c._id) + '">♻️ Restore · 복구</button></td></tr>';
+        '<td><button class="btn small btn-ok" data-ci-restore="' + esc(c._id) + '">♻️ Restore</button></td></tr>';
     }).join('');
-    var deletedCard = '<div class="card" id="deletedCustomItemsCard" style="margin-top:12px"><h3 class="subTitle" style="margin-top:0">🗑️ Deleted custom items (' + deleted.length + ') · 삭제된 아이템 복구</h3>' +
+    var deletedCard = '<div class="card" id="deletedCustomItemsCard" style="margin-top:12px"><h3 class="subTitle" style="margin-top:0">🗑️ Deleted custom items (' + deleted.length + ') · restore deleted items</h3>' +
       '<p class="muted" style="font-size:12px;margin-top:0">Soft-deleted items stay in <code>customItems</code> with <code>deleted:true</code>. <b>Restore</b> sets <code>deleted:false</code> and re-adds the <code>customItemIndex</code> entry for <code>sale</code>/<code>assigned</code> items (bumps <code>updatedAt</code>, logs <code>customItem.restore</code>).</p>' +
       '<div class="tableWrap"><table class="tbl" id="deletedCustomItemsTable"><thead><tr><th>Item</th><th>Mode</th><th>Deleted at</th><th>Deleted by</th><th>Action</th></tr></thead><tbody>' + (delRows || '<tr><td colspan="5" class="muted">No soft-deleted custom items.</td></tr>') + '</tbody></table></div></div>';
     return '<h2 class="secTitle">✨ Admin Custom Items — dedicated space</h2>' +
@@ -842,9 +856,9 @@
     var options = usersArr().map(function (u) { return '<option value="' + esc(u.uid) + '">' + esc((u.displayName || '') + ' · ' + (u.email || '') + ' (' + u.uid + ')') + '</option>'; }).join('');
     var current = activeAssignees(id);
     var curHtml = current.length ? '<div class="card" style="background:var(--bg2)"><h4 class="subSub" style="margin-top:0">Currently assigned (' + current.length + ')</h4>' +
-      current.map(function (g) { return '<div class="inline" style="justify-content:space-between;align-items:center;gap:8px"><span>' + esc(unameOf(g.uid)) + ' · <code>' + esc(g.uid) + '</code> · ×' + g.count + '</span><button class="btn small btn-danger" data-ci-unassign="' + esc(id) + '" data-ci-uid="' + esc(g.uid) + '">Unassign · Assign 취소</button></div>'; }).join('') + '</div>' : '<p class="muted">Nobody is currently assigned this item.</p>';
+      current.map(function (g) { return '<div class="inline" style="justify-content:space-between;align-items:center;gap:8px"><span>' + esc(unameOf(g.uid)) + ' · <code>' + esc(g.uid) + '</code> · ×' + g.count + '</span><button class="btn small btn-danger" data-ci-unassign="' + esc(id) + '" data-ci-uid="' + esc(g.uid) + '">Unassign</button></div>'; }).join('') + '</div>' : '<p class="muted">Nobody is currently assigned this item.</p>';
     openAdminModal('🎁 Assign "' + c.name + '" to user(s)',
-      '<p class="muted">Grants the item directly to the selected users (writes <code>userCustomItems/&lt;uid&gt;/' + esc(id) + '</code>). They will see it in the Special space with a <b>할당됨 · ASSIGNED</b> badge.</p>' +
+      '<p class="muted">Grants the item directly to the selected users (writes <code>userCustomItems/&lt;uid&gt;/' + esc(id) + '</code>). They will see it in the Special space with a <b>ASSIGNED</b> badge.</p>' +
       curHtml +
       '<div class="field"><label>Users (Ctrl/Cmd-click for multiple)</label><select id="ciAssignSel" multiple size="8">' + options + '</select></div>' +
       '<div class="field"><label>Count per user</label><input type="number" id="ciAssignCount" value="1" min="1" max="1000"></div>' +
@@ -894,7 +908,7 @@
         }
       }
       var acts = (savedUid ? '<button class="btn small btn-ok" data-x-add="' + esc(r.id) + '" data-x-kind="' + r.kind + '">+1</button> <button class="btn small btn-danger" data-x-remove="' + esc(r.id) + '" data-x-kind="' + r.kind + '">remove</button>' : '<span class="muted">pick user</span>') +
-        ' <button class="btn small btn-gold" data-x-who="' + esc(r.id) + '" data-x-who-kind="' + r.kind + '">🔍 Who owns? · 보유자 조회</button>';
+        ' <button class="btn small btn-gold" data-x-who="' + esc(r.id) + '" data-x-who-kind="' + r.kind + '">🔍 Who owns? · check owners</button>';
       return '<tr><td><span class="pill ' + (r.kind === 'regular' ? '' : 'info') + '">' + r.kind + '</span></td><td>' + r.icon + ' ' + esc(r.name) + '<div class="muted" style="font-size:11px">' + esc(r.id) + '</div></td><td>' + esc(r.group) + '</td><td>' + esc(r.power) + '</td><td class="num">' + f(r.cost) + '</td><td><span class="pill">' + esc(r.status) + '</span></td>' +
         '<td class="num">' + esc(has) + '</td><td>' + acts + '</td></tr>';
     }).join('');
@@ -903,7 +917,7 @@
       '<div class="card"><div class="inline"><div class="field"><label>Search</label><input type="text" id="explorerSearch" value="' + esc(A.explorerSearch) + '" placeholder="name / id / era"></div>' +
       '<div class="field"><label>Kind</label><select id="explorerKind"><option value="all"' + (A.explorerKind === 'all' ? ' selected' : '') + '>All</option><option value="regular"' + (A.explorerKind === 'regular' ? ' selected' : '') + '>Regular</option><option value="custom"' + (A.explorerKind === 'custom' ? ' selected' : '') + '>Custom (admin)</option></select></div>' +
       '<div class="field" style="min-width:280px"><label>Per-user add/remove target</label><select id="explorerUser">' + userOpts + '</select></div>' +
-      '<div class="field" style="min-width:280px"><label>Per-Item Ownership Lookup · 아이템별 보유 현황</label><select id="explorerLookupSel">' + lookupOpts + '</select></div></div>' +
+      '<div class="field" style="min-width:280px"><label>Per-Item Ownership Lookup</label><select id="explorerLookupSel">' + lookupOpts + '</select></div></div>' +
       noSaveNotice +
       '<p class="muted" style="font-size:12px">Pick a user, then use <b>+1</b> / <b>remove</b> on any item row to add or soft-remove it for that user. Regular items write <code>saves/&lt;uid&gt;/owned/&lt;id&gt;</code> (+ <code>updatedAt</code> so an open game tab adopts it live) + a <code>userItems</code> record; custom items write <code>userCustomItems/&lt;uid&gt;/&lt;id&gt;</code> (draft items switch to assigned mode so that user can see them; sale items stay on sale). Every change is logged. Press <b>🔍 Who owns?</b> (or pick an item above) to see every user holding that item with inline count editing.</p></div>' +
       '<div class="tableWrap" style="margin-top:10px"><table class="tbl" id="explorerTable"><thead><tr><th>Kind</th><th>Item</th><th>Group</th><th>Power</th><th class="num">Cost</th><th>Status</th><th class="num">Owned by user</th><th>Action</th></tr></thead><tbody>' + (body || '<tr><td colspan="8" class="muted">No items match.</td></tr>') + '</tbody></table></div>' + explorerLookupHtml();
@@ -991,7 +1005,7 @@
     catch (e) { toast('Failed: ' + (e.code || e.message) + (e.path ? ' @ ' + e.path : ''), 'err', 4200); return false; }
   }
 
-  /** Soft-revoke one user's assigned custom item (Unassign · Assign 취소). Purchased customOwned counts are untouched. */
+  /** Soft-revoke one user's assigned custom item (Unassign). Purchased customOwned counts are untouched. */
   async function unassignCustomItem(itemId, uid) {
     var rec = ((A.data.userCustomItems || {})[uid] || {})[itemId];
     if (!rec || rec.deleted === true) { toast('No active assignment for that user', 'warn'); return false; }
@@ -1103,17 +1117,17 @@
     visible.sort(function (a, b) { return (b.total - a.total) || String(a.name || a.email).localeCompare(String(b.name || b.email)); });
     var rows = visible.map(function (x) {
       var assignedCell = kind === 'custom'
-        ? '<input type="number" id="xl-assigned-' + esc(x.uid) + '" min="0" step="1" value="' + x.assigned + '" style="width:78px"> <button class="btn small btn-primary" data-xl-set-assigned="' + esc(x.uid) + '">Set · 저장</button>'
+        ? '<input type="number" id="xl-assigned-' + esc(x.uid) + '" min="0" step="1" value="' + x.assigned + '" style="width:78px"> <button class="btn small btn-primary" data-xl-set-assigned="' + esc(x.uid) + '">Set</button>'
         : '<span class="muted">—</span>';
       return '<tr data-xl-row="' + esc(x.uid) + '"><td><b>' + esc(x.name) + '</b><div class="muted" style="font-size:11px">' + esc(x.email) + '</div><div class="muted" style="font-size:10.5px">' + esc(x.uid) + '</div></td>' +
-        '<td class="num"><input type="number" id="xl-owned-' + esc(x.uid) + '" min="0" step="1" value="' + x.owned + '" style="width:78px"> <button class="btn small btn-primary" data-xl-set-owned="' + esc(x.uid) + '" data-xl-kind="' + esc(kind) + '">Set · 저장</button></td>' +
+        '<td class="num"><input type="number" id="xl-owned-' + esc(x.uid) + '" min="0" step="1" value="' + x.owned + '" style="width:78px"> <button class="btn small btn-primary" data-xl-set-owned="' + esc(x.uid) + '" data-xl-kind="' + esc(kind) + '">Set</button></td>' +
         '<td class="num" data-xl-assigned-cell="' + esc(x.uid) + '">' + assignedCell + '</td>' +
         '<td class="num"><b data-xl-total="' + esc(x.uid) + '">' + x.total + '</b></td>' +
         '<td><button class="btn small btn-ok" data-xl-add="' + esc(x.uid) + '">+1</button> <button class="btn small btn-danger" data-xl-sub="' + esc(x.uid) + '">−1</button>' +
-        (kind === 'custom' && x.assigned > 0 ? ' <button class="btn small btn-danger" data-xl-unassign="' + esc(x.uid) + '" data-xl-id="' + esc(id) + '">Unassign · 취소</button>' : '') + '</td></tr>';
+        (kind === 'custom' && x.assigned > 0 ? ' <button class="btn small btn-danger" data-xl-unassign="' + esc(x.uid) + '" data-xl-id="' + esc(id) + '">Unassign</button>' : '') + '</td></tr>';
     }).join('');
     return '<div class="card" id="explorerLookupCard" style="margin-top:12px">' +
-      '<h3 class="subTitle" style="margin-top:0">🔍 Per-Item Ownership Lookup · 아이템별 사용자 보유 현황 — ' + esc(icon) + ' ' + esc(name) + ' <span class="pill">' + esc(kind) + '</span> <span class="muted" style="font-size:11.5px">' + esc(id) + '</span> <button class="btn small" id="btnLookupClose">✕ Close</button></h3>' +
+      '<h3 class="subTitle" style="margin-top:0">🔍 Per-Item Ownership Lookup — ' + esc(icon) + ' ' + esc(name) + ' <span class="pill">' + esc(kind) + '</span> <span class="muted" style="font-size:11.5px">' + esc(id) + '</span> <button class="btn small" id="btnLookupClose">✕ Close</button></h3>' +
       '<p class="muted" id="xLookupSummary" style="font-size:12.5px;margin:0 0 6px">Owners: ' + owners.length + ' users · Total owned: ' + totalOwned + ' · Total assigned: ' + totalAssigned + '</p>' +
       '<label class="chk" style="margin-bottom:6px"><input type="checkbox" id="chkExplorerShowZero"' + (A.explorerShowZero ? ' checked' : '') + '> Show users with 0</label>' +
       '<div class="tableWrap" style="max-height:460px"><table class="tbl" id="explorerLookupTable"><thead><tr><th>User (Name / Email / UID)</th><th class="num">' + (kind === 'custom' ? 'Owned (customOwned)' : 'Owned (owned)') + '</th><th class="num">Assigned (userCustomItems)</th><th class="num">Total</th><th>Quick actions</th></tr></thead><tbody>' +
@@ -1200,7 +1214,7 @@
       '<div id="scoreDiff" class="muted" style="font-size:12px;margin-top:8px">Enter a value to preview Before → After.</div>' +
       '<p class="muted" style="font-size:12px">Writes <code>saves/{uid}/score</code> + <code>updatedAt</code> (and raises <code>lifetimeScore</code> when the new score exceeds it). Logged to <code>adminLogs</code> (<code>user.score.edit</code>). Admin password re-auth required.</p>' +
       '<div class="rowBtns"><button class="btn btn-gold" id="scoreApplyBtn">💾 Apply score change (re-auth)</button> <button class="btn" id="scoreCancelBtn">Cancel</button></div>';
-    openAdminModal('✏️ Edit Score · 점수 변경 — ' + unameOf(uid), html, 'scoreedit');
+    openAdminModal('✏️ Edit Score — ' + unameOf(uid), html, 'scoreedit');
     $('scoreCancelBtn').onclick = function () { closeAdminModal(); };
     var redraw = function () { var box = $('scoreDiff'); if (box) box.innerHTML = scoreDiffHtml(uid, $('scoreOp').value, $('scoreVal').value); };
     $('scoreVal').addEventListener('input', redraw); $('scoreOp').addEventListener('change', redraw);
@@ -1212,7 +1226,7 @@
     };
   }
 
-  /* ── Remote import data (원격 데이터 가져오기) — CLICKER1 code or raw JSON → any target user ── */
+  /* ── Remote import data (remote data import) — CLICKER1 code or raw JSON → any target user ── */
   function rimSummary(s) {
     return { score: s.score || 0, lifetimeScore: s.lifetimeScore || 0, stardust: s.stardust || 0, owned: Object.keys(s.owned || {}).length,
       customOwned: Object.keys(s.customOwned || {}).length, epics: Object.keys(s.epics || {}).length, prestiges: s.prestiges || 0 };
@@ -1266,7 +1280,7 @@
       '<div id="rimDiff" class="muted" style="font-size:12px;margin-top:6px">Paste a backup and press Preview.</div>' +
       '<p class="muted" style="font-size:12px">The current save is archived to <code>saveSnapshots/' + esc(uid) + '</code> first (soft backup). The normalized save is written to <code>saves/' + esc(uid) + '</code> with a bumped <code>updatedAt</code> so the live game adopts it, and a <code>user.import</code> entry is appended to <code>adminLogs</code>. Admin password re-auth required.</p>' +
       '<div class="rowBtns"><button class="btn btn-gold" id="rimApply">📥 Import data (re-auth)</button> <button class="btn" id="rimCancel">Cancel</button></div>';
-    openAdminModal('📥 Remote Import Data · 원격 데이터 가져오기 — ' + unameOf(uid), html, 'remoteimport');
+    openAdminModal('📥 Remote Import Data — ' + unameOf(uid), html, 'remoteimport');
     $('rimCancel').onclick = function () { closeAdminModal(); };
     $('rimPreview').onclick = function () { var box = $('rimDiff'); if (box) box.innerHTML = rimDiffHtml(uid, $('rimText').value); };
     $('rimApply').onclick = async function () { var ok = await remoteImportApply(uid, 'rimText'); if (ok) { closeAdminModal(); A.dropDirtyOnce = true; A.allowFocusedRender = true; queueRender(); } };
@@ -1314,7 +1328,7 @@
       return '<tr data-uid="' + esc(r.uid) + '" class="' + (A.selectedUid === r.uid ? 'selected' : '') + '"><td>' + esc(r.email) + '<div class="muted" style="font-size:11px">' + esc(r.uid) + '</div></td><td>' + esc(r.name) + '</td><td><span class="pill ' + (r.role === 'admin' ? 'info' : '') + '">' + esc(r.role) + '</span></td>' +
         '<td><span class="pill ' + (r.status === 'approved' ? 'ok' : (r.status === 'pending' ? 'warn' : 'danger')) + '">' + esc(r.status) + '</span> ' + st + '</td>' +
         '<td><span class="pill ' + (r.lang === 'ko' ? 'info' : '') + '" data-user-lang-pill="' + esc(r.uid) + '">' + esc(r.lang) + '</span> <select data-user-lang="' + esc(r.uid) + '" title="Change user language (Before → After diff + adminLogs)" style="width:74px;padding:3px 4px;font-size:11px"><option value="en"' + (r.lang === 'en' ? ' selected' : '') + '>en</option><option value="ko"' + (r.lang === 'ko' ? ' selected' : '') + '>ko</option></select></td>' +
-        '<td class="num">' + f(r.score) + ' <button class="btn small btn-gold" data-edit-score="' + esc(r.uid) + '" title="Edit this user score (Set / Add / Subtract / Multiply) — admin only">✏️ Edit Score · 점수 변경</button></td><td class="num">' + f(r.lifetime) + '</td><td class="num">' + f(r.auto) + '</td><td class="num">' + f(r.manual) + '</td><td class="num">' + f(r.stardust) + '</td><td class="num">' + r.prestiges + '</td><td>' + ago(r.active) + '</td><td>' + esc(r.flags) + '</td>' +
+        '<td class="num">' + f(r.score) + ' <button class="btn small btn-gold" data-edit-score="' + esc(r.uid) + '" title="Edit this user score (Set / Add / Subtract / Multiply) — admin only">✏️ Edit Score</button></td><td class="num">' + f(r.lifetime) + '</td><td class="num">' + f(r.auto) + '</td><td class="num">' + f(r.manual) + '</td><td class="num">' + f(r.stardust) + '</td><td class="num">' + r.prestiges + '</td><td>' + ago(r.active) + '</td><td>' + esc(r.flags) + '</td>' +
         '<td><button class="btn small" data-remote-import="' + esc(r.uid) + '" title="Remote import a CLICKER1 code or raw JSON save into this user">📥 Import</button></td></tr>';
     }).join('');
     return '<h2 class="secTitle">📋 All Accounts <span class="muted" style="font-size:13px;font-weight:400">— ' + rows.length + ' accounts · click a row to select (Raw Value Editor / Explorer / Directives)</span></h2>' +
@@ -1392,9 +1406,9 @@
       var st = u.status || 'pending';
       return '<tr data-approval-row="' + esc(u.uid) + '"><td>' + esc(u.email) + '<div class="muted" style="font-size:11px">' + esc(u.uid) + '</div></td><td>' + esc(u.displayName || '') + '</td><td>' + dt(u.createdAt) + '</td>' +
         '<td><span class="pill ' + (st === 'approved' ? 'ok' : (st === 'pending' ? 'warn' : 'danger')) + '" data-status-pill="' + esc(u.uid) + '">' + esc(st) + '</span></td>' +
-        '<td><button class="btn small btn-ok" data-approve="' + esc(u.uid) + '"' + (st === 'approved' ? ' disabled' : '') + '>✅ Approve · 승인</button> ' +
-        '<button class="btn small" data-set-status="' + esc(u.uid) + '" data-status-val="pending"' + (st === 'pending' ? ' disabled' : '') + '>⏳ Set Pending · 대기</button> ' +
-        '<button class="btn small btn-danger" data-reject="' + esc(u.uid) + '"' + (st === 'rejected' ? ' disabled' : '') + '>⛔ Reject · 거절</button></td></tr>';
+        '<td><button class="btn small btn-ok" data-approve="' + esc(u.uid) + '"' + (st === 'approved' ? ' disabled' : '') + '>✅ Approve</button> ' +
+        '<button class="btn small" data-set-status="' + esc(u.uid) + '" data-status-val="pending"' + (st === 'pending' ? ' disabled' : '') + '>⏳ Set Pending</button> ' +
+        '<button class="btn small btn-danger" data-reject="' + esc(u.uid) + '"' + (st === 'rejected' ? ' disabled' : '') + '>⛔ Reject</button></td></tr>';
     }).join('');
     var tabs = [['all', 'All'], ['pending', 'Pending'], ['approved', 'Approved'], ['rejected', 'Rejected']].map(function (x) {
       return '<button type="button" class="btn small ' + (filter === x[0] ? 'btn-primary' : '') + '" data-approval-tab="' + x[0] + '">' + x[1] + ' (' + counts[x[0]] + ')</button>';
@@ -1403,7 +1417,7 @@
     var me = usersArr().filter(function (u) { return u.uid === A.user.uid; })[0];
     return '<h2 class="secTitle">✅ Signup Approval & Status Control</h2>' +
       '<div class="card"><div class="inline" style="gap:6px"><span class="muted" style="font-size:12.5px">Filter:</span> ' + tabs + '</div>' +
-      '<p class="muted" style="font-size:12px;margin:8px 0 0">Every non-admin account (admins are protected by the anti-lockout guard). Switch any user between <b>Approved</b> / <b>Pending (대기)</b> / <b>Rejected (거절)</b> — logs <code>user.status.set</code> with before/after and the live game tab immediately hits the Pending/Rejected gate.</p></div>' +
+      '<p class="muted" style="font-size:12px;margin:8px 0 0">Every non-admin account (admins are protected by the anti-lockout guard). Switch any user between <b>Approved</b> / <b>Pending</b> / <b>Rejected</b> — logs <code>user.status.set</code> with before/after and the live game tab immediately hits the Pending/Rejected gate.</p></div>' +
       '<div class="card" style="margin-top:10px"><h3 class="subTitle" style="margin-top:0">Users (' + list.length + ' shown / ' + all.length + ' non-admin)</h3><div class="tableWrap"><table class="tbl" id="approvalsTable"><thead><tr><th>Email / UID</th><th>Name</th><th>Created</th><th>Status</th><th>Actions</th></tr></thead><tbody>' + (rows || '<tr><td colspan="5" class="muted">No users in this filter.</td></tr>') + '</tbody></table></div></div>' +
       '<div class="grid cols-2" style="margin-top:12px"><div class="card"><h3 class="subTitle" style="margin-top:0">Signup settings</h3>' +
       '<label class="chk"><input type="checkbox" id="chkAutoApprove"' + (st.autoApproveSignup ? ' checked' : '') + '> Auto-approve new signups (status = approved immediately)</label>' +
@@ -1439,7 +1453,7 @@
     var html = '<h2 class="secTitle">✏️ Per-User Raw Value Editor — ' + esc(unameOf(uid)) + ' <span class="muted" style="font-size:12px">(' + esc(uid) + ' · ' + esc(u.email || '') + ' · ' + roleOf(uid) + ')</span></h2>';
     html += '<div class="card"><div class="inline"><label class="chk"><input type="checkbox" id="rawSnapshot" checked> snapshot backup before save (saveSnapshots)</label><span class="muted" style="font-size:12px">Fill a field to change it · choose an operation (Set / Add / Sub / Mult) · preview the Before → After diff, then Save (re-auth required for critical writes).</span></div></div>';
     // Remote import data card (CLICKER1 code / raw JSON → this user), snapshot archived first, re-auth gated
-    html += '<div class="card" style="margin-top:10px" id="rawRemoteImportCard"><h3 class="subTitle" style="margin-top:0">📥 Remote Import Data · 원격 데이터 가져오기 — <code>saves/' + esc(uid) + '</code></h3>' +
+    html += '<div class="card" style="margin-top:10px" id="rawRemoteImportCard"><h3 class="subTitle" style="margin-top:0">📥 Remote Import Data — <code>saves/' + esc(uid) + '</code></h3>' +
       '<p class="muted" style="font-size:12px;margin-top:0">Accept a <b>CLICKER1</b> export code (checksum verified) or a raw save JSON object, preview the key fields Before → After, archive the current save into <code>saveSnapshots/' + esc(uid) + '</code> (soft backup), then write the normalized save with a bumped <code>updatedAt</code> (the live game adopts it) and log <code>user.import</code>.</p>' +
       '<div class="field"><label>Backup code or raw save JSON</label><textarea id="rawRimText" rows="5" placeholder=\'{"fmt":"CLICKER1","at":...,"checksum":"...","data":"..."}  or  {"score":123,"lifetimeScore":123,"owned":{...}}\' style="font-size:11px"></textarea></div>' +
       '<div class="rowBtns"><button class="btn small btn-primary" id="rawRimPreview">🔍 Preview Before → After</button><button class="btn btn-gold" id="rawRimApply">📥 Import data (re-auth)</button></div>' +
@@ -1450,7 +1464,7 @@
     var langHint = 'Change the language and press “Preview diff” to see the Before → After values. Saving writes both paths atomically and appends a <code>user.lang.set</code> adminLog. The live game switches immediately.';
     html += '<div class="card" style="margin-top:10px"><h3 class="subTitle" style="margin-top:0">🌐 Language — <code>users/' + esc(uid) + '/lang</code> · <code>saves/' + esc(uid) + '/settings/i18n</code></h3>' +
       '<div class="inline"><div class="field"><label>Current language</label><span class="pill" id="rawLangCurrent">' + esc(langLabel(curLang)) + '</span></div>' +
-      '<div class="field"><label>Change to</label><select id="rawLangSelect"><option value="en"' + (selLang === 'en' ? ' selected' : '') + '>en — English</option><option value="ko"' + (selLang === 'ko' ? ' selected' : '') + '>ko — 한국어</option></select></div>' +
+      '<div class="field"><label>Change to</label><select id="rawLangSelect"><option value="en"' + (selLang === 'en' ? ' selected' : '') + '>en — English</option><option value="ko"' + (selLang === 'ko' ? ' selected' : '') + '>ko — Korean</option></select></div>' +
       '<button class="btn small btn-primary" id="btnRawLangPreview">🔍 Preview diff</button> <button class="btn small btn-gold" id="btnRawLangSave">💾 Save language</button></div>' +
       '<div id="rawLangDiff" class="muted" style="font-size:12px;margin-top:6px">' + (A.rawLangDiffHtml || langHint) + '</div></div>';
     RAW_GROUPS.forEach(function (g) {
@@ -2394,6 +2408,17 @@
     }
   }
 
+  /* public API for admin-v3.js (v1.1 feature module) */
+  window.ClickerAdminAPI = {
+    A: A, S: S, M: M, Big: Big, C: C, esc: esc, f: f, now: now, dt: dt, ago: ago, toast: toast,
+    openAdminModal: openAdminModal, closeAdminModal: closeAdminModal, reauth: reauth, withReauth: withReauth,
+    logRec: logRec, logAdmin: logAdmin, logAccessAdmin: logAccessAdmin,
+    queueRender: queueRender, forceRender: forceRender, renderPanel: renderPanel, switchGroup: switchGroup, switchSub: switchSub,
+    usersArr: usersArr, uidOf: uidOf, roleOf: roleOf, unameOf: unameOf, saveOf: saveOf, userLangOf: userLangOf,
+    GROUPS: GROUPS, computeFlags: computeFlags, customArr: customArr, downloadCsv: downloadCsv, csvCell: csvCell,
+    RARITIES: RARITIES, PERM_KEYS: PERM_KEYS, cleanRec: cleanRec, exportAccountsCsv: exportAccountsCsv,
+    openScoreEdit: openScoreEdit, openRemoteImportModal: openRemoteImportModal, openLangModal: openLangModal
+  };
   // messages that arrive from the game (e.g. reauth) are logged; nothing else pending.
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();

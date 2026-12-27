@@ -59,24 +59,34 @@ function mkSave(uid, over) {
   const s = {
     version: 1, score: 1234, lifetimeScore: 5000, totalManualClicks: 300,
     manualCPSBase: 12.5, autoCPSBase: 40, personalManualMult: 1, personalAutoMult: 1, personalGlobalMult: 1,
-    peakManualCPS: 9.2, peakCPS: 55.5, best10sBurstCPS: 8.4,
+    peakManualCPS: 9.2, peakCPS: 55.5, best10sBurstCPS: 8.4, bestCombo: 12,
     critChanceOverride: 0, critMultOverride: 0, comboPowerOverride: 0, comboDurationOverride: 0,
     feverTimeRemaining: 0, pendingOfflineScore: 0,
     stardust: 42, lifetimeStardust: 150, eventCurrency: 3, currentUniverse: 'home',
-    playtimeSeconds: 3600, dailyStreak: 2, lastLoginDate: '2026-12-26', prestiges: 0,
+    playtimeSeconds: 3600, dailyStreak: 2, lastLoginDate: '2026-12-26', prestiges: 0, supernovas: 0,
     owned: { stone: 5, knife: 2, bullet: 1 }, customOwned: { 'c-sale': 1 }, epics: { 'first-spark': T0 },
     stardustOwned: { 'dust-collector': 3 },
-    upgrades: { resonance: 1, hyperdrive: 0, tap: 2, lens: 0, forge: 0 },
+    upgrades: { resonance: 1, hyperdrive: 0, tap: 2, lens: 0, forge: 0, skillHaste: 0, skillDuration: 0, holdTap: 0, autobuy: 0, ptTap: 0, ptIdle: 0, ptStar: 0, ptEvent: 0 },
     themes: { equipped: 'default', owned: { default: true } },
     tasks: { 'daily-click-100': { count: 3, lastClaimedAt: T0, claimed: 1 } },
     achievements: { 'first-click': T0 },
     splits: { '1K': 42000 }, runs: { r1: { at: T0, score: 1000, cps: 5.5, mode: 'normal' } },
     giftTree: { cap: 10, gifts: { g1: { from: 'admin', at: T0, opened: false, value: 5, emoji: '🎁' } } },
-    customPricing: { 'c-sale': 1 },
-    resetCodeHash: '', resetLockUntil: 0,
-    settings: { notation: 'short', lowPower: false, sound: 'thock', i18n: 'en', keybind: 'Space', particles: true, haptics: true },
+    customPricing: { 'c-sale': 1 }, customCooldowns: { 'c-sale': T0 },
+    resetCodeHash: '', resetCodeSalt: '', resetLockUntil: 0,
+    skills: { odUntil: 0, odCd: 0, suUntil: 0, suCd: 0, wpCd: 0 },
+    pet: { id: 'pet-0', xp: 120, level: 2 },
+    challenge: { id: '', startedAt: 0 }, challengesDone: { 'no-auto': T0 },
+    calendarClaimDate: '2026-12-26', calendarDay: 1, streakFreezeUsedAt: 0,
+    earned: { manual: 10, auto: 20, offline: 30, gift: 40, task: 50, event: 60 },
+    cpsBests: { s10: 8, s30: 7, s60: 6 },
+    coopClaim: '', weekKey: '2026-W52', weekClicks0: 0, weekPlay0: 0, weekRank0: 0, weekLife0: 0,
+    settings: { notation: 'short', lowPower: false, sound: 'thock', i18n: 'en', keybind: 'Space', particles: true, haptics: true,
+      skin: 'classic', spacebarSize: 'normal', fontScale: 100, handedness: 'right', reduceMotion: false, dualKey: true,
+      autoBuyReservePct: 20, volClick: 0.8, volUi: 0.7, volFanfare: 0.8, muteUntil: 0, guideDone: false, anonymous: false,
+      accentHue: 0, shopCompact: false, notifySound: false },
     device: { ua: 'Mozilla/5.0 test', platform: 'web', touch: false },
-    meta: { flags: '', clientBuild: '1.0.0' },
+    meta: { flags: '', clientBuild: '1.1.0', clientFlags: '' },
     pbScore: 5000, lastActiveAt: NOW - 5000, lastSavedAt: NOW - 5000, updatedAt: NOW - 5000,
     lastClickDelta: 180, ip: '203.0.113.7',
   };
@@ -102,6 +112,9 @@ function mkCustom(id, mode, over) {
   return Object.assign({
     id: id, name: 'Admin ' + id, emoji: '🌟', description: 'Custom admin item', rarity: 'epic', mode: mode,
     manualCpsFlat: 50, manualCpsPct: 10, autoCpsFlat: 0, autoCpsPct: 25, cost: 5000, scale: 1.5, maxOwned: 25,
+    category: 'event', glow: false, imageUrl: '', expiresAt: 0, globalStock: 10, stockUsed: 1, cooldownSec: 0,
+    currency: 'score', prereqScore: 0, prereqItem: '', secret: false, critChance: 0, critMult: 0, offlineMult: 0, comboPower: 0,
+    bundleTheme: '', bundleScore: 0, bundleStardust: 0, sortOrder: 0,
     createdAt: T0, createdBy: 'uid-admin', updatedAt: T0, deleted: false,
   }, over || {});
 }
@@ -122,6 +135,11 @@ function mkSettings(over) {
   return Object.assign({
     saveIntervalSec: 60, maintenanceMode: false, maintenanceMessage: '', freezeClicking: false, freezeLeaderboards: false,
     noticeBanner: '', noticeBannerEnabled: false, autoApproveSignup: false, lowPowerDefault: false, version: 1,
+    allowSignup: true, lockdownMode: false, lockdownMessage: '', maintStartAt: 0, maintEndAt: 0,
+    adminIdleMinutes: 30, adminReauthIdleMinutes: 30, schoolWifiSafeMode: false, requireEmailVerified: false,
+    autoApproveDomain: '', streakTimezone: 'utc', resetWaitMinutes: 30, giftDefaultCap: 10, giftDefaultValue: 5,
+    starterScore: 0, starterTheme: '', starterItem: '', pauseAutoSync: false, leaderboardPollingSec: 0,
+    disableLiveDrops: false, celebrationTitle: '', permissionExpiryAt: 0, maintMessageKo: '', noticeBannerKo: '',
     updatedAt: T0, updatedBy: 'uid-admin',
   }, over || {});
 }
@@ -132,14 +150,22 @@ function mkEconomy(over) {
     multiplierExpiresAt: 0, feverUntil: 0, feverMult: 2, updatedAt: T0, updatedBy: 'uid-admin',
     events: { candyComet: true, goldenHour: false, bossRush: false, giftDrop: false, eventStartUtc: '2026-12-20T00:00:00Z', eventEndUtc: '2027-01-05T00:00:00Z' },
     themeBonus: { nebula: 0.2, christmas: 0.15 },
-    catalogOverrides: { stone: { cost: 10, scale: 1.1, cps: 0.1, hidden: false, disabled: false } },
+    catalogOverrides: { stone: { cost: 10, scale: 1.1, cps: 0.1, hidden: false, disabled: false, nameEn: 'Stone', nameKo: '돌', descEn: 'x', descKo: 'x' } },
     tierLocks: { stone: false },
     giftDrop: { id: 'drop-1', value: 10, at: T0, emoji: '🎁', from: 'admin' },
-    anticheat: { maxCps: 40, maxBurst: 60, autoFlag: true, autoQuarantine: false },
+    anticheat: { maxCps: 40, maxBurst: 60, autoFlag: true, autoQuarantine: false, robotStdMs: 3 },
+    tuning: { prestigeReqBase: 1e26, prestigeReqGrowth: 1000, prestigeBonusPct: 0.25, stardustGrant: 25, supernovaBonusPct: 0.5,
+      resonanceCap: 20, resonanceMaxMult: 3, hyperdriveCap: 10, hyperdriveMaxMult: 2, baseCritChance: 0.05, baseCritMult: 3,
+      comboCap: 400, comboDecayMs: 1500, offlineMinIdleSec: 30, catchupPerDay: 0, catchupGraceDays: 0 },
+    happyHour: { enabled: false, mult: 2, weekday: -1, startHour: 14, endHour: 16 },
+    nextEvent: { enabled: false, titleEn: 'Next event', titleKo: '다음 이벤트', at: FUT },
+    globalBoss: { id: 'boss-1', active: false, name: 'Pinata', emoji: '🐲', hpMax: 1000, hpLeft: 1000, startedAt: T0, endsAt: FUT, rewardPct: 5, rewardStardust: 10 },
+    globalPulse: { id: 'pulse-1', type: 'fireworks', at: T0 },
+    coopGoal: { id: 'coop-1', active: false, titleEn: 'Class goal', titleKo: '학급 목표', metric: 'clicks', target: 100000, rewardType: 'stardust', rewardValue: 50, themeId: '', endsAt: FUT },
   }, over || {});
 }
 function mkSnapshot(id, over) {
-  return Object.assign({ id: id, reason: 'soft-reset', createdAt: T0, createdBy: 'uid-admin', data: JSON.stringify(mkSave('uid-user')), deleted: false }, over || {});
+  return Object.assign({ id: id, reason: 'soft-reset', createdAt: T0, createdBy: 'uid-admin', data: JSON.stringify(mkSave('uid-user')), label: '', deleted: false }, over || {});
 }
 
 function mkBoard(uid, over) {
@@ -201,6 +227,24 @@ function buildSeed() {
     adminMemo: { 'uid-user': { text: 'watch this one', updatedAt: T0, updatedBy: 'uid-admin', deleted: false } },
     saveSnapshots: { 'uid-user': { 's1': mkSnapshot('s1') } },
     leaderboard: { 'uid-user': mkBoard('uid-user'), 'uid-other': mkBoard('uid-other', { score: 4000, lifetimeScore: 4000 }) },
+    customThemes: { 'ct-1': { id: 'ct-1', name: 'Custom Theme', icon: '✨', bg1: '#101020', bg2: '#202040', panel: '#151530', accent: '#ffcc00', accent2: '#ff8800', text: '#ffffff', bar: '#333355', bar2: '#101020', particle: 'stars', bonus: 0.1, cost: 5000, currency: 'score', unlockMode: 'shop', createdAt: T0, createdBy: 'uid-admin', updatedAt: T0, deleted: false } },
+    customAchievements: { 'ca-1': { id: 'ca-1', icon: '🏅', nameEn: 'Custom Badge', nameKo: '커스텀 배지', descEn: 'Do the thing', descKo: '그거 하기', metric: 'clicks', target: 500, createdAt: T0, createdBy: 'uid-admin', updatedAt: T0, deleted: false } },
+    redeemCodes: { 'SAVE10': { id: 'code-1', code: 'SAVE10', rewardType: 'score', rewardValue: 10000, themeId: '', maxUses: 100, uses: 1, expiresAt: 0, active: true, note: 'promo', createdAt: T0, createdBy: 'uid-admin', updatedAt: T0, deleted: false } },
+    redeemClaims: { 'uid-user': { 'SAVE10': { code: 'SAVE10', uid: 'uid-user', rewardType: 'score', rewardValue: 10000, themeId: '', claimed: true, at: T0, deleted: false } } },
+    inbox: { 'uid-user': { 'msg-1': { id: 'msg-1', from: 'admin', title: 'Welcome', message: 'Hello player', at: T0, read: false, readAt: 0, kind: 'message', deleted: false } } },
+    feedback: { 'fb-1': { id: 'fb-1', uid: 'uid-user', email: EMAILS['uid-user'], category: 'bug', message: 'A bug report', build: '1.1.0', lang: 'en', status: 'new', reply: '', replyAt: 0, replyBy: '', createdAt: T0, updatedAt: T0, deleted: false } },
+    polls: { 'poll-1': { id: 'poll-1', question: 'Next theme?', questionKo: '다음 테마?', optionA: 'Ocean', optionAKo: '바다', optionB: 'Space', optionBKo: '우주', active: true, closesAt: 0, createdAt: T0, createdBy: 'uid-admin', updatedAt: T0, deleted: false } },
+    pollVotes: { 'uid-user': { 'poll-1': { pollId: 'poll-1', uid: 'uid-user', choice: 'a', at: T0, deleted: false } } },
+    tournaments: { 'tour-1': { id: 'tour-1', name: 'CPS Cup', rules: '10 min', prize: 'Bragging rights', startAt: T0, endsAt: FUT, status: 'open', whitelist: '', exclude: '', snapshot: '', snapshotAt: 0, createdAt: T0, createdBy: 'uid-admin', updatedAt: T0, deleted: false } },
+    changelog: { 'v1-1-0': { id: 'v1-1-0', version: '1.1.0', at: '2026-12-27', itemsEn: 'Big upgrade', itemsKo: '대규모 업그레이드', published: true, updatedAt: T0, updatedBy: 'uid-admin', deleted: false } },
+    funFacts: { 'fact-1': { id: 'fact-1', en: 'Press B to smart buy', ko: 'B 키로 스마트 구매', createdAt: T0, updatedAt: T0, deleted: false } },
+    hallOfFame: { 'hof-1': { id: 'hof-1', title: 'Winter Cup', winner: 'Alex', note: 'first place', at: T0, createdAt: T0, createdBy: 'uid-admin', deleted: false } },
+    monthlyArchive: { '2026-12': { id: '2026-12', month: '2026-12', data: '[]', createdAt: T0, createdBy: 'uid-admin', deleted: false } },
+    surveys: { 'uid-user': { uid: 'uid-user', answer: 'just_right', at: T0, deleted: false } },
+    appeals: { 'uid-user': { uid: 'uid-user', note: 'I was not cheating', at: T0, status: 'open', deleted: false } },
+    accountRequests: { 'uid-user': { uid: 'uid-user', email: EMAILS['uid-user'], note: 'please delete', at: T0, status: 'pending', deleted: false } },
+    friends: { 'uid-user': { 'uid-other': true } },
+    referrals: { 'uid-other': { 'uid-new': { uid: 'uid-new', at: T0 } } },
   };
 }
 
@@ -533,6 +577,9 @@ function adminAccessSweep() {
     '$themeId': 'nebula', '$taskId': 'task-admin-1', '$achId': 'first-click', '$splitKey': '1K', '$runId': 'r1',
     '$giftId': 'g1', '$priceId': 'c-sale', '$eraId': 'stone', '$macroId': 'm-1', '$jobId': 'job-1',
     '$logId': 'sweeplogtemplate', '$ipKey': '203-0-113-7', '$snapId': 's1', '$emailKey': 'user@clicker,test',
+    '$code': 'SAVE10', '$msgId': 'msg-1', '$fbId': 'fb-1', '$pollId': 'poll-1', '$tid': 'tour-1', '$entryId': 'v1-1-0',
+    '$factId': 'fact-1', '$tagKey': 'class-1-2', '$friendUid': 'uid-other', '$refUid': 'uid-other', '$newUid': 'uid-new',
+    '$cdId': 'c-sale', '$doneId': 'no-auto', '$customThemeId': 'ct-1', '$customAchId': 'ca-1', '$hofId': 'hof-1', '$monthKey': '2026-12',
   };
 
   // expand every rule-tree node to a concrete path
@@ -597,6 +644,12 @@ function adminAccessSweep() {
     root.roles = { 'uid-fresh-admin': 'admin', 'uid-admin': 'admin', 'uid-sub': 'subadmin', 'uid-user': 'user', 'uid-other': 'user' };
     root.users['uid-user'] = Object.assign(mkUser('uid-user'), { lang: 'en' });
     root.users['uid-other'] = Object.assign(mkUser('uid-other'), { lang: 'ko' });
+    // admin-managed profile metadata fixture (so the sweep writes every new users/* field too)
+    root.users['uid-user'] = Object.assign(root.users['uid-user'], { tags: { 'class-1-2': true }, archived: false, badge: 'Champion', nameFlagged: false, skin: 'neon', referredBy: '', bio: 'hi there' });
+    root.users['uid-other'] = Object.assign(root.users['uid-other'], { tags: { 'class-1-2': true }, archived: false, badge: 'OG', nameFlagged: false, skin: 'classic', referredBy: '', bio: 'yo' });
+    root.userModeration['uid-user'] = Object.assign(mkMod(), { strikes: 1, strikeReason: 'x', strikeLog: '{}', spectatorReason: '', welcomeMessage: '', welcomeShownAt: 0, flagSeverity: 'low', trustScore: 80, overrides: { offlineMult: -1, offlineMaxSec: -1, saveIntervalSec: -1, maxClicksPerSec: -1 } });
+    root.saveSnapshots['uid-user'].s1.label = 'before class';
+    root.leaderboard['uid-user'] = Object.assign(root.leaderboard['uid-user'], { streak: 2, pbScore: 5000, peakManualCPS: 9.2, pureScore: 5000, weekGained: 100, epics: 1, achCount: 2, theme: 'default', bio: 'hi', group: 'class-1-2', badge: 'Champion', anon: false });
     // hostile switches + hostile moderation record for the sweeping admin
     root.settings = mkSettings({ maintenanceMode: true, freezeClicking: true, freezeLeaderboards: true, autoApproveSignup: false });
     root.userModeration[A] = mkMod({ banned: true, bannedAt: T0, bannedBy: 'uid-someone', banReason: 'hostile', timeoutUntil: FUT, timeoutBy: 'uid-someone' });
@@ -654,10 +707,17 @@ function adminAccessSweep() {
         if (ruleNode && typeof ruleNode === 'object' && ruleNode['.validate'] !== undefined) {
           const ruleStr = String(ruleNode['.validate']);
           const em = ruleStr.match(/matches\(\/\^\(([^)]+)\)\$\/\)/);
+          const loM = ruleStr.match(/\.val\(\) >= (-?[0-9.]+)/);
+          const hiM = ruleStr.match(/\.val\(\) <= (-?[0-9.]+)/);
           if (em) v = em[1].split('|')[0];
           else if (/isBoolean\(\)/.test(ruleStr)) v = false;
-          else if (/isNumber\(\)/.test(ruleStr)) v = /<= 100\b/.test(ruleStr) ? 1 : 0;
-          else if (/isString\(\)/.test(ruleStr)) v = '';
+          else if (/\.isString\(\)/.test(ruleStr)) v = (/length >= 1/.test(ruleStr) ? 'x' : '');
+          else if (/\.isNumber\(\)/.test(ruleStr)) {
+            const lo = loM ? Number(loM[1]) : 0;
+            const hi = hiM ? Number(hiM[1]) : null;
+            v = (lo > 0) ? lo : ((hi !== null && hi < 0) ? hi : (lo < 0 ? lo : 0));
+            if (loM && /% 1 === 0/.test(ruleStr)) v = Math.ceil(v);
+          }
         }
         if (v === undefined && GEN[leaf] !== undefined) v = GEN[leaf];
       }
@@ -1507,6 +1567,334 @@ function testAdminV2() {
   allowWrite(U, 'saves/uid-user/themes/owned/admin-gold', false, 'user may drop a previously granted Head Chef theme (false)', grantedSeed);
 }
 
+// ── v1.1.0 community & live-ops paths (redeem codes, inbox, feedback, polls, tournaments, changelog, …) ──
+function testV3Community() {
+  setGroup('community');
+  const A = 'uid-admin', U = 'uid-user', O = 'uid-other', S = 'uid-sub', N = 'uid-new';
+  EMAILS[N] = EMAILS[N] || 'newbie@clicker.test';
+
+  // unauth cannot read or write any new path
+  ['redeemCodes/SAVE10', 'redeemClaims/uid-user/SAVE10', 'inbox/uid-user/msg-1', 'feedback/fb-1', 'polls/poll-1',
+    'pollVotes/uid-user/poll-1', 'tournaments/tour-1', 'changelog/v1-1-0', 'funFacts/fact-1', 'hallOfFame/hof-1',
+    'monthlyArchive/2026-12', 'surveys/uid-user', 'appeals/uid-user', 'accountRequests/uid-user', 'friends/uid-user',
+    'referrals/uid-other/uid-new', 'customThemes/ct-1', 'customAchievements/ca-1'].forEach((p) => denyRead(null, p));
+  denyWrite(null, 'feedback/fb-9', { id: 'fb-9', uid: 'x', email: 'x@y.test', category: 'bug', message: 'x', build: '1.1.0', lang: 'en', status: 'new', createdAt: NOW, updatedAt: NOW, deleted: false });
+  denyWrite(null, 'pollVotes/uid-user/poll-1', { pollId: 'poll-1', uid: 'uid-user', choice: 'a', at: NOW, deleted: false });
+  denyWrite(null, 'friends/uid-user/uid-other', true);
+  denyWrite(null, 'redeemCodes/SAVE10/uses', 2);
+  denyWrite(null, 'economy/globalBoss/hpLeft', 900);
+
+  // signed-in user reads public/own community data
+  ['customThemes/ct-1', 'customAchievements/ca-1', 'polls', 'polls/poll-1', 'tournaments/tour-1', 'changelog/v1-1-0',
+    'funFacts/fact-1', 'hallOfFame/hof-1', 'monthlyArchive/2026-12', 'redeemCodes/SAVE10', 'inbox/uid-user/msg-1',
+    'feedback/fb-1', 'pollVotes/uid-user/poll-1', 'surveys/uid-user', 'appeals/uid-user', 'accountRequests/uid-user', 'friends/uid-user'
+  ].forEach((p) => allowRead(U, p));
+  allowRead(O, 'referrals/uid-other/uid-new', 'own referral log (refUid = uid-other)');
+  // private data of others stays closed
+  ['redeemCodes', 'redeemClaims/uid-other/SAVE10', 'inbox/uid-other/msg-1', 'surveys/uid-other', 'appeals/uid-other',
+    'accountRequests/uid-other', 'friends/uid-other', 'referrals/uid-other/uid-new', 'pollVotes/uid-other/poll-1'].forEach((p) => denyRead(U, p));
+  denyRead(O, 'feedback/fb-1', 'feedback ticket of another user');
+  denyRead(U, 'feedback/fb-other', 'nonexistent feedback');
+
+  // admin-only writes denied for user / subadmin
+  denyWrite(U, 'polls/poll-2', { id: 'poll-2', question: 'Q', questionKo: 'Q', optionA: 'A', optionAKo: 'A', optionB: 'B', optionBKo: 'B', active: true, createdAt: NOW, createdBy: U, updatedAt: NOW, deleted: false }, 'user cannot create poll');
+  denyWrite(S, 'polls/poll-2', { id: 'poll-2', question: 'Q', questionKo: 'Q', optionA: 'A', optionAKo: 'A', optionB: 'B', optionBKo: 'B', active: true, createdAt: NOW, createdBy: S, updatedAt: NOW, deleted: false }, 'subadmin cannot create poll');
+  denyWrite(U, 'changelog/v9', { id: 'v9', version: '9.0', at: '2026-12-27', itemsEn: 'x', itemsKo: 'x', published: true, updatedAt: NOW, updatedBy: U, deleted: false }, 'user cannot publish changelog');
+  denyWrite(U, 'funFacts/fact-2', { id: 'fact-2', en: 'x', ko: 'x', createdAt: NOW, updatedAt: NOW, deleted: false }, 'user cannot write funFacts');
+  denyWrite(U, 'hallOfFame/hof-2', { id: 'hof-2', title: 'x', winner: 'x', note: '', at: NOW, createdAt: NOW, createdBy: U, deleted: false }, 'user cannot write hallOfFame');
+  denyWrite(U, 'monthlyArchive/2027-01', { id: '2027-01', month: '2027-01', data: '[]', createdAt: NOW, createdBy: U, deleted: false }, 'user cannot write monthlyArchive');
+  denyWrite(U, 'customThemes/ct-2', { id: 'ct-2', name: 'Hack', icon: '✨', bg1: '#000000', bg2: '#111111', panel: '#000000', accent: '#ffffff', accent2: '#ffffff', text: '#ffffff', bar: '#000000', bar2: '#000000', particle: 'none', bonus: 1, cost: 0, currency: 'score', unlockMode: 'admin', createdAt: NOW, createdBy: U, updatedAt: NOW, deleted: false }, 'user cannot create custom theme');
+  denyWrite(U, 'customAchievements/ca-2', { id: 'ca-2', icon: '🏅', nameEn: 'Hack', nameKo: 'Hack', descEn: '', descKo: '', metric: 'clicks', target: 1, createdAt: NOW, createdBy: U, updatedAt: NOW, deleted: false }, 'user cannot create custom achievement');
+  denyWrite(U, 'tournaments/tour-2', { id: 'tour-2', name: 'Hack Cup', rules: '', prize: '', startAt: NOW, endsAt: NOW, status: 'open', whitelist: '', exclude: '', createdAt: NOW, createdBy: U, updatedAt: NOW, deleted: false }, 'user cannot create tournament');
+  denyWrite(U, 'redeemCodes/HACK', { id: 'hack', code: 'HACK', rewardType: 'score', rewardValue: 1e9, maxUses: 1, uses: 0, expiresAt: 0, active: true, createdAt: NOW, createdBy: U, updatedAt: NOW, deleted: false }, 'user cannot create redeem code');
+  denyWrite(U, 'users/uid-user/tags', { hack: true }, 'user cannot tag self');
+
+  // inbox read receipt: owner can flip read=true, cannot rewrite content
+  const msg = clone(SEED).inbox[U]['msg-1'];
+  allowWrite(U, 'inbox/uid-user/msg-1', Object.assign({}, msg, { read: true, readAt: NOW }), 'owner marks inbox message read (receipt)');
+  denyWrite(U, 'inbox/uid-user/msg-1', Object.assign({}, msg, { read: true, title: 'hacked' }), 'owner cannot rewrite inbox title');
+  denyWrite(U, 'inbox/uid-user/msg-1', Object.assign({}, msg, { read: false }), 'owner cannot set read back to false via write');
+  denyWrite(O, 'inbox/uid-user/msg-1', Object.assign({}, msg, { read: true }), 'other user cannot mark my inbox read');
+  allowWrite(A, 'inbox/uid-user/msg-2', { id: 'msg-2', from: 'admin', title: 'Hi', message: 'Hello', at: NOW, read: false, readAt: 0, kind: 'message', deleted: false }, 'ADMIN sends inbox message');
+  allowWrite(A, 'inbox/uid-user/msg-3', { id: 'msg-3', from: 'admin', title: 'Hi', message: 'Hello', at: NOW, read: false, kind: 'message', deleted: false }, 'ADMIN inbox message without optional readAt is valid');
+
+  // feedback: player creates once with status new; admin triages/replies; player cannot edit after
+  const fbNew = { id: 'fb-2', uid: U, email: EMAILS[U], category: 'bug', message: 'I found a bug', build: '1.1.0', lang: 'en', status: 'new', createdAt: NOW, updatedAt: NOW, deleted: false };
+  allowWrite(U, 'feedback/fb-2', fbNew, 'player submits feedback ticket');
+  denyWrite(U, 'feedback/fb-2', Object.assign({}, fbNew, { uid: O, email: EMAILS[O] }), 'feedback spoofing another uid');
+  denyWrite(U, 'feedback/fb-2', Object.assign({}, fbNew, { status: 'done' }), 'player cannot self-resolve ticket');
+  denyWrite(U, 'feedback/fb-2', Object.assign({}, fbNew, { message: '<script>alert(1)</script>' }), 'feedback message with HTML rejected');
+  denyWrite(U, 'feedback/fb-1', Object.assign({}, SEED.feedback['fb-1'], { status: 'wontfix' }), 'player cannot overwrite existing ticket');
+  denyWrite(S, 'feedback/fb-2', fbNew, 'subadmin cannot submit feedback for another uid');
+  allowWrite(A, 'feedback/fb-1', Object.assign({}, SEED.feedback['fb-1'], { status: 'triaging', reply: 'Thanks!', replyAt: NOW, replyBy: A, updatedAt: NOW }), 'ADMIN triages + replies feedback');
+  allowWrite(A, 'feedback/fb-1', Object.assign({}, SEED.feedback['fb-1'], { status: 'done', updatedAt: NOW }), 'ADMIN marks feedback done');
+  denyWrite(A, 'feedback/fb-1', Object.assign({}, SEED.feedback['fb-1'], { status: 'bogus' }), 'invalid feedback status rejected');
+
+  // polls: one vote per user, write-once; choice only a/b
+  const pollSeed = clone(SEED); pollSeed.polls['poll-2'] = Object.assign({}, clone(SEED).polls['poll-1'], { id: 'poll-2', question: 'Second?' });
+  allowWrite(U, 'pollVotes/uid-user/poll-2', { pollId: 'poll-2', uid: U, choice: 'b', at: NOW, deleted: false }, 'user votes once on new poll', pollSeed);
+  denyWrite(U, 'pollVotes/uid-user/poll-1', { pollId: 'poll-1', uid: U, choice: 'b', at: NOW, deleted: false }, 'user cannot overwrite an existing vote');
+  denyWrite(O, 'pollVotes/uid-user/poll-2', { pollId: 'poll-2', uid: O, choice: 'a', at: NOW, deleted: false }, 'cannot vote as another user', pollSeed);
+  denyWrite(U, 'pollVotes/uid-user/poll-2', { pollId: 'poll-2', uid: U, choice: 'c', at: NOW, deleted: false }, 'invalid poll choice rejected', pollSeed);
+
+  // friends (own list only) & referrals (new user records who invited them)
+  allowWrite(U, 'friends/uid-user/uid-other', false, 'user removes a friend (false, soft)');
+  allowWrite(U, 'friends/uid-user/uid-new', true, 'user adds a friend');
+  denyWrite(U, 'friends/uid-other/uid-user', true, 'cannot edit another user friends list');
+  allowWrite(N, 'referrals/uid-user/uid-new', { uid: N, at: NOW }, 'new signup records who referred them');
+  denyWrite(N, 'referrals/uid-user/uid-other', { uid: O, at: NOW }, 'referral log must be for self');
+  denyWrite(U, 'referrals/uid-user/uid-new', { uid: N, at: NOW }, 'cannot write a referral for another new uid');
+  denyWrite(N, 'referrals/uid-user/uid-new', { uid: N, at: NOW }, 'referral is write-once (data exists)', Object.assign(clone(SEED), { referrals: { 'uid-user': { 'uid-new': { uid: 'uid-new', at: T0 } } } }));
+
+  // surveys / appeals / account requests: own, one-time / status-locked
+  allowWrite(O, 'surveys/uid-other', { uid: O, answer: 'too_slow', at: NOW, deleted: false }, 'user submits the once-only survey');
+  denyWrite(U, 'surveys/uid-user', { uid: U, answer: 'too_fast', at: NOW, deleted: false }, 'survey is write-once');
+  denyWrite(U, 'surveys/uid-user', { uid: O, answer: 'too_fast', at: NOW, deleted: false }, 'survey uid must be self');
+  allowWrite(U, 'appeals/uid-user', { uid: U, note: 'Please review, I was not cheating', at: NOW, status: 'open', deleted: false }, 'player updates appeal note (status stays open)');
+  denyWrite(U, 'appeals/uid-user', { uid: U, note: 'x', at: NOW, status: 'closed', deleted: false }, 'player cannot close own appeal');
+  denyWrite(O, 'appeals/uid-user', { uid: O, note: 'x', at: NOW, status: 'open', deleted: false }, 'cannot write another user appeal');
+  allowWrite(A, 'appeals/uid-user', { uid: U, note: 'ok', at: NOW, status: 'reviewed', deleted: false }, 'ADMIN reviews appeal');
+  allowWrite(U, 'accountRequests/uid-user', { uid: U, email: EMAILS[U], note: 'delete me please', at: NOW, status: 'pending', deleted: false }, 'player files soft account-delete request');
+  denyWrite(U, 'accountRequests/uid-user', { uid: U, email: EMAILS[U], note: 'x', at: NOW, status: 'resolved', deleted: false }, 'player cannot resolve own request');
+  allowWrite(A, 'accountRequests/uid-user', { uid: U, email: EMAILS[U], note: 'ok', at: NOW, status: 'resolved', resolvedBy: A, resolvedAt: NOW, deleted: false }, 'ADMIN resolves account request');
+
+  // redeem codes: write-once claim + uses counter +1 (atomic multi-path)
+  const rcSeed = clone(SEED);
+  rcSeed.redeemCodes['NEWCODE'] = { id: 'code-2', code: 'NEWCODE', rewardType: 'stardust', rewardValue: 100, themeId: '', maxUses: 2, uses: 0, expiresAt: 0, active: true, note: '', createdAt: T0, createdBy: A, updatedAt: T0, deleted: false };
+  const claim = { code: 'NEWCODE', uid: U, rewardType: 'stardust', rewardValue: 100, themeId: '', claimed: true, at: NOW, deleted: false };
+  const r1 = multiWrite(U, [['redeemClaims/uid-user/NEWCODE', claim], ['redeemCodes/NEWCODE/uses', 1]], rcSeed);
+  check('user redeems NEWCODE atomically (claim + uses 0→1) ALLOWED', r1.allowed, JSON.stringify(r1.errs));
+  denyWrite(U, 'redeemClaims/uid-user/SAVE10', claim, 'redeem claim is write-once (existing claim denied)', rcSeed);
+  denyWrite(U, 'redeemCodes/NEWCODE/uses', 5, 'uses cannot jump by more than +1', rcSeed);
+  const rcMaxed = clone(rcSeed); rcMaxed.redeemCodes['NEWCODE'].uses = 2;
+  denyWrite(U, 'redeemClaims/uid-user/NEWCODE', claim, 'claim denied once maxUses reached (uses 2/2)', rcMaxed);
+  const rcOff = clone(rcSeed); rcOff.redeemCodes['NEWCODE'].active = false;
+  denyWrite(U, 'redeemClaims/uid-user/NEWCODE', claim, 'claim denied when code deactivated', rcOff);
+  const rcExp = clone(rcSeed); rcExp.redeemCodes['NEWCODE'].expiresAt = T0;
+  denyWrite(U, 'redeemClaims/uid-user/NEWCODE', claim, 'claim denied after expiry', rcExp);
+  denyWrite(U, 'redeemClaims/uid-user/NEWCODE', Object.assign({}, claim, { claimed: false }), 'claim must carry claimed:true');
+  denyWrite('uid-pend', 'redeemClaims/uid-pend/NEWCODE', Object.assign({}, claim, { uid: 'uid-pend' }), 'pending user cannot redeem', rcSeed);
+  allowWrite(A, 'redeemCodes/NEWCODE', Object.assign({}, rcSeed.redeemCodes['NEWCODE'], { active: false, uses: 2, updatedAt: NOW }), 'ADMIN deactivates code (soft)');
+  allowWrite(A, 'redeemCodes/BIGWIN', { id: 'code-3', code: 'BIGWIN', rewardType: 'theme', rewardValue: 0, themeId: 'nebula', maxUses: 10, uses: 0, expiresAt: FUT, active: true, note: 'event', createdAt: NOW, createdBy: A, updatedAt: NOW, deleted: false }, 'ADMIN creates a theme reward code');
+
+  // admin can write every new container (sweep also covers this)
+  allowWrite(A, 'polls/poll-2', Object.assign({}, clone(SEED).polls['poll-1'], { id: 'poll-2' }), 'ADMIN creates poll');
+  allowWrite(A, 'tournaments/tour-2', Object.assign({}, clone(SEED).tournaments['tour-1'], { id: 'tour-2' }), 'ADMIN creates tournament');
+  allowWrite(A, 'changelog/v1-2-0', { id: 'v1-2-0', version: '1.2.0', at: '2026-12-28', itemsEn: 'x', itemsKo: 'y', published: true, updatedAt: NOW, updatedBy: A, deleted: false }, 'ADMIN publishes changelog entry');
+  allowWrite(A, 'customThemes/ct-2', { id: 'ct-2', name: 'Nice', icon: '✨', bg1: '#000000', bg2: '#111111', panel: '#000000', accent: '#ffffff', accent2: '#ffffff', text: '#ffffff', bar: '#000000', bar2: '#000000', particle: 'stars', bonus: 0.1, cost: 1000, currency: 'score', unlockMode: 'shop', createdAt: NOW, createdBy: A, updatedAt: NOW, deleted: false }, 'ADMIN creates custom theme');
+  denyWrite(A, 'customThemes/ct-bad', { id: 'ct-bad', name: 'Bad', icon: '✨', bg1: 'red', bg2: '#111111', panel: '#000000', accent: '#ffffff', accent2: '#ffffff', text: '#ffffff', bar: '#000000', bar2: '#000000', particle: 'stars', bonus: 0.1, cost: 1000, currency: 'score', unlockMode: 'shop', createdAt: NOW, createdBy: A, updatedAt: NOW, deleted: false }, 'custom theme rejects non-hex colour');
+  allowWrite(A, 'customAchievements/ca-2', { id: 'ca-2', icon: '🏅', nameEn: 'Clicks', nameKo: '클릭', descEn: '', descKo: '', metric: 'clicks', target: 100, createdAt: NOW, createdBy: A, updatedAt: NOW, deleted: false }, 'ADMIN creates custom achievement');
+  allowWrite(A, 'funFacts/fact-2', { id: 'fact-2', en: 'Tip', ko: '팁', createdAt: NOW, updatedAt: NOW, deleted: false }, 'ADMIN adds fun fact');
+  allowWrite(A, 'hallOfFame/hof-2', { id: 'hof-2', title: 'Cup', winner: 'Alex', note: '', at: NOW, createdAt: NOW, createdBy: A, deleted: false }, 'ADMIN adds hall of fame entry');
+  allowWrite(A, 'monthlyArchive/2027-01', { id: '2027-01', month: '2027-01', data: '[]', createdAt: NOW, createdBy: A, deleted: false }, 'ADMIN archives top 10');
+  denyWrite(A, 'monthlyArchive/bad-key', { id: 'bad-key', month: 'bad-key', data: '[]', createdAt: NOW, createdBy: A, deleted: false }, 'monthlyArchive key must be YYYY-MM');
+}
+
+// ── v1.1.0 hardening: locked meta.flags / resetLock / leaderboard flags / stock / boss HP / signup gates / XSS ──
+function testV3Hardening() {
+  setGroup('hardening');
+  const A = 'uid-admin', U = 'uid-user', O = 'uid-other', S = 'uid-sub', N = 'uid-new';
+  EMAILS[N] = EMAILS[N] || 'newbie@clicker.test';
+
+  // #218 admin meta.flags cannot be cleared/altered by the player save
+  const flagged = clone(SEED); flagged.saves[U].meta.flags = 'robotic';
+  allowWrite(U, 'saves/uid-user', mkSave(U, { score: 1300, lifetimeScore: 5100, meta: { flags: 'robotic', clientBuild: '1.1.0', clientFlags: '' } }), 'user save keeps admin meta.flags unchanged', flagged);
+  denyWrite(U, 'saves/uid-user', mkSave(U, { meta: { flags: '', clientBuild: '1.1.0', clientFlags: '' } }), 'user cannot clear admin meta.flags', flagged);
+  denyWrite(U, 'saves/uid-user/meta/flags', '', 'user cannot clear meta.flags leaf', flagged);
+  allowWrite(U, 'saves/uid-user', mkSave(U, { meta: { flags: 'robotic', clientBuild: '1.1.0', clientFlags: 'jump' } }), 'user may write meta.clientFlags while flags kept', flagged);
+  allowWrite(A, 'saves/uid-user/meta/flags', '', 'ADMIN can clear meta.flags', flagged);
+
+  // #219 active forgotten-code timer cannot be shortened by the player
+  const locked = clone(SEED); locked.saves[U].resetLockUntil = FUT; locked.saves[U].resetCodeHash = 'abc123';
+  allowWrite(U, 'saves/uid-user', mkSave(U, { resetLockUntil: FUT + 5000, resetCodeHash: 'abc123' }), 'user may extend lock', locked);
+  denyWrite(U, 'saves/uid-user', mkSave(U, { resetLockUntil: 0, resetCodeHash: 'abc123' }), 'user cannot clear active reset lock', locked);
+  denyWrite(U, 'saves/uid-user/resetLockUntil', 0, 'user cannot clear reset lock leaf', locked);
+  allowWrite(U, 'saves/uid-user', mkSave(U, { resetLockUntil: 0, resetCodeHash: 'newhash' }), 'user setting a new reset code clears the lock', locked);
+  const oldLock = clone(SEED); oldLock.saves[U].resetLockUntil = T0;
+  allowWrite(U, 'saves/uid-user', mkSave(U, { resetLockUntil: 0 }), 'expired lock can be cleared', oldLock);
+
+  // #183 admin pins / hides / DQs / flags can never be cleared by non-admin leaderboard writes
+  const pinnedSeed = clone(SEED); pinnedSeed.leaderboard[U] = mkBoard(U, { pinned: true, group: 'class-1-2', badge: 'Champion' });
+  denyWrite(U, 'leaderboard/uid-user', mkBoard(U, { pinned: false, group: 'class-1-2', badge: 'Champion', updatedAt: NOW }), 'user cannot unpin admin-pinned entry', pinnedSeed);
+  denyWrite(U, 'leaderboard/uid-user', mkBoard(U, { pinned: true, group: 'other', badge: 'Champion', updatedAt: NOW }), 'user cannot change admin group', pinnedSeed);
+  denyWrite(U, 'leaderboard/uid-user', mkBoard(U, { pinned: true, group: 'class-1-2', badge: 'Fake', updatedAt: NOW }), 'user cannot change admin badge', pinnedSeed);
+  allowWrite(U, 'leaderboard/uid-user', mkBoard(U, { pinned: true, group: 'class-1-2', badge: 'Champion', updatedAt: NOW, streak: 3, pbScore: 5000, pureScore: 5000 }), 'user updates allowed fields while preserving admin fields', pinnedSeed);
+  denyWrite(U, 'leaderboard/uid-user', mkBoard(U, { score: 5000, lifetimeScore: 5000, pureScore: 6000, updatedAt: NOW }), 'pureScore cannot exceed lifetimeScore');
+  const hiddenSeed = clone(SEED); hiddenSeed.leaderboard[U] = mkBoard(U, { hidden: true });
+  denyWrite(U, 'leaderboard/uid-user', mkBoard(U, { hidden: false, updatedAt: NOW }), 'user cannot unhide admin-hidden entry', hiddenSeed);
+  const dqSeed = clone(SEED); dqSeed.leaderboard[U] = mkBoard(U, { dq: true });
+  denyWrite(U, 'leaderboard/uid-user', mkBoard(U, { dq: false, updatedAt: NOW }), 'user cannot clear DQ', dqSeed);
+  const flagSeed = clone(SEED); flagSeed.leaderboard[U] = mkBoard(U, { flagged: true });
+  denyWrite(U, 'leaderboard/uid-user', mkBoard(U, { flagged: false, updatedAt: NOW }), 'user cannot clear flagged', flagSeed);
+
+  // #105 globalStock: stockUsed only +1 at a time, within globalStock, sale items only
+  const stockSeed = clone(SEED); stockSeed.customItems['c-sale'].globalStock = 10; stockSeed.customItems['c-sale'].stockUsed = 1;
+  allowWrite(U, 'customItems/c-sale/stockUsed', 2, 'user increments stockUsed by 1', stockSeed);
+  denyWrite(U, 'customItems/c-sale/stockUsed', 3, 'user cannot skip stockUsed', stockSeed);
+  denyWrite(U, 'customItems/c-sale/stockUsed', 11, 'user cannot exceed globalStock', stockSeed);
+  denyWrite(U, 'customItems/c-sale/stockUsed', 0, 'user cannot decrease stockUsed', stockSeed);
+  denyWrite(U, 'customItems/c-sale', mkCustom('c-sale', 'sale', { stockUsed: 5 }), 'user cannot write whole custom item');
+  const draftStock = clone(SEED); draftStock.customItems['c-draft'].globalStock = 5; draftStock.customItems['c-draft'].stockUsed = 0;
+  denyWrite(U, 'customItems/c-draft/stockUsed', 1, 'user cannot touch draft stockUsed', draftStock);
+  denyWrite('uid-pend', 'customItems/c-sale/stockUsed', 2, 'pending user cannot touch stockUsed', stockSeed);
+  // non-http image URL rejected; https accepted (#103)
+  allowWrite(A, 'customItems/c-sale', mkCustom('c-sale', 'sale', { imageUrl: 'https://example.com/star.png' }), 'custom item accepts https image URL');
+  denyWrite(A, 'customItems/c-sale', mkCustom('c-sale', 'sale', { imageUrl: 'javascript:alert(1)' }), 'custom item rejects non-https image URL');
+  denyWrite(A, 'customItems/c-sale', mkCustom('c-sale', 'sale', { rarity: 'bogus' }), 'custom item rejects unknown rarity');
+  allowWrite(A, 'customItems/c-sale', mkCustom('c-sale', 'sale', { rarity: 'prism', nameEn: 'Star', nameKo: '별', descEn: 'd', descKo: 'd', category: 'trophy', glow: true, expiresAt: FUT, cooldownSec: 60, currency: 'stardust', prereqScore: 100, prereqItem: 'stone', secret: false, critChance: 0.05, critMult: 2, offlineMult: 0.5, comboPower: 100, bundleTheme: 'nebula', bundleScore: 100, bundleStardust: 1, sortOrder: 3 }), 'custom item accepts all v1.1 fields');
+
+  // #128 collective boss HP: approved players may only damage an ACTIVE boss
+  const bossSeed = clone(SEED); bossSeed.economy.globalBoss.active = true;
+  allowWrite(U, 'economy/globalBoss/hpLeft', 900, 'approved user damages active global boss', bossSeed);
+  denyWrite(U, 'economy/globalBoss/hpLeft', 1100, 'user cannot heal/increase boss hp', bossSeed);
+  denyWrite(U, 'economy/globalBoss/hpLeft', 1000, 'user cannot write same boss hp value', bossSeed);
+  denyWrite(U, 'economy/globalBoss/hpLeft', 900, 'damage denied when boss inactive');
+  allowWrite(S, 'economy/globalBoss/hpLeft', 900, 'approved subadmin plays as a normal player and may damage boss', bossSeed);
+  denyWrite('uid-rej', 'economy/globalBoss/hpLeft', 900, 'rejected user cannot damage boss', bossSeed);
+  denyWrite('uid-pend', 'economy/globalBoss/hpLeft', 900, 'pending user cannot damage boss', bossSeed);
+  denyWrite('uid-banned', 'economy/globalBoss/hpLeft', 900, 'banned user cannot damage boss', bossSeed);
+  denyWrite(U, 'economy/globalPulse', { id: 'p', type: 'fireworks', at: NOW }, 'user cannot fire global pulse');
+  denyWrite(U, 'economy/tuning', { baseCritChance: 1 }, 'user cannot write tuning');
+  denyWrite(U, 'economy/happyHour', { enabled: true, mult: 10, weekday: -1, startHour: 0, endHour: 24 }, 'user cannot write happyHour');
+  allowWrite(A, 'economy/tuning', { prestigeReqBase: 1e26, prestigeReqGrowth: 1000, prestigeBonusPct: 0.25, stardustGrant: 25, supernovaBonusPct: 0.5, resonanceCap: 20, resonanceMaxMult: 3, hyperdriveCap: 10, hyperdriveMaxMult: 2, baseCritChance: 0.05, baseCritMult: 3, comboCap: 400, comboDecayMs: 1500, offlineMinIdleSec: 30, catchupPerDay: 10, catchupGraceDays: 2 }, 'ADMIN writes economy/tuning');
+  allowWrite(A, 'economy/happyHour', { enabled: true, mult: 2, weekday: 6, startHour: 14, endHour: 16 }, 'ADMIN writes happyHour');
+  allowWrite(A, 'economy/globalBoss/hpLeft', 1200, 'ADMIN can raise boss hp');
+
+  // user metadata: tags / badge / archived / skin are admin-only leaves; user keeps lang + bio
+  const tagged = clone(SEED); tagged.users[U] = mkUser(U, { tags: { 'class-1-2': true }, badge: 'Champion', archived: false, skin: 'neon', nameFlagged: false, bio: 'hi' });
+  allowWrite(A, 'users/uid-user/tags', { 'class-1-2': true, vip: true }, 'ADMIN edits tags');
+  allowWrite(A, 'users/uid-user/badge', 'OG', 'ADMIN sets badge');
+  allowWrite(A, 'users/uid-user/archived', true, 'ADMIN archives account');
+  allowWrite(U, 'users/uid-user/lang', 'ko', 'user can still change own language leaf', tagged);
+  allowWrite(U, 'users/uid-user/bio', 'new bio', 'user can edit own bio leaf', tagged);
+  denyWrite(U, 'users/uid-user/tags', { vip: true }, 'user cannot set own tags', tagged);
+  denyWrite(U, 'users/uid-user/badge', 'Fake', 'user cannot set own badge', tagged);
+  denyWrite(U, 'users/uid-user/archived', true, 'user cannot archive self', tagged);
+  denyWrite(U, 'users/uid-user/skin', 'gold', 'user cannot set own skin override', tagged);
+  denyWrite(U, 'users/uid-user', mkUser(U, { displayName: 'Jaeyun' }), 'self whole-profile write cannot wipe admin tags', tagged);
+  denyWrite(U, 'users/uid-user/bio', 'x'.repeat(61), 'bio length bound 60');
+  denyWrite(A, 'users/uid-user/tags', { 'bad tag!': true }, 'invalid tag key rejected');
+  denyWrite(A, 'users/uid-user/displayName', '<b>x</b>', 'displayName HTML rejected');
+
+  // signup gates: allowSignup kill switch / requireEmailVerified / autoApproveDomain
+  const newProf = { email: EMAILS[N], displayName: 'newbie', status: 'pending', createdAt: NOW, updatedAt: NOW };
+  const closed = clone(SEED); closed.settings.allowSignup = false;
+  denyWrite(N, 'users/uid-new', newProf, 'allowSignup=false blocks signup', closed);
+  const verified = clone(SEED); verified.settings.requireEmailVerified = true;
+  denyWrite(N, 'users/uid-new', newProf, 'requireEmailVerified blocks unverified signup', verified);
+  const dom = clone(SEED); dom.settings.autoApproveDomain = 'clicker.test';
+  // RTDB rules cannot suffix-match an e-mail against a configurable domain (no endsWith, no dynamic regex):
+  // the domain field is a UI hint only, so self-approve must stay DENIED unless autoApproveSignup === true (line above).
+  denyWrite(N, 'users/uid-new', Object.assign({}, newProf, { status: 'approved', approvedAt: NOW, selfApproved: true }), 'autoApproveDomain alone cannot self-approve (rules limitation, documented)', dom);
+  const domOther = clone(SEED); domOther.settings.autoApproveDomain = 'school.kr';
+  denyWrite(N, 'users/uid-new', Object.assign({}, newProf, { status: 'approved', approvedAt: NOW, selfApproved: true }), 'autoApproveDomain does not approve other domains', domOther);
+
+  // #189 XSS guard on device / ip
+  denyWrite(U, 'saves/uid-user/ip', '<script>alert(1)</script>', 'ip with angle brackets rejected');
+  denyWrite(U, 'saves/uid-user', mkSave(U, { device: { ua: '<img onerror=x>', platform: 'web', touch: false } }), 'device.ua with angle brackets rejected');
+  allowWrite(U, 'saves/uid-user/ip', '203.0.113.9', 'clean ip allowed');
+
+  // v1.1 save fields round-trip + bounds
+  allowWrite(U, 'saves/uid-user', mkSave(U, { skills: { odUntil: 0, odCd: NOW + 300000, suUntil: 0, suCd: 0, wpCd: 0 }, pet: { id: 'pet-1', xp: 50, level: 3 }, challenge: { id: 'no-auto', startedAt: NOW }, challengesDone: { 'no-auto': NOW }, supernovas: 1, bestCombo: 77, earned: { manual: 1, auto: 2, offline: 3, gift: 4, task: 5, event: 6 }, cpsBests: { s10: 10, s30: 8, s60: 7 } }), 'v1.1 save fields round-trip');
+  denyWrite(U, 'saves/uid-user', mkSave(U, { supernovas: 99999 }), 'supernovas bound 0..10000');
+  denyWrite(U, 'saves/uid-user', mkSave(U, { skills: { odUntil: -5, odCd: 0, suUntil: 0, suCd: 0, wpCd: 0 } }), 'skill timestamps >= 0');
+  denyWrite(U, 'saves/uid-user', mkSave(U, { pet: { id: 'pet-1', xp: 0, level: 200 } }), 'pet level bound 1..100');
+  denyWrite(U, 'saves/uid-user', mkSave(U, { settings: Object.assign({}, mkSave(U).settings, { notation: 'roman' }) }), 'unknown notation rejected');
+  allowWrite(U, 'saves/uid-user', mkSave(U, { settings: Object.assign({}, mkSave(U).settings, { notation: 'ko' }) }), 'notation ko allowed');
+  denyWrite(U, 'saves/uid-user', mkSave(U, { settings: Object.assign({}, mkSave(U).settings, { sound: 'airhorn' }) }), 'unknown sound pack rejected');
+  allowWrite(U, 'saves/uid-user', mkSave(U, { settings: Object.assign({}, mkSave(U).settings, { sound: 'laser', skin: 'neon', spacebarSize: 'giant', fontScale: 110, handedness: 'left', accentHue: 120 }) }), 'v1.1 settings allowed');
+  denyWrite(U, 'saves/uid-user', mkSave(U, { settings: Object.assign({}, mkSave(U).settings, { fontScale: 500 }) }), 'fontScale bound 90..120');
+  denyWrite(U, 'saves/uid-user', mkSave(U, { upgrades: Object.assign({}, mkSave(U).upgrades, { ptTap: 99 }) }), 'prestige path level bound 0..10');
+
+  // snapshot label, adminLog chain, macro version/note, job failed/repeat, customTask metric, moderation extras
+  allowWrite(A, 'saveSnapshots/uid-user/s1', mkSnapshot('s1', { label: 'Before Class Event' }), 'ADMIN labels a snapshot');
+  allowWrite(A, 'adminLogs/log-chain-1', mkLog('log-chain-1', { id: 'log-chain-1', prev: 'GENESIS', chain: 'abc123', note: 'why note' }), 'adminLog accepts prev/chain/note');
+  denyWrite(U, 'adminLogs/log-chain-1', mkLog('log-chain-1'), 'user cannot append adminLogs');
+  allowWrite(A, 'macros/m-2', { id: 'm-2', name: 'v2 macro', description: '', data: '{}', version: 2, note: 'Used for Winter Break Event', createdAt: NOW, createdBy: A, updatedAt: NOW, deleted: false }, 'macro with version + note');
+  allowWrite(A, 'scheduledJobs/job-2', { id: 'job-2', kind: 'fever', at: NOW + 60000, payload: '{}', status: 'failed', error: 'quota', repeat: 'daily', repeatCount: 2, createdAt: NOW, createdBy: A, updatedAt: NOW, deleted: false }, 'scheduled job failed/error/repeat fields');
+  allowWrite(A, 'customTasks/task-admin-2', { id: 'task-admin-2', name: 'Weekly Clicks', description: '', icon: '🏁', kind: 'custom', target: 1000, rewardType: 'score', rewardValue: 100, active: true, metric: 'clicks', cooldownSec: 3600, nameEn: 'Weekly Clicks', nameKo: '주간 클릭', descEn: '', descKo: '', updatedAt: NOW, updatedBy: A, deleted: false }, 'custom task metric/cooldown/bilingual');
+  denyWrite(A, 'customTasks/task-admin-2', { id: 'task-admin-2', name: 'Bad', description: '', icon: '🏁', kind: 'custom', target: 1000, rewardType: 'score', rewardValue: 100, active: true, metric: 'bogus', updatedAt: NOW, updatedBy: A, deleted: false }, 'custom task rejects unknown metric');
+  allowWrite(A, 'userModeration/uid-user', mkMod({ strikes: 2, strikeReason: 'x', strikeLog: '[]', spectatorReason: 'read only', welcomeMessage: 'welcome back', overrides: { offlineMult: 2, offlineMaxSec: 7200, saveIntervalSec: 10, maxClicksPerSec: 5 }, flagSeverity: 'high', trustScore: 40 }), 'ADMIN sets strikes/messages/overrides');
+  denyWrite(U, 'userModeration/uid-user', mkMod({ strikes: 0 }), 'user cannot edit own moderation');
+  denyWrite(A, 'userModeration/uid-user', mkMod({ overrides: { offlineMult: 500 } }), 'override offlineMult bound 0..100');
+
+  // size + hash consistency
+  const bytes = Buffer.byteLength(RULES_RAW, 'utf8');
+  check('rules file under 200 KiB advisory threshold (' + bytes + ' B)', bytes < 200 * 1024, bytes);
+  const hashJs = fs.readFileSync(HASH_FILE, 'utf8');
+  const sha = crypto.createHash('sha256').update(RULES_RAW, 'utf8').digest('hex');
+  check('js/rules-hash.js SHA-256 matches database.rules.json', hashJs.indexOf(sha) >= 0, sha);
+  check('js/rules-hash.js size matches database.rules.json', hashJs.indexOf("CLICKER_RULES_SIZE = " + bytes) >= 0, bytes);
+}
+
+// ── #188 rules fuzz suite: hostile payloads never throw and never slip through ──
+function testFuzz() {
+  setGroup('fuzz');
+  const U = 'uid-user';
+  const protoKey = JSON.parse('{"__proto__": 999}');
+  const rows = [
+    ['saves/uid-user', mkSave(U, { score: -1 }), false, 'negative score'],
+    ['saves/uid-user', mkSave(U, { score: NaN }), false, 'NaN score'],
+    ['saves/uid-user', mkSave(U, { score: Infinity }), false, 'Infinity score'],
+    ['saves/uid-user', mkSave(U, { score: 1e301 }), false, 'score above 1e300'],
+    ['saves/uid-user', mkSave(U, { stardust: -5 }), false, 'negative stardust'],
+    ['saves/uid-user', mkSave(U, { totalManualClicks: 1.5 }), false, 'fractional click count'],
+    ['saves/uid-user', mkSave(U, { totalManualClicks: 1e15 + 2 }), false, 'clicks above cap'],
+    ['saves/uid-user', mkSave(U, { owned: { stone: -3 } }), false, 'negative owned'],
+    ['saves/uid-user', mkSave(U, { owned: { stone: 1e10 } }), false, 'owned above 1e9'],
+    ['saves/uid-user', mkSave(U, { owned: { 'UPPER': 1 } }), false, 'uppercase owned key'],
+    ['saves/uid-user/owned/__proto__', 999, false, '__proto__ as owned item key'],
+    ['saves/uid-user', mkSave(U, { ip: 'x'.repeat(65) }), false, 'oversized ip'],
+    ['saves/uid-user', mkSave(U, { ip: '<svg/onload=alert(1)>' }), false, 'XSS ip'],
+    ['saves/uid-user', mkSave(U, { device: { ua: 'A'.repeat(201), platform: 'web', touch: false } }), false, 'oversized ua'],
+    ['saves/uid-user', mkSave(U, { device: { ua: '<iframe>', platform: 'web', touch: false } }), false, 'XSS ua'],
+    ['saves/uid-user', mkSave(U, { settings: Object.assign({}, mkSave(U).settings, { keybind: 'K'.repeat(21) }) }), false, 'oversized keybind'],
+    ['saves/uid-user', mkSave(U, { meta: Object.assign({}, mkSave(U).meta, { evil: 'x' }) }), false, 'unknown meta key'],
+    ['saves/uid-user', mkSave(U, { evilTop: 1 }), false, 'unknown top-level save key'],
+    ['users/uid-user/displayName', 'N'.repeat(31), false, 'oversized displayName'],
+    ['users/uid-user/displayName', '<script>x</script>', false, 'XSS displayName'],
+    ['users/uid-user/bio', 'B'.repeat(61), false, 'oversized bio'],
+    ['leaderboard/uid-user/name', '<b>x</b>', false, 'XSS leaderboard name'],
+    ['leaderboard/uid-user/name', 'N'.repeat(31), false, 'oversized leaderboard name'],
+    ['leaderboard/uid-user/score', -100, false, 'negative leaderboard score'],
+    ['economy/globalAutoMult', -1, false, 'negative multiplier'],
+    ['economy/globalAutoMult', 1e9, false, 'huge multiplier'],
+    ['economy/offlineMult', 500, false, 'offlineMult out of range'],
+    ['economy/offlineMaxSec', 1.5, false, 'fractional offlineMaxSec'],
+    ['settings/saveIntervalSec', 5, false, 'interval below 10'],
+    ['settings/saveIntervalSec', 99999, false, 'interval above 3600'],
+    ['settings/allowSignup', 'yes', false, 'non-boolean setting'],
+    ['customItems/c-sale', mkCustom('c-sale', 'sale', { name: 'x'.repeat(41) }), false, 'oversized custom name'],
+    ['customItems/c-sale', mkCustom('c-sale', 'sale', { cost: -1 }), false, 'negative custom cost'],
+    ['customItems/c-sale', mkCustom('c-sale', 'sale', { mode: 'free' }), false, 'invalid custom mode'],
+    ['customItems/c-sale', mkCustom('c-sale', 'sale', { evil: 1 }), false, 'unknown custom field'],
+    ['feedback/fb-9', { id: 'fb-9', uid: U, email: EMAILS[U], category: 'bug', message: 'x'.repeat(1001), build: '1.1.0', lang: 'en', status: 'new', createdAt: NOW, updatedAt: NOW, deleted: false }, false, 'oversized feedback'],
+    ['inbox/uid-user/msg-9', { id: 'msg-9', from: 'admin', title: 't', message: 'm', at: NOW, read: false, kind: 'message', deleted: false, evil: 1 }, false, 'unknown inbox field'],
+    ['polls/poll-1', Object.assign({}, clone(SEED).polls['poll-1'], { question: 'Q'.repeat(121) }), false, 'oversized poll question'],
+  ];
+  let crashes = 0, leaks = 0;
+  rows.forEach(([p, v, expectAllow, label]) => {
+    let res;
+    try { res = ENGINE.checkWrite(p, v, { auth: authOf(p.indexOf('users/uid-user') === 0 ? U : U), root: SEED, now: NOW }); }
+    catch (e) { crashes++; check('fuzz no-crash: ' + label, false, String(e && e.message)); return; }
+    if (!!res.allowed !== expectAllow) { leaks++; check('fuzz expect ' + (expectAllow ? 'allow ' : 'deny ') + label + ' @ ' + p, false, JSON.stringify(res)); }
+  });
+  check('fuzz suite: ' + rows.length + ' hostile payloads — 0 crashes', crashes === 0, 'crashes=' + crashes);
+  check('fuzz suite: ' + rows.length + ' hostile payloads — 0 rule leaks', leaks === 0, 'leaks=' + leaks);
+  // hostile reads never throw
+  let readCrashes = 0;
+  ['saves/uid-user/__proto__', 'saves/%00/score', 'customItems/__proto__', 'leaderboard/__proto__', 'inbox/uid-user/__proto__'].forEach((p) => {
+    try { canRead(U, p); canRead(null, p); } catch (e) { readCrashes++; }
+  });
+  check('fuzz hostile reads never throw', readCrashes === 0);
+  // prototype pollution guard: writing __proto__ into a rules-evaluated object does not pollute Object.prototype
+  const stripped = RE.stripEmptyObjects(protoKey);
+  check('strip sanitizer drops __proto__ keys (no prototype pollution)', stripped === null && ({}).polluted === undefined && Object.prototype.score === undefined, JSON.stringify(stripped));
+  const composed = RE.stripEmptyObjects({ a: protoKey, b: 1 });
+  check('strip sanitizer keeps clean sibling keys only', !!composed && composed.b === 1 && !Object.prototype.hasOwnProperty.call(composed, '__proto__') && Object.keys(composed).join(',') === 'b', JSON.stringify(composed));
+}
+
+
 // ── 하드 삭제 없음 / 시드 검증 헬퍼 ──────────────────────────────────────────
 function testSeedSanity() {
   setGroup('static');
@@ -1533,9 +1921,12 @@ testLanguage();
 testOfflineConfig();
 testRtdbStrip();
 testAdminV2();
+testV3Community();
+testV3Hardening();
+testFuzz();
 adminAccessSweep();
 
-const order = ['static', 'unauth', 'user', 'subadmin', 'admin', 'adminbypass', 'customitems', 'multipath', 'softdelete', 'interval', 'language', 'offline', 'rtdbstrip', 'adminv2', 'adminsweep'];
+const order = ['static', 'unauth', 'user', 'subadmin', 'admin', 'adminbypass', 'customitems', 'multipath', 'softdelete', 'interval', 'language', 'offline', 'rtdbstrip', 'adminv2', 'community', 'hardening', 'fuzz', 'adminsweep'];
 console.log('\n──────────────────────────────────────────────────────────────');
 for (const g of order) {
   const r = results.groups[g] || { pass: 0, fail: 0 };

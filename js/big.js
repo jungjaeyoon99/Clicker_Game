@@ -120,7 +120,8 @@
     return s;
   }
 
-  /** fmt(x, notation) — short | sci | full */
+  /** fmt(x, notation) — short | sci | full | ko */
+  var KO_UNITS = ['', '만', '억', '조', '경', '해', '자', '양', '구', '간', '정'];
   function fmt(x, notation) {
     var a = B(x);
     if (a.m === 0) return '0';
@@ -128,12 +129,27 @@
     var av = { m: Math.abs(a.m), e: a.e };
     if (notation === 'sci') {
       if (av.e < 3) return negSig + trimNum(toNumber(av), 2);
-      return negSig + av.m.toFixed(3) + 'e' + av.e;
+      var sm = Math.round(av.m * 1000) / 1000; var se = av.e;
+      if (sm >= 10) { sm /= 10; se += 1; }
+      return negSig + sm.toFixed(3) + 'e' + se;
     }
     if (notation === 'full') {
       if (av.e <= 15) return negSig + Math.floor(toNumber(av)).toLocaleString('en-US');
       if (av.e <= 20) { var s = BigInt(Math.round(toNumber(av))).toString(); return negSig + s.replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
       return negSig + av.m.toFixed(3) + 'e' + av.e;
+    }
+    if (notation === 'ko') {
+      // Korean 10^4 grouping: 만 / 억 / 조 / 경 / 해 / 자 / 양 / 구 / 간 / 정 (#252, #442)
+      if (av.e < 4) return negSig + Math.floor(toNumber(av)).toLocaleString('en-US');
+      var kt = Math.floor(av.e / 4);
+      var km = av.m * Math.pow(10, av.e - kt * 4);
+      km = Math.round(km * 100) / 100;
+      if (km >= 10000) { km /= 10000; kt += 1; }
+      if (kt >= KO_UNITS.length) return negSig + av.m.toFixed(3) + 'e' + av.e;
+      var ks = km.toFixed(2); if (ks.indexOf('.') >= 0) ks = ks.replace(/0+$/, '').replace(/\.$/, '');
+      // keep Korean readable: integers up to 9999 show without decimals
+      if (km >= 100) ks = String(Math.round(km * 10) / 10);
+      return negSig + ks + KO_UNITS[kt];
     }
     // short: < 1000 plain integer
     if (av.e < 3) {
@@ -142,6 +158,8 @@
     }
     var tier = Math.floor(av.e / 3);
     var mant = av.m * Math.pow(10, av.e - tier * 3);
+    mant = Math.round(mant * 1000) / 1000;
+    if (mant >= 1000) { mant = 1; tier += 1; }   // boundary rounding: 999.9995K → 1.000M (#251)
     var suffix;
     if (tier - 1 < SHORT.length) suffix = SHORT[tier];
     else suffix = EMOJI[Math.min(EMOJI.length - 1, tier - 1 - SHORT.length)];
@@ -191,7 +209,7 @@
   var Big = { B: B, norm: norm, add: add, sub: sub, mul: mul, div: div, pow: pow, cmp: cmp, lt: lt, lte: lte, gt: gt, gte: gte,
     max: max, min: min, log10: log10, toNumber: toNumber, floor: floor, sqrt: sqrt, fmt: fmt, fmtDuration: fmtDuration,
     fmtClock: fmtClock, geoSum: geoSum, maxAffordable: maxAffordable, isZero: isZero, MAX: MAXB,
-    SHORT: SHORT, EMOJI: EMOJI };
+    SHORT: SHORT, EMOJI: EMOJI, KO_UNITS: KO_UNITS };
   global.Big = Big;
   if (typeof module === 'object' && module.exports) module.exports = Big;
 })(typeof window !== 'undefined' ? window : globalThis);

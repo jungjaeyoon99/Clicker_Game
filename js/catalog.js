@@ -35,28 +35,89 @@
 
   /* Prestige requirement (cumulative lifetime score) — first loop opens at the
      Deep Sea frontier (1e25); each further prestige needs 1000× more. */
-  function prestigeReq(p) { return 1e26 * Math.pow(1000, p || 0); }
+  function prestigeReq(p, econ) {
+    var tn = (econ && econ.tuning) || {};
+    var base = (typeof tn.prestigeReqBase === 'number' && isFinite(tn.prestigeReqBase)) ? tn.prestigeReqBase : 1e26;
+    var growth = (typeof tn.prestigeReqGrowth === 'number' && isFinite(tn.prestigeReqGrowth)) ? tn.prestigeReqGrowth : 1000;
+    return base * Math.pow(growth, p || 0);
+  }
 
   /* ── Eras (17 progression stages) ───────────────────────────────────────── */
   var ERAS = [
-    { id: 'stone', icon: '🪨', en: 'Stone Age', ko: '돌 시대', unlockAt: 0 },
-    { id: 'tools', icon: '🔪', en: 'Tools & Ammo', ko: '도구 · 탄약', unlockAt: 120 },
-    { id: 'school', icon: '✏️', en: 'Everyday & School', ko: '일상 · 학교', unlockAt: 15e3 },
-    { id: 'nature', icon: '🌩️', en: 'Nature & Weather', ko: '자연 · 날씨', unlockAt: 4e5 },
-    { id: 'animals', icon: '🐾', en: 'Animals', ko: '동물', unlockAt: 5e6 },
-    { id: 'food', icon: '🍔', en: 'Food & Energy', ko: '음식 · 에너지', unlockAt: 6e7 },
-    { id: 'sports', icon: '⚽', en: 'Sports', ko: '스포츠', unlockAt: 6e8 },
-    { id: 'land', icon: '🚗', en: 'Land Vehicles', ko: '육상 교통수단', unlockAt: 5e9 },
-    { id: 'water', icon: '🚢', en: 'Watercraft', ko: '선박', unlockAt: 5e10 },
-    { id: 'air', icon: '✈️', en: 'Aircraft', ko: '항공기', unlockAt: 5e11 },
-    { id: 'energy', icon: '⚡', en: 'Renewable & Industrial Energy', ko: '에너지 산업', unlockAt: 5e12 },
-    { id: 'computing', icon: '💻', en: 'Computing & AI', ko: '컴퓨팅 · AI', unlockAt: 5e13 },
-    { id: 'spaceflight', icon: '🛰️', en: 'Spaceflight & Satellites', ko: '우주비행 · 위성', unlockAt: 5e14 },
-    { id: 'spaceships', icon: '🚀', en: 'Spaceship Series', ko: '우주선 시리즈', unlockAt: 5e15 },
-    { id: 'quantum', icon: '⚛️', en: 'Quantum & Theoretical Tech', ko: '양자 · 이론 기술', unlockAt: 5e16 },
-    { id: 'cosmic', icon: '🌌', en: 'Cosmic Phenomena', ko: '우주 현상', unlockAt: 5e17 },
-    { id: 'deepsea', icon: '🌊', en: 'Deep Sea Expedition', ko: '심해 탐사', unlockAt: 5e18 }
+    { id: 'stone', icon: '🪨', en: 'Stone Age', ko: '돌 시대', unlockAt: 0, loreEn: 'A pebble in hand, an empire in mind. Every legend starts with a single tap.', loreKo: '손안의 조약돌 하나로 제국을 꿈꾸던 시절. 모든 전설은 단 한 번의 탭에서 시작됩니다.' },
+    { id: 'tools', icon: '🔪', en: 'Tools & Ammo', ko: '도구 · 탄약', unlockAt: 120, loreEn: 'Shaped stone and forged steel turn bare hands into a workforce.', loreKo: '다듬은 돌과 벼려낸 강철이 맨손을 일꾼으로 바꿉니다.' },
+    { id: 'school', icon: '✏️', en: 'Everyday & School', ko: '일상 · 학교', unlockAt: 15e3, loreEn: 'Pencils, notes and calculators — the quiet tools of a class 1-2 genius.', loreKo: '연필, 공책, 계산기 — 1학년 2반 천재의 조용한 도구들.' },
+    { id: 'nature', icon: '🌩️', en: 'Nature & Weather', ko: '자연 · 날씨', unlockAt: 4e5, loreEn: 'Raindrops fall, thunder rolls, and the volcano answers.', loreKo: '빗방울이 떨어지고 천둥이 울리면 화산이 대답합니다.' },
+    { id: 'animals', icon: '🐾', en: 'Animals', ko: '동물', unlockAt: 5e6, loreEn: 'From a curious mouse to a soaring eagle — nature joins the team.', loreKo: '호기심 많은 생쥐부터 하늘을 나는 독수리까지, 자연이 팀에 합류합니다.' },
+    { id: 'food', icon: '🍔', en: 'Food & Energy', ko: '음식 · 에너지', unlockAt: 6e7, loreEn: 'Pizza and coffee fuel the midnight grind.', loreKo: '피자와 커피가 한밤중의 클릭을 지탱합니다.' },
+    { id: 'sports', icon: '⚽', en: 'Sports', ko: '스포츠', unlockAt: 6e8, loreEn: 'Every tap is a shot on goal. Keep your form.', loreKo: '모든 탭이 골대를 향한 슈팅. 폼을 유지하세요.' },
+    { id: 'land', icon: '🚗', en: 'Land Vehicles', ko: '육상 교통수단', unlockAt: 5e9, loreEn: 'Wheels hit the road and the whole world starts moving.', loreKo: '바퀴가 도로를 만나자 온 세상이 움직이기 시작합니다.' },
+    { id: 'water', icon: '🚢', en: 'Watercraft', ko: '선박', unlockAt: 5e10, loreEn: 'Beyond the harbor, silent torpedoes and cruise ships glide.', loreKo: '항구 너머로 조용한 어뢰와 크루즈선이 미끄러집니다.' },
+    { id: 'air', icon: '✈️', en: 'Aircraft', ko: '항공기', unlockAt: 5e11, loreEn: 'The sky is no longer the limit — it is a lane.', loreKo: '하늘은 한계가 아니라 길이 됩니다.' },
+    { id: 'energy', icon: '⚡', en: 'Renewable & Industrial Energy', ko: '에너지 산업', unlockAt: 5e12, loreEn: 'Stars caught in a bottle — solar, wind and fusion at full tide.', loreKo: '병에 담긴 별 — 태양광, 바람, 핵융합이 만조를 이룹니다.' },
+    { id: 'computing', icon: '💻', en: 'Computing & AI', ko: '컴퓨팅 · AI', unlockAt: 5e13, loreEn: 'Silicon dreams: racks hum, AI cores wake up.', loreKo: '실리콘의 꿈: 서버 랙이 웅웅거리고 AI 코어가 깨어납니다.' },
+    { id: 'spaceflight', icon: '🛰️', en: 'Spaceflight & Satellites', ko: '우주비행 · 위성', unlockAt: 5e14, loreEn: 'Orbit achieved. The blue marble shrinks behind you.', loreKo: '궤도 도달. 푸른 구체가 등 뒤로 작아집니다.' },
+    { id: 'spaceships', icon: '🚀', en: 'Spaceship Series', ko: '우주선 시리즈', unlockAt: 5e15, loreEn: 'Shuttles and dreadnoughts — the fleet expands past the Mars belt.', loreKo: '셔틀과 드레드노트 — 함대가 화성 궤도 너머로 확장됩니다.' },
+    { id: 'quantum', icon: '⚛️', en: 'Quantum & Theoretical Tech', ko: '양자 · 이론 기술', unlockAt: 5e16, loreEn: 'Qubits whisper in two places at once.', loreKo: '큐비트가 동시에 두 곳에서 속삭입니다.' },
+    { id: 'cosmic', icon: '🌌', en: 'Cosmic Phenomena', ko: '우주 현상', unlockAt: 5e17, loreEn: 'Comets, nebulae and black holes — the universe bends the knee.', loreKo: '혜성, 성운, 블랙홀 — 우주가 무릎을 굽힙니다.' },
+    { id: 'deepsea', icon: '🌊', en: 'Deep Sea Expedition', ko: '심해 탐사', unlockAt: 5e18, loreEn: 'Down past the sunlight, something ancient hums.', loreKo: '햇빛이 사라진 아래, 고대의 무언가가 낮게 울립니다.' }
   ];
+
+  /* ── Synergy cards (#306): a source item boosts a target item's output ───── */
+  var SYNERGIES = [
+    { id: 'solar-sat', from: 'solar-panel', to: 'satellite', pct: 0.01, en: 'Solar Arrays boost Satellites by +1% each', ko: '태양광 패널이 인공위성을 개당 +1% 강화' },
+    { id: 'wind-drone', from: 'wind-turbine', to: 'drone', pct: 0.01, en: 'Wind Turbines boost Drones by +1% each', ko: '풍력 터빈이 드론을 개당 +1% 강화' },
+    { id: 'laptop-ai', from: 'laptop', to: 'ai-core', pct: 0.01, en: 'Laptops boost AI Cores by +1% each', ko: '노트북이 AI 코어를 개당 +1% 강화' },
+    { id: 'coffee-pencil', from: 'coffee', to: 'pencil', pct: 0.02, en: 'Coffee boosts Pencils by +2% each', ko: '커피가 연필을 개당 +2% 강화' },
+    { id: 'dog-cat', from: 'dog', to: 'cat', pct: 0.02, en: 'Dogs boost Cats by +2% each', ko: '강아지가 고양이를 개당 +2% 강화' },
+    { id: 'bike-car', from: 'bicycle', to: 'car', pct: 0.01, en: 'Bicycles boost Cars by +1% each', ko: '자전거가 자동차를 개당 +1% 강화' },
+    { id: 'nebula-comet', from: 'nebula', to: 'comet', pct: 0.01, en: 'Nebulae boost Comets by +1% each', ko: '성운이 혜성을 개당 +1% 강화' }
+  ];
+
+  /* ── Active skills (#301) — cooldowns/durations are in ms; tuned by stardust upgrades ── */
+  var SKILLS = [
+    { id: 'overdrive', icon: '⚡', en: 'Overdrive', ko: '오버드라이브', descEn: '15s of ×3 manual clicks', descKo: '15초 동안 수동 클릭 ×3', durationMs: 15000, cooldownMs: 300000 },
+    { id: 'surge', icon: '🚀', en: 'Auto Surge', ko: '오토 서지', descEn: '30s of ×2.5 auto CPS', descKo: '30초 동안 자동 CPS ×2.5', durationMs: 30000, cooldownMs: 600000 },
+    { id: 'warp', icon: '⏳', en: 'Time Warp', ko: '타임 워프', descEn: 'Instantly claim 5 minutes of auto CPS', descKo: '자동 CPS 5분 치를 즉시 획득', durationMs: 0, cooldownMs: 1800000, instantSec: 300 }
+  ];
+
+  /* ── Milestone bonus (#304): every milestone owned multiplies that item's output ── */
+  var MILESTONES = [10, 25, 50, 100, 200];
+  var MILESTONE_BONUS = 0.25; // +25% per milestone (tuned from ×2 to keep the 24h+ balance target)
+
+  /* ── Challenge Runs (#315) ─────────────────────────────────────────────────── */
+  var CHALLENGES = [
+    { id: 'no-auto', icon: '🚫', en: 'No Auto CPS Challenge', ko: '자동 CPS 금지 챌린지', descEn: 'Reach 100K lifetime score without any auto-gain item.', descKo: '자동 생산 아이템 없이 누적 100K 달성', goal: 1e5, rewardCps: 0.03, disableAuto: true },
+    { id: 'minimalist', icon: '🧘', en: 'Minimalist Challenge', ko: '미니멀리스트 챌린지', descEn: 'Own at most 10 of each item and reach 1M lifetime score.', descKo: '각 아이템 최대 10개만 보유하고 누적 1M 달성', goal: 1e6, rewardCps: 0.03, maxOwnedCap: 10 },
+    { id: 'speed-blitz', icon: '🏎️', en: 'Speed Blitz', ko: '스피드 블리츠', descEn: 'Reach 1M lifetime score within 15 minutes of starting the run.', descKo: '시작 후 15분 이내에 누적 1M 달성', goal: 1e6, rewardCps: 0.05, timeLimitMs: 900000 },
+    { id: 'hard-mode', icon: '🔥', en: 'Hard Mode', ko: '하드 모드', descEn: '1.25× cost scaling — reach 10M lifetime score.', descKo: '비용 1.25배 — 누적 10M 달성', goal: 1e7, rewardCps: 0.05, costMult: 1.25 }
+  ];
+
+  /* ── Sound FX packs (#350) — synthesized via Web Audio (no asset files) ──── */
+  var SOUND_PACKS = [
+    { id: 'thock', en: 'Mechanical Thock', ko: '기계식 톡', wave: 'triangle', freq: 260, dur: 0.06, unlock: null },
+    { id: 'click', en: 'Cherry Blue', ko: '체리 블루', wave: 'square', freq: 900, dur: 0.03, unlock: null },
+    { id: 'retro', en: '8-Bit Arcade', ko: '8비트 아케이드', wave: 'square', freq: 520, dur: 0.06, unlock: null },
+    { id: 'mechanical', en: 'Typewriter', ko: '타자기', wave: 'sawtooth', freq: 320, dur: 0.05, unlock: null },
+    { id: 'laser', en: 'Sci-Fi Laser', ko: 'SF 레이저', wave: 'sine', freq: 1400, dur: 0.07, unlock: 'clicks-1k' },
+    { id: 'typewriter', en: 'Water Drop', ko: '물방울', wave: 'sine', freq: 700, dur: 0.09, unlock: 'clicks-100k' },
+    { id: 'bubble', en: 'Bubble Pop', ko: '버블 팝', wave: 'sine', freq: 1100, dur: 0.05, unlock: 'own-50' },
+    { id: 'drop', en: 'Sci-Fi Pulse', ko: 'SF 펄스', wave: 'triangle', freq: 480, dur: 0.1, unlock: 'burst-10' },
+    { id: 'silent', en: 'Silent', ko: '무음', wave: 'none', freq: 0, dur: 0, unlock: null }
+  ];
+
+  /* ── Fun-fact / tip ticker (built-in fallback, admin can override in RTDB) ── */
+  var TIPS = [
+    { en: 'Tip: every 10 / 25 / 50 / 100 / 200 owned of an item boosts that item\'s output!', ko: '팁: 아이템을 10 / 25 / 50 / 100 / 200개 보유할 때마다 그 아이템의 생산량이 강화됩니다!' },
+    { en: 'Tip: press B to Smart Buy the single most efficient affordable item.', ko: '팁: B 키를 누르면 가장 효율 좋은 아이템을 스마트 구매합니다.' },
+    { en: 'Tip: keep your combo alive — 50 consecutive taps powers up your X1.50 combo bonus.', ko: '팁: 50번 연속 탭하면 콤보 보너스가 최대치까지 올라갑니다.' },
+    { en: 'Tip: equip a theme to activate its CPS bonus — it only applies while equipped.', ko: '팁: 테마를 장착해야 CPS 보너스가 적용됩니다.' },
+    { en: 'Tip: skills (Overdrive / Auto Surge / Time Warp) are free extra DPS — use them!', ko: '팁: 스킬(오버드라이브 / 오토 서지 / 타임 워프)은 공짜 딜량입니다 — 꼭 쓰세요!' },
+    { en: 'Tip: Prestige keeps Epics, Themes, Achievements and Stardust upgrades forever.', ko: '팁: 환생을 해도 에픽, 테마, 업적, 스타더스트 업그레이드는 영구히 유지됩니다.' }
+  ];
+
+  /* ── Event icons per era (background evolution #329 / depth meters #338-339) ── */
+  var ERA_STAGE_STYLE = { stone: 0, tools: 1, school: 1, nature: 2, animals: 2, food: 3, sports: 3, land: 3, water: 4, air: 4, energy: 5, computing: 5, spaceflight: 6, spaceships: 6, quantum: 7, cosmic: 7, deepsea: 8 };
 
   /* ── Regular catalog ────────────────────────────────────────────────────── */
   /* [id, era, icon, en, ko, cost, scale, cps, opts?] */
@@ -260,11 +321,51 @@
       descKo: '레벨당 클릭 시 초당 스타더스트의 1%를 추가로 획득합니다.' },
     { id: 'forge', icon: '🔥', en: 'Star Forge', ko: '별의 용광로', cost: 50000, growth: 4, max: 20, currency: 'score',
       descEn: 'Optional: spend Home score for +5% Stardust output per level. Max 20 levels (x2).',
-      descKo: '선택: 홈 점수로 레벨당 스타더스트 생산량 +5%. 최대 20레벨 (×2).' }
+      descKo: '선택: 홈 점수로 레벨당 스타더스트 생산량 +5%. 최대 20레벨 (×2).' },
+    { id: 'skillHaste', icon: '⏱️', en: 'Skill Haste', ko: '스킬 가속', cost: 600, growth: 3, max: 10, currency: 'stardust',
+      descEn: 'Active skill cooldowns -5% per level (max -50%).',
+      descKo: '활성 스킬 재사용 대기시간 레벨당 -5% (최대 -50%).' },
+    { id: 'skillDuration', icon: '⌛', en: 'Skill Mastery', ko: '스킬 숙련', cost: 900, growth: 3, max: 10, currency: 'stardust',
+      descEn: 'Active skill durations +10% per level (max +100%).',
+      descKo: '활성 스킬 지속 시간 레벨당 +10% (최대 +100%).' },
+    { id: 'holdTap', icon: '👆', en: 'Hold-to-Tap', ko: '길게 눌러 탭', cost: 4000, growth: 1, max: 1, currency: 'stardust',
+      descEn: 'Accessibility: hold the Spacebar to auto-tap at 6 CPS (slower than real tapping).',
+      descKo: '접근성: 스페이스바를 길게 누르면 초당 6회 자동 탭 (실제 탭보다 느림).' },
+    { id: 'autobuy', icon: '🤖', en: 'Auto-Buyer Bot', ko: '자동 구매 봇', cost: 25000, growth: 1, max: 1, currency: 'stardust',
+      descEn: 'Unlock a bot that buys the cheapest affordable home item every 3s, keeping your reserve % (Settings).',
+      descKo: '3초마다 가장 싼 홈 아이템을 자동 구매하는 봇을 해금합니다 (설정의 예비 점수 % 유지).' },
+    { id: 'ptTap', icon: '👊', en: 'Prestige Path · Active Tapper', ko: '환생 경로 · 액티브 태퍼', cost: 2000, growth: 2.2, max: 10, currency: 'stardust',
+      descEn: 'Prestige Skill Tree: +10% manual CPS per level (requires Prestige 1+).',
+      descKo: '환생 스킬 트리: 레벨당 수동 CPS +10% (환생 1회 이상 필요).' },
+    { id: 'ptIdle', icon: '🏰', en: 'Prestige Path · Idle Empire', ko: '환생 경로 · 유휴 제국', cost: 2000, growth: 2.2, max: 10, currency: 'stardust',
+      descEn: 'Prestige Skill Tree: +10% auto CPS per level (requires Prestige 1+).',
+      descKo: '환생 스킬 트리: 레벨당 자동 CPS +10% (환생 1회 이상 필요).' },
+    { id: 'ptStar', icon: '✨', en: 'Prestige Path · Stardust Miner', ko: '환생 경로 · 스타더스트 광부', cost: 2500, growth: 2.2, max: 10, currency: 'stardust',
+      descEn: 'Prestige Skill Tree: +8% Stardust output per level (requires Prestige 1+).',
+      descKo: '환생 스킬 트리: 레벨당 스타더스트 생산량 +8% (환생 1회 이상 필요).' },
+    { id: 'ptEvent', icon: '🎉', en: 'Prestige Path · Event Hunter', ko: '환생 경로 · 이벤트 헌터', cost: 2500, growth: 2.2, max: 10, currency: 'stardust',
+      descEn: 'Prestige Skill Tree: +10% event currency & +5% offline gain per level (requires Prestige 1+).',
+      descKo: '환생 스킬 트리: 레벨당 이벤트 재화 +10%, 오프라인 수익 +5% (환생 1회 이상 필요).' }
   ];
+  function skillHasteMult(lvl) { return Math.max(0.5, 1 - 0.05 * Math.max(0, Math.min(10, lvl || 0))); }
+  function skillDurationMult(lvl) { return 1 + 0.10 * Math.max(0, Math.min(10, lvl || 0)); }
+  function milestoneCount(owned) { var n = 0; for (var i = 0; i < MILESTONES.length; i++) if ((owned || 0) >= MILESTONES[i]) n++; return n; }
+  function milestoneMult(owned) { return 1 + MILESTONE_BONUS * milestoneCount(owned); }
 
-  function resonanceMult(level) { var t = Math.max(0, Math.min(20, level || 0)); return Math.min(3, 1 + 3.8 * t / (18 + t)); }
-  function hyperdriveMult(level) { var t = Math.max(0, Math.min(10, level || 0)); return Math.min(2, 1 + 2.7 * t / (17 + t)); }
+  function resonanceMult(level, cap, maxMult) {
+    cap = (typeof cap === 'number' && cap >= 1) ? cap : 20; maxMult = (typeof maxMult === 'number' && maxMult >= 1) ? maxMult : 3;
+    var t = Math.max(0, Math.min(cap, level || 0));
+    if (cap === 20 && maxMult === 3) return Math.min(3, 1 + 3.8 * t / (18 + t));
+    var x = t / cap;
+    return Math.min(maxMult, 1 + (maxMult - 1) * (x * 1.25 / (x + 0.25)));
+  }
+  function hyperdriveMult(level, cap, maxMult) {
+    cap = (typeof cap === 'number' && cap >= 1) ? cap : 10; maxMult = (typeof maxMult === 'number' && maxMult >= 1) ? maxMult : 2;
+    var t = Math.max(0, Math.min(cap, level || 0));
+    if (cap === 10 && maxMult === 2) return Math.min(2, 1 + 2.7 * t / (17 + t));
+    var x = t / cap;
+    return Math.min(maxMult, 1 + (maxMult - 1) * (x * 1.25 / (x + 0.25)));
+  }
   function forgeMult(level) { return 1 + 0.05 * Math.max(0, Math.min(20, level || 0)); }
   function upgradeCost(u, level) {
     if (u.id !== 'resonance') return u.cost * Math.pow(u.growth, level);
@@ -299,7 +400,19 @@
     th('argentina', '🇦🇷', 'Argentina', '아르헨티나', 5e6, 'score', 'shop', 0.11, { bg1: '#eff6ff', bg2: '#bfdbfe', panel: '#fbfdff', accent: '#0284c7', accent2: '#facc15', text: '#0c2d48', bar: '#bcd9f7', bar2: '#075985' }, 'none', 'culture'),
     th('mexico', '🇲🇽', 'Mexico', '멕시코', 5e6, 'score', 'shop', 0.11, { bg1: '#f0fdf4', bg2: '#bbf7d0', panel: '#fbfffc', accent: '#15803d', accent2: '#dc2626', text: '#14532d', bar: '#b5e7c3', bar2: '#166534' }, 'none', 'culture'),
     th('stardust-nebula', '✨', 'Stardust Nebula', '스타더스트 성운', 0, 'stardust', 'task', 0.05, { bg1: '#0b0720', bg2: '#2a155e', panel: '#1b1140', accent: '#ffd66b', accent2: '#6ee7ff', text: '#efe9ff', bar: '#5b43b8', bar2: '#1b1140' }, 'stars', 'event'),
-    th('admin-gold', '👑', 'Head Chef', '헤드 셰프', 0, 'score', 'admin', 0.25, { bg1: '#1c1405', bg2: '#4a3406', panel: '#2a1f07', accent: '#fbbf24', accent2: '#f59e0b', text: '#fff7d6', bar: '#8a6a1a', bar2: '#2e2105' }, 'stars', 'admin')
+    th('admin-gold', '👑', 'Head Chef', '헤드 셰프', 0, 'score', 'admin', 0.25, { bg1: '#1c1405', bg2: '#4a3406', panel: '#2a1f07', accent: '#fbbf24', accent2: '#f59e0b', text: '#fff7d6', bar: '#8a6a1a', bar2: '#2e2105' }, 'stars', 'admin'),
+    th('contrast', '◼️', 'High Contrast', '고대비 다크', 2500, 'score', 'shop', 0.06, { bg1: '#000000', bg2: '#111111', panel: '#0a0a0a', accent: '#ffe600', accent2: '#00e5ff', text: '#ffffff', bar: '#333333', bar2: '#000000' }, 'none', 'basic'),
+    th('eink', '📄', 'Minimal E-Ink', '미니멀 이잉크', 12000, 'score', 'shop', 0.06, { bg1: '#ffffff', bg2: '#f4f4f4', panel: '#ffffff', accent: '#111111', accent2: '#555555', text: '#000000', bar: '#d0d0d0', bar2: '#222222' }, 'none', 'basic'),
+    th('terminal', '🖥️', 'Retro Terminal', '레트로 터미널', 24000, 'score', 'shop', 0.08, { bg1: '#020a02', bg2: '#041404', panel: '#031003', accent: '#22ff55', accent2: '#00aa33', text: '#b6ffc4', bar: '#1c5b2a', bar2: '#021a06' }, 'none', 'culture'),
+    th('exam', '📚', 'Exam Study Break', '시험 공부 휴식', 35000, 'score', 'shop', 0.09, { bg1: '#f6f0ff', bg2: '#e6dcff', panel: '#fbf8ff', accent: '#7c5cff', accent2: '#a78bfa', text: '#2e2350', bar: '#d8ccf7', bar2: '#4c3a99' }, 'leaves', 'season'),
+    th('rain', '🌧️', 'Cozy Rainy Window', '비 오는 창가', 45000, 'score', 'shop', 0.09, { bg1: '#1b2a3a', bg2: '#2f4a63', panel: '#22384d', accent: '#8fc7ff', accent2: '#5aa9e6', text: '#e7f2ff', bar: '#3f5f7d', bar2: '#15242f' }, 'rain', 'special'),
+    th('hanok', '🏮', 'Korean Traditional', '한옥 · 단청', 55000, 'score', 'shop', 0.10, { bg1: '#fdf6ec', bg2: '#f3e2c7', panel: '#fffaf0', accent: '#b4232b', accent2: '#1f7a6b', text: '#3b2414', bar: '#e6c9a1', bar2: '#7a2b1c' }, 'leaves', 'culture'),
+    th('blossom', '🌸', 'Spring Cherry Blossom', '봄 벚꽃', 75000, 'score', 'shop', 0.11, { bg1: '#fff5f8', bg2: '#ffd9e8', panel: '#fffbfd', accent: '#e11d74', accent2: '#fb7fb4', text: '#4a1834', bar: '#f7c3d8', bar2: '#a0215e' }, 'leaves', 'event'),
+    th('matrix', '🟩', 'Matrix Rain', '매트릭스 레인', 80000, 'score', 'shop', 0.11, { bg1: '#000800', bg2: '#001a06', panel: '#02140a', accent: '#00ff6a', accent2: '#00b34a', text: '#c8ffd8', bar: '#0f4a25', bar2: '#001a08' }, 'matrix', 'special'),
+    th('pixel', '🕹️', 'Pixel Arcade', '픽셀 아케이드', 90000, 'score', 'shop', 0.12, { bg1: '#1a1030', bg2: '#2d1b57', panel: '#221545', accent: '#ffd23f', accent2: '#ff4d6d', text: '#fff1d6', bar: '#5a3d9c', bar2: '#160d2b' }, 'stars', 'culture'),
+    th('glass', '🫧', 'Liquid Glass', '리퀴드 글래스', 180000, 'score', 'shop', 0.13, { bg1: '#dff3ff', bg2: '#c4d9ff', panel: '#f4f9ff', accent: '#3b82f6', accent2: '#8b5cf6', text: '#13223f', bar: '#c7dcff', bar2: '#3d5a99' }, 'bubbles', 'special'),
+    th('rgb', '🌈', 'RGB Mechanical Keyboard', 'RGB 기계식 키보드', 220000, 'score', 'shop', 0.14, { bg1: '#0b0b16', bg2: '#191933', panel: '#141428', accent: '#ff5ce1', accent2: '#5cf2ff', text: '#f4f2ff', bar: '#34346b', bar2: '#10101f' }, 'stars', 'special'),
+    th('eclipse', '🌘', 'Blood Moon Eclipse', '블러드 문 이클립스', 300000, 'score', 'shop', 0.16, { bg1: '#12040a', bg2: '#42090f', panel: '#1e080d', accent: '#ff5a3c', accent2: '#ffb347', text: '#ffe9e1', bar: '#5c1b1b', bar2: '#1f0508' }, 'stars', 'event')
   ];
   var THEMES_MAP = {};
   THEMES.forEach(function (t) { THEMES_MAP[t.id] = t; });
@@ -327,7 +440,9 @@
     tk('ny-2027-single', 'limited', '🎉', 'Midnight Countdown', '자정 카운트다운', 'totalClicks', 2027, 'score', 20270, { expiresAt: '2027-03-01T00:00:00Z' }),
     tk('ny-2027-goat', 'limited', '🐐', 'Year of the Goat', '염소의 해', 'lifetime', 2e6, 'eventCurrency', 20, { expiresAt: '2027-03-01T00:00:00Z' }),
     tk('daily-clicks', 'repeatable', '🔁', 'Daily Grind', '일일 클릭', 'sessionClicks', 200, 'score', 1500, { cooldownMs: 86400000 }),
-    tk('daily-fever', 'repeatable', '🔥', 'Daily Fever', '일일 피버', 'sessionClicks', 500, 'cps_bonus', 0.01, { cooldownMs: 86400000 })
+    tk('daily-fever', 'repeatable', '🔥', 'Daily Fever', '일일 피버', 'sessionClicks', 500, 'cps_bonus', 0.01, { cooldownMs: 86400000 }),
+    tk('weekly-clicks', 'weekly', '🗓️', 'Weekly Grind', '주간 클릭', 'sessionClicks', 1500, 'stardust', 200, { cooldownMs: 604800000 }),
+    tk('weekly-burst', 'weekly', '⚡', 'Weekly Burst', '주간 버스트', 'best10sBurst', 7, 'score', 500000, { cooldownMs: 604800000 })
   ];
   var TASKS_MAP = {};
   TASKS.forEach(function (t) { TASKS_MAP[t.id] = t; });
@@ -345,7 +460,15 @@
     { id: 'universe', icon: '🌌', en: 'Stardust Explorer', ko: '스타더스트 탐험가', type: 'stardustUnlocked', value: 1 },
     { id: 'theme-1', icon: '🎨', en: 'Theme Hopper', ko: '테마 홉퍼', type: 'themeCount', value: 2 },
     { id: 'prestige-1', icon: '🔄', en: 'Reborn Once', ko: '첫 환생', type: 'prestiges', value: 1 },
-    { id: 'burst-10', icon: '⚡', en: '10 CPS Burst', ko: '10 CPS 돌파', type: 'best10sBurst', value: 10 }
+    { id: 'burst-10', icon: '⚡', en: '10 CPS Burst', ko: '10 CPS 돌파', type: 'best10sBurst', value: 10 },
+    { id: 'combo-50', icon: '🔥', en: '50 Combo', ko: '50 콤보', type: 'manual', value: 50 },
+    { id: 'combo-100', icon: '💥', en: '100 Combo', ko: '100 콤보', type: 'manual', value: 100 },
+    { id: 'combo-250', icon: '🌋', en: '250 Combo', ko: '250 콤보', type: 'manual', value: 250 },
+    { id: 'combo-500', icon: '☄️', en: '500 Combo', ko: '500 콤보', type: 'manual', value: 500 },
+    { id: 'secret-midnight', icon: '🕛', en: 'Midnight Tapper', ko: '자정의 타자', type: 'manual', value: 1, secret: true },
+    { id: 'secret-1234', icon: '🔢', en: 'Exactly 1,234', ko: '정확히 1,234', type: 'manual', value: 1, secret: true },
+    { id: 'secret-konami', icon: '🎮', en: 'Konami Coder', ko: '코나미 코더', type: 'manual', value: 1, secret: true },
+    { id: 'secret-theme10', icon: '🎨', en: 'Theme Flipper', ko: '테마 플리퍼', type: 'manual', value: 1, secret: true }
   ];
 
   /* ── Speedrun goals ─────────────────────────────────────────────────────── */
@@ -357,6 +480,17 @@
   ];
 
   var CHANGELOG = [
+    { v: '1.1.0', at: '2026-12-27', items: [
+      '500-idea upgrade: Active Skills, milestone bonuses, synergies, Prestige Skill Tree, Supernova prestige, Challenge Runs and a Pet companion.',
+      'Admin Panel is now 100% English, with a global Ctrl/Cmd+K command palette, User Groups/Tags, bulk dry-run preview, redemption codes, tournaments, polls, inbox, feedback tickets and a live changelog editor.',
+      'New themes (High Contrast, Retro Terminal, Korean Traditional, Matrix Rain, RGB Keyboard and more), sound packs, Korean large-number notation (만/억/조/경/해) and mobile/tablet layout polish.',
+      'Hardened Firebase rules: write-once redeem claims, locked admin flags, per-user overrides and full admin-only paths.'
+    ], itemsKo: [
+      '500가지 아이디어 업그레이드: 액티브 스킬, 보유 마일스톤 보너스, 시너지, 환생 스킬 트리, 슈퍼노바 환생, 챌린지 런, 펫 컴패니언 추가.',
+      '관리자 패널 100% 영어화, Ctrl/Cmd+K 커맨드 팔레트, 사용자 그룹·태그, 일괄 작업 미리보기, 교환 코드, 토너먼트, 투표, 쪽지함, 피드백 티켓, 실시간 변경 로그 편집기 추가.',
+      '새 테마(고대비, 레트로 터미널, 한옥·단청, 매트릭스 레인, RGB 키보드 등), 사운드 팩, 한국식 큰 수 표기(만/억/조/경/해), 모바일·태블릿 레이아웃 개선.',
+      'Firebase 규칙 강화: 1회용 교환 코드, 관리자 플래그 보호, 사용자별 오버라이드, 전체 관리자 전용 경로.'
+    ] },
     { v: '1.0.0', at: '2026-12-26', items: [
       'Launch: Spacebar Clicker + Supreme Head-Admin Panel.',
       '17 clicker eras, 9 Epic one-time milestones, Stardust Universe prestige realm.',
@@ -526,11 +660,22 @@
   global.TASKS_MAP = TASKS_MAP;
   global.ACHIEVEMENTS = ACHIEVEMENTS;
   global.SPEEDRUN_GOALS = SPEEDRUN_GOALS;
+  global.SYNERGIES = SYNERGIES;
+  global.SKILLS = SKILLS;
+  global.SKILL_MAP = (function () { var m = {}; SKILLS.forEach(function (s) { m[s.id] = s; }); return m; })();
+  global.MILESTONES = MILESTONES;
+  global.MILESTONE_BONUS = MILESTONE_BONUS;
+  global.CHALLENGES = CHALLENGES;
+  global.CHALLENGE_MAP = (function () { var m = {}; CHALLENGES.forEach(function (c) { m[c.id] = c; }); return m; })();
+  global.SOUND_PACKS = SOUND_PACKS;
+  global.TIPS = TIPS;
+  global.ERA_STAGE_STYLE = ERA_STAGE_STYLE;
   global.CHANGELOG = CHANGELOG;
   global.I18N = I18N;
   global.ClickerCatalog = {
     SC: sc, PRESTIGE_BASE: 1e25, PRESTIGE_GROW: 1000, prestigeReq: prestigeReq,
     resonanceMult: resonanceMult, hyperdriveMult: hyperdriveMult, forgeMult: forgeMult, upgradeCost: upgradeCost,
+    skillHasteMult: skillHasteMult, skillDurationMult: skillDurationMult, milestoneMult: milestoneMult, milestoneCount: milestoneCount,
     GEN_MAP: (function () { var m = {}; STARDUST_GENS.forEach(function (g) { m[g.id] = g; }); return m; })(),
     UP_MAP: (function () { var m = {}; STARDUST_UPGRADES.forEach(function (u) { m[u.id] = u; }); return m; })()
   };

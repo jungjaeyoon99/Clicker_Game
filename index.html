@@ -5,16 +5,47 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>SPACEBAR CLICKER ⚡ Clicker_Game</title>
 <meta name="description" content="Spacebar Clicker — the biggest clicker game. Hit Space, build an empire from Stone Age to Deep Sea, open the Stardust Universe, and collect admin-made special items.">
+<!-- #190 strict CSP (Firebase Auth/RTDB + Google Pages compatible; no third-party scripts) -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com https://*.firebaseio.com https://*.firebaseapp.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://*.firebaseio.com wss://*.firebaseio.com https://*.firebasedatabase.app wss://*.firebasedatabase.app https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://api.ipify.org https://*.googleapis.com; font-src 'self' data:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta name="theme-color" content="#101020">
+<!-- #465 Open Graph / social cards -->
+<meta property="og:type" content="website">
+<meta property="og:title" content="SPACEBAR CLICKER ⚡ Clicker_Game">
+<meta property="og:description" content="Hit Space. Build from Stone Age to Deep Sea. Score 100M in one hour!">
+<meta property="og:url" content="https://click.jjy0205.site/">
+<meta property="og:image" content="https://click.jjy0205.site/assets/og-image.svg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="SPACEBAR CLICKER ⚡ Clicker_Game">
+<meta name="twitter:description" content="Hit Space. Build from Stone Age to Deep Sea. Score 100M in one hour!">
 <link rel="stylesheet" href="css/styles.css">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⌨️</text></svg>">
+<link rel="stylesheet" href="css/wave2.css">
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+<link rel="apple-touch-icon" href="assets/favicon.svg">
+<link rel="manifest" href="manifest.webmanifest">
 </head>
 <body data-theme="default">
+<div id="ariaLive" class="srOnly" aria-live="polite"></div>
+
+<!-- ── Boot overlay (#276 6s timeout + retry, #457 skeleton) ───────────────── -->
+<div id="bootOverlay" class="bootOverlay">
+  <div class="bootCard">
+    <div class="bootLogo">⌨️</div>
+    <div class="bootTitle">SPACEBAR CLICKER</div>
+    <div class="bootSpinner" aria-hidden="true"></div>
+    <div id="bootMsg" class="muted">Loading…</div>
+    <button id="bootRetry" class="btn btn-primary hidden">↻ Retry</button>
+  </div>
+</div>
+
 <div id="app">
 
   <!-- ── Top bar ─────────────────────────────────────────────────────────── -->
   <header id="topbar">
     <div class="brand">⌨️ <span class="brandText" data-i18n="title">SPACEBAR CLICKER</span></div>
     <div class="topActions">
+      <span id="happyPill" class="pill pill-gold hidden"></span>
+      <span id="rankChip" class="pill hidden"></span>
+      <button id="btnHelp" class="btn-ghost" title="Hotkeys (?)">❓</button>
       <button id="btnLang" class="btn-ghost" title="Language / 언어">한국어</button>
       <button id="btnLowPower" class="btn-ghost" title="Low-power / Chromebook mode">🔋</button>
       <span id="userChip" class="userChip hidden"></span>
@@ -27,6 +58,10 @@
   <div id="maintBanner" class="banner banner-warn hidden"></div>
   <div id="timeoutBanner" class="banner banner-warn hidden"></div>
   <div id="spectatorBanner" class="banner banner-warn hidden"></div>
+  <div id="happyBanner" class="banner banner-good hidden"></div>
+  <div id="eventBanner" class="banner hidden"></div>
+  <div id="coopBanner" class="banner banner-coop hidden"></div>
+  <div id="localWarning" class="banner banner-warn hidden"></div>
 
   <main>
     <!-- ── Auth view ─────────────────────────────────────────────────────── -->
@@ -59,7 +94,9 @@
         <div id="authMsg" class="msg hidden"></div>
         <div id="authLocalOnly" class="hidden">
           <button type="button" id="btnPlayLocal" class="btn btn-primary" data-i18n="playOffline">▶ Play offline (not synced)</button>
+          <p class="muted" style="font-size:12px;margin-top:6px"><a href="?guest=1">👤 Continue as guest</a> · <a href="admin/">🛡️ Admin panel</a></p>
         </div>
+        <p class="muted" style="font-size:11.5px;margin-top:8px"><a href="rules.html">Rules</a> · <a href="changelog.html">Changelog</a> · <a href="faq.html">FAQ</a></p>
       </div>
     </section>
 
@@ -91,6 +128,14 @@
         <div class="statCard"><div class="statLabel"><span data-i18n="playtime">Playtime</span></div><div id="statPlaytime" class="statVal">0s</div><div class="statSub"><span data-i18n="streak">Streak</span> <b id="statStreak">0</b></div></div>
       </div>
 
+      <!-- pinned chips (goal · task · challenge) + depth/altitude meters -->
+      <div id="chipsRow" class="chipsRow">
+        <span id="goalChip" class="pinChip hidden"></span>
+        <span id="taskPinChip" class="pinChip hidden"></span>
+      </div>
+      <div id="challengeBar" class="challengeBar hidden"></div>
+      <div id="metersRow" class="metersRow hidden"></div>
+
       <div id="universeSwitch" class="universeSwitch">
         <button id="btnUniHome" class="uniBtn active">🌍 <span data-i18n="homeUniverse">Home Universe</span></button>
         <button id="btnUniStardust" class="uniBtn">🌌 <span data-i18n="stardustUniverse">Stardust Universe</span> <span id="wormholeLock">🔒</span></button>
@@ -101,10 +146,17 @@
           <span class="cpsPill" id="cpsAutoPill">🚀 <span data-i18n="cpsAuto">CPS Auto</span> <b id="cpsAutoVal">0.000</b></span>
           <span class="cpsPill" id="cpsManualPill">🚀 <span data-i18n="cpsManual">CPS Manual</span> <b id="cpsManualVal">1.000</b></span>
           <span class="cpsPill cpsFever hidden" id="feverPill">🔥 <span data-i18n="fever">FEVER</span> ×<b id="feverMultVal">2</b> <span id="feverClock"></span></span>
+          <span id="petCompanion" class="petChip" title="Pet companion">🥚</span>
         </div>
         <div id="comboWrap" title="Click combo heat — builds with rapid taps, decays over time">
           <div id="comboBar"><div id="comboFill"></div></div>
           <span id="comboText">COMBO ×1.00</span>
+        </div>
+        <!-- Active skills bar (#301) -->
+        <div id="skillBar" class="skillBar">
+          <button type="button" id="skill-overdrive" class="skillBtn" title="Overdrive: 15s of ×3 manual clicks"><span class="skillIco">⚡</span><span class="skillName">Overdrive</span><span class="skillSub">READY</span></button>
+          <button type="button" id="skill-surge" class="skillBtn" title="Auto Surge: 30s of ×2.5 auto CPS"><span class="skillIco">🚀</span><span class="skillName">Auto Surge</span><span class="skillSub">READY</span></button>
+          <button type="button" id="skill-warp" class="skillBtn" title="Time Warp: instantly claim 5 minutes of auto CPS"><span class="skillIco">⏳</span><span class="skillName">Time Warp</span><span class="skillSub">READY</span></button>
         </div>
         <div id="heroInner">
           <button id="spacebar" type="button" aria-label="Spacebar"><span id="spacebarText">SPACEBAR</span></button>
@@ -127,7 +179,10 @@
         <button id="btnData" class="toolBtn">🛡️ <span data-i18n="data">Data</span></button>
         <button id="btnBoard" class="toolBtn">🏆 <span data-i18n="leaderboard">Leaderboard</span></button>
         <button id="btnGifts" class="toolBtn">🎁 <span data-i18n="giftTree">Gift Tree</span> <span id="giftBadge" class="badge hidden">0</span></button>
-        <button id="btnChangelog" class="toolBtn">📝 v1.0</button>
+        <button id="btnInbox" class="toolBtn">📬 <span>Inbox</span> <span id="inboxBadge" class="badge hidden">0</span></button>
+        <button id="btnRedeem" class="toolBtn">🎟️ <span>Redeem</span></button>
+        <button id="btnMore" class="toolBtn">✨ <span>More</span></button>
+        <button id="btnChangelog" class="toolBtn">📝 v1.1 <span id="changelogDot" class="dotBadge hidden"></span></button>
       </div>
 
       <div id="syncBar" class="syncBar">
@@ -137,11 +192,14 @@
         <span class="syncHint" id="syncHint"></span>
       </div>
 
+      <div id="tipTicker" class="tipTicker"></div>
+
       <!-- ── Regular shop ────────────────────────────────────────────────── -->
       <section id="shopSection" class="shopSection">
         <div class="sectionHead">
           <h2>🛒 <span data-i18n="shop">Shop</span> <span id="earaProgress" class="sectionSub"></span></h2>
           <div class="shopControls">
+            <input type="search" id="shopSearch" class="shopSearch" placeholder="🔍 Search helpers…" aria-label="Search helpers">
             <div id="buyAmounts" class="amountGroup">
               <button data-amt="1" class="active">x1</button><button data-amt="10">x10</button><button data-amt="100">x100</button><button data-amt="max">MAX</button>
             </div>
@@ -149,7 +207,9 @@
             <label class="chk"><input type="checkbox" id="chkHideMax"> <span data-i18n="hideMax">Hide maxed</span></label>
           </div>
         </div>
+        <div id="pinStrip" class="pinStrip hidden"></div>
         <nav id="eraTabs" class="eraTabs"></nav>
+        <div id="eraLore" class="eraLore"></div>
         <div id="shopList" class="shopList"></div>
         <div id="shopEmpty" class="hidden muted pad" data-i18n="shopEmpty">Nothing here. Try a different filter.</div>
       </section>
@@ -161,8 +221,9 @@
           <span class="pill pill-gold" data-i18n="adminMade">ADMIN-MADE</span>
         </div>
         <p class="specialNote" data-i18n="specialNote">A separate space for items created by the Head-Admin in the admin panel. FOR SALE items can be bought here; ASSIGNED items are already in your collection. Draft items never appear here.</p>
+        <div id="customCats" class="catChips hidden"></div>
         <div id="customList" class="shopList"></div>
-        <div id="customEmpty" class="muted pad" data-i18n="customEmpty">No special items yet. The Head-Admin can create them in 🛡️ Admin Panel → 특별 아이템.</div>
+        <div id="customEmpty" class="muted pad" data-i18n="customEmpty">No special items yet. The Head-Admin can create them in 🛡️ Admin Panel → Special Items.</div>
       </section>
 
       <!-- ── Stardust Universe shop ──────────────────────────────────────── -->
@@ -172,6 +233,10 @@
           <span class="pill">✨ <b id="stardustBank">0</b></span>
         </div>
         <p class="specialNote" data-i18n="stardustNote">Stardust is a second currency. Generators collect it in both universes. Resonance boosts Home CPS (max 20, ×3). Hyperdrive boosts generators (max 10, ×2).</p>
+        <div class="rowGap" style="margin-bottom:8px">
+          <button type="button" class="btn small" id="btnExchangeStardust">🔁 Exchange 25% stardust → score</button>
+          <button type="button" class="btn small btn-primary" id="btnBuyAllUpgrades">🛒 Buy all affordable upgrades</button>
+        </div>
         <div id="stardustUpgrades" class="shopList"></div>
         <h3 class="subHead" data-i18n="generators">Generators</h3>
         <div id="stardustGens" class="shopList"></div>
@@ -185,11 +250,30 @@
 
   <footer>
     <div class="footLinks">
-      <span id="footVersion">Clicker_Game v1.0.0</span>
+      <span id="footVersion">Clicker_Game v1.1.1</span>
+      <a href="rules.html">Rules</a>
+      <a href="changelog.html">Changelog</a>
+      <a href="faq.html">FAQ</a>
+      <a href="admin/">Admin</a>
     </div>
     <div class="copyright">© 2026 Jeong Jae Yun. All rights reserved.</div>
   </footer>
 </div>
+
+<!-- mobile bottom navigation (#446) -->
+<nav id="mobileNav" class="mobileNav" aria-label="Quick navigation">
+  <button type="button" id="mobPlay">⌨️<span>Play</span></button>
+  <button type="button" id="mobShop">🛒<span>Shop</span></button>
+  <button type="button" id="mobTasks">📜<span>Tasks</span></button>
+  <button type="button" id="mobMore">✨<span>More</span></button>
+</nav>
+
+<!-- admin-only floating quick-action button (#498) -->
+<button type="button" id="btnAdminFab" class="adminFab hidden" title="Admin quick actions">🛡️</button>
+<button type="button" id="zenExit" class="zenExit hidden">✖ Exit Zen</button>
+
+<!-- first-time guide overlay (#344) -->
+<div id="guideOverlay" class="guideOverlay hidden"></div>
 
 <!-- ── Generic modal ──────────────────────────────────────────────────────── -->
 <div id="modalOverlay" class="modalOverlay hidden">
@@ -215,5 +299,6 @@
 <script src="js/store.js"></script>
 <script src="js/rules-hash.js"></script>
 <script src="js/game.js"></script>
+<script src="js/wave2.js"></script>
 </body>
 </html>

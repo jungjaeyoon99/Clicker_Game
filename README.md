@@ -217,3 +217,98 @@ Casual profile (1.2 clicks/s): 100M at 58.4 min, endgame cleared 26.49 h.
 
 _Note: `admin` accounts bypass approval/profile gates by design; normal signups start as `pending` unless
 `settings/autoApproveSignup` is true or an admin approves them._
+
+---
+
+## 🆙 v1.1.0 — "add-function" upgrade (2026-12-27)
+
+This repo (`jungjaeyoon99/add-function`) is the upgraded build of Clicker_Game (baseline `Clicker_Game` @ `94e5c5a`,
+untouched). Everything from the 500-idea list that is feasible on GitHub Pages + Firebase RTDB is implemented and
+listed item-by-item in **[`FEATURES_500_STATUS.md`](FEATURES_500_STATUS.md)** (SHIPPED 340 · EXCLUDED 160).
+
+### What is new (highlights)
+- **Gameplay** — Active Skills bar (Overdrive ×3 / Auto Surge ×2.5 / Time Warp), milestone bonuses (+25% per
+  10/25/50/100/200 owned), Synergy cards, Smart Buy / hotkeys, Prestige skill tree (Active Tapper / Idle Empire /
+  Stardust Miner / Event Hunter), Supernova 2nd prestige layer, Auto-buyer with reserve %, 4 Challenge runs,
+  Pet Companion (4 evolution stages), Daily Login Calendar, Weekly quests, secret achievements, Collection index,
+  Era lore, Boss Rush + Global Boss, CPS Mini-Test (10/30/60 s), rhythm chart, earned breakdown, Wrapped, stat card.
+- **Social** — Leaderboard tabs (score / speedrun / peak CPS / stardust / pure / weekly), group filter, sticky rank,
+  rival indicator, rank-up toast, inspect card, friends, redeem codes, community polls, tournaments, Hall of Fame,
+  monthly archive, co-op goal, referrals, inbox + read receipts, feedback + replies, fair-play appeals, anonymous mode.
+- **Admin (`/admin/`, 100% English)** — command palette (Ctrl/Cmd+K), pinned quick actions, notification center,
+  light/dark/gold console themes, Lockdown Mode, scheduled maintenance window + bilingual banners, Economy Tuning,
+  Live Ops (Happy Hour, Next Event countdown, Global Boss, Co-op goal, global pulses), Redeem codes & Polls,
+  Custom Themes creator with contrast checker, Custom Achievements, QR generator (pure SVG, no network), Groups & Tags
+  (mirrored to leaderboard group) with bulk tag, User Timeline, Inbox & Feedback center, Health Scanners (schema drift /
+  orphans / duplicate emails / lifetimeScore repair), RTDB Usage Estimator, Live Content (changelog, fun facts,
+  hall of fame, monthly archive, tournaments), Governance (advanced settings, permission presets, re-auth lock,
+  admin idle sign-out, roadmap tracker). New module: `admin/admin-v3.js`.
+- **Security / rules** — `database.rules.json` (140.6 KiB, sha256 `5838b847…e957b0c4`) with 913/913 local rule tests:
+  locked admin flags & reset lock, monotonic lifetimeScore, leaderboard guards, redeem claims write-once,
+  write-once votes/friends/referrals, user tags admin-only, prototype-key fuzz tests, hash-chained `adminLogs`
+  (`prev`/`chain`), salted SHA-256 reset code + attempt backoff, `.info/serverTimeOffset` clock-skew handling.
+- **UI/UX** — Korean number notation (만/억/조/경/해/자/양/구/간/정), 12 new themes (contrast, e-ink, terminal, exam,
+  rain, hanok, blossom, matrix, pixel, glass, rgb, eclipse), sound packs + volumes + 1-h mute, spacebar skins/sizes,
+  handedness, font scale, reduced-motion / dark first-load, Zen mode, clean frame, mobile bottom nav, guide overlay,
+  toast undo actions, ripple feedback, 404 / rules / changelog / FAQ pages, manifest, OG image, favicon, CSP.
+
+### Scripts
+```
+node scripts/check_rules.js          # 913/913 RTDB rules tests (no live Firebase)
+node scripts/verify_balance.js       # balance sim (endgame clear 24.50 h)
+node scripts/check_rules_hash.js     # rules sha256 + < 256 KiB vs js/rules-hash.js
+node scripts/check_no_hangul_admin.js# admin UI is 0-Hangul English
+node scripts/check_i18n.js           # tr(en, ko) pair check
+node scripts/check_html_ids.js       # element ids referenced by JS exist
+bash scripts/run_all_tests.sh        # all of the above + full ui_smoke (Playwright, local mock)
+```
+
+> Verification is 100% local: `scripts/mock_firebase.js` + `scripts/rule_engine.js` evaluate the real
+> `database.rules.json` in-browser; no live `clicker-fca05` reads or writes happen in tests.
+
+---
+
+## 🌊 Wave 2 — v1.1.1 (300 new features, `js/wave2.js` + `admin/admin-v4.js` + `css/wave2.css`)
+
+Wave 2 is an additive, modular upgrade built on top of v1.1.0 (commit `55e9f82`). It keeps the core untouched,
+loads two new modules at the end of the page, and ships **300 concrete, working features** (#1–#300):
+
+* **`admin/admin-v4.js`** — a new **⚡ Wave 2** admin group with 4 sub-tabs (100% English, 0 Hangul):
+  * **⚡ Bulk Ops 2.0** — tag-chip targeting, dry-run preview before any write, bulk add/remove tag, assign/unassign
+    custom item, multiplier, inbox message, language, theme grant/revoke, streak adjust, flat/% capped compensation,
+    CSV bulk-import preview + apply, last-run summary, styled confirm dialog, `adminLogs` record for every run.
+  * **📋 Accounts 2.0** — column chooser (persisted), sticky first column, inline Copy UID, pagination + page size,
+    saved table prefs, sortable headers, quick-filter chips, live search, row selection + CSV/JSON exports, a detail
+    drawer with the strike system (1–2–3 escalation: Notice → Timeout 1h → Ban), soft-archive, badge/title editor,
+    display-name override, profanity flag, custom ban / spectator / welcome messages, per-user overrides
+    (`offlineMult`, `offlineMaxSec`, `saveIntervalSec`, `maxClicksPerSec`), restrictions, trust score + flag severity,
+    printable profile card, and a collapsible Raw Editor memory card.
+  * **🎁 Items · Logs 2.0** — Gift Tree inspector + soft-cancel recall + cap editor, Mystery Gift generator (direct or
+    global with TTL), custom item clone / assign-online / unassign-all / secret toggle / sortOrder / category+rarity
+    filters / sales analytics table + SVG bar chart, Admin Logs Studio (date range, target, prefix, regex, quick chips,
+    pagination, JSON key diff, filtered CSV, printable Audit Summary, hash-chain verification), snapshot diff + label +
+    download + create.
+  * **🧭 Governance 2.0** — permission presets (Strict Zero / Mod Read-Only / Approval Helper) with tooltips, Economy
+    Impact Simulator side-by-side + SVG growth curve, admin quick-stats (Spark listener guard, live CPS ticker, daily
+    digest, admin-grant total, guest-view link), `j`/`k` tab navigation, sound cue toggle, desktop notifications,
+    styled confirmation modals (all 8 native `confirm()` calls in admin-v3 migrated), dirty-form indicator, security
+    and release checklists, multi-tab guard pill, secret admin note banner, default-tab preference.
+* **`js/wave2.js`** — 200 player-facing features: seasonal event modes (Spring Cherry Blossom, Summer Beach Splash,
+  Chuseok Harvest Moon, Winter Snowball, New Year Countdown, April Fools) with collectible tokens, combo tier aura
+  (Warm → Mythic), Critical Chain → guaranteed Super Crit ×10, Lucky Drop crates, Reaction Flash encounters, a
+  12-skin Spacebar Skin Gallery, keycap wear tiers (Bronze → Cosmic), dynamic era sky, era unlock celebration,
+  favourites strip, compact shop toggle, theme rotation with Undo toast, accent hue slider, daily mini-challenge
+  badges, streak freeze button, era bookmark + Jump to Newest Era, `?showcase=1` classroom-TV Showcase Mode,
+  clean screenshot mode, time-of-day greeting, comeback bonus, What's New dot, rival tracker, 60 s rhythm chart,
+  auto-pin next claimable task, printable Speedrun Card, a 5-tab Wave 2 Hub, plus accessibility / performance polish
+  (mobile toast clearance at `bottom: 76px`, focus-visible rings, tabular numbers, font scaler, audio channel sliders,
+  reduced-motion sync, keybind conflict guard, error-code glossary, corrupt-save quarantine, offline / dirty / backup
+  pills, print stylesheet…).
+* **`css/wave2.css`** — every Wave 2 style (toast clearance, combo auras, 12 keycap skins, sky layer, event visuals,
+  showcase overlay, hub, admin v4 tables/drawer/confirm/diff, print rules).
+* **Docs & tests** — `FEATURES_WAVE2_300.md` maps every `#1`–`#300` to the exact file + token, and
+  `node scripts/check_wave2_features.js` verifies all 300 rows/tokens. `scripts/ui_smoke.py` gains two dedicated
+  scenarios (`wave2-game` 47 checks, `wave2-admin` 107 checks) including a rendered Hangul audit of the new admin tabs.
+* **`database.rules.json` unchanged** (144,021 B / 140.6 KiB, sha256 `5838b847…`): Wave 2 reuses only fields the
+  Wave 1 rules already validate (tags, archived, badge, strikes, overrides, restrictions, welcomeMessage, banMessage,
+  spectatorReason, giftTree, giftDrop, customItems, saveSnapshots, adminLogs, inbox…).

@@ -47,17 +47,20 @@
     const keys = Object.keys(v);
     for (let i = 0; i < keys.length; i++) {
       const k = keys[i];
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue; // prototype-key sanitizer
       const r = stripEmptyObjects(v[k]);
       if (r !== null) out[k] = r;
     }
     return Object.keys(out).length ? out : null;
   }
 
+  function hasOwn(o, k) { return Object.prototype.hasOwnProperty.call(Object(o), k); }
   function dataAt(rootObj, path) {
     const segs = normalizePath(path).split('/').filter(Boolean);
     let cur = rootObj;
     for (let i = 0; i < segs.length; i++) {
       if (cur == null || typeof cur !== 'object') return null;
+      if (!hasOwn(cur, segs[i])) return null;
       const next = cur[segs[i]];
       if (next === undefined) return null;
       cur = next;
@@ -478,7 +481,7 @@
       for (let si = 0; si < segs.length; si++) {
         const seg = segs[si];
         if (!cur || typeof cur !== 'object') break;
-        let child = cur[seg];
+        let child = hasOwn(cur, seg) ? cur[seg] : null;
         let viaWild = null;
         if (!child || typeof child !== 'object') {
           viaWild = Object.keys(cur).find(function (k) { return k.charAt(0) === '$' && cur[k] && typeof cur[k] === 'object'; }) || null;
@@ -532,7 +535,8 @@
         const keys = Object.keys(newVal);
         for (let i = 0; i < keys.length; i++) {
           const k = keys[i];
-          let child = ruleNode[k];
+          // hasOwnProperty guard: a data key like "__proto__" must never resolve to Object.prototype on the rule node
+          let child = hasOwn(ruleNode, k) ? ruleNode[k] : null;
           let wildKey = null;
           if (!child || typeof child !== 'object') {
             wildKey = Object.keys(ruleNode).find(function (rk) { return rk.charAt(0) === '$' && ruleNode[rk] && typeof ruleNode[rk] === 'object'; }) || null;
