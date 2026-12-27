@@ -80,7 +80,10 @@ Two-level nested tabs — 6 groups with rolled-up badges:
    (due jobs run automatically while any admin console is open, every 5 s).
 3. **특별 아이템 (dedicated admin space)** — create custom items with name, emoji, description, rarity, manual/auto flat + %
    CPS, cost/scale/maxOwned; three modes **Draft only / For Sale / Assign to users** (UID or email, atomic multi-path);
-   edit, switch mode (sale → draft soft-deletes the public index entry), soft-delete; **🗑️ Deleted custom items (삭제된 아이템 복구)**
+   edit, switch mode (sale → draft soft-deletes the public index entry), **Soft-delete** (default, restorable) and
+   **🗑️ Hard delete (permanent, re-auth)** — warning confirmation naming the item + id, admin password re-auth, then a
+   multi-path `null` on `customItems/{id}` + `customItemIndex/{id}` (active grants soft-revoked `deleted:true`), a full
+   `before` snapshot appended to `adminLogs` as `customitem.hard_delete` (audit only — no rollback button, rule 10-3); **🗑️ Deleted custom items (삭제된 아이템 복구)**
    section listing every `deleted:true` item with a one-click **Restore** (`deleted:false`, customItemIndex entry re-added for
    sale/assigned, `updatedAt` bump, `customItem.restore` audit log); **Unassign · Assign 취소** per assigned user (in the item row, the
    Assign… modal and the lookup rows) — soft-revokes `userCustomItems/{uid}/{itemId}` (`deleted:true, revokedAt, revokedBy`), bumps
@@ -94,10 +97,17 @@ Two-level nested tabs — 6 groups with rolled-up badges:
    bumps `updatedAt`; logs `useritem.setcount` / `useritem.setassigned` before → after).
 4. **사용자** — Excel-style accounts table (sort, search, UTF-8 BOM CSV with formula-injection guard, per-row **✏️ Edit Score ·
    점수 변경** modal: Set / Add / Subtract / Multiply with live Before → After preview, auto-raises `lifetimeScore`, re-auth, creates a
-   default save when missing, bumps `updatedAt`, logs `user.score.edit`; per-row **📥 Import**), **Signup Approval & Status Control**
+   default save when missing, bumps `updatedAt`, logs `user.score.edit`; per-row **✏️ Raw Editor** → opens that user's Raw
+   Value Editor directly; rightmost **🔄 Restart** (danger) → warning modal + re-auth → ADMIN hard delete (`null`) of
+   `saves/{uid}`, `leaderboard/{uid}`, `userCustomItems/{uid}`, `userItems/{uid}`, `saveSnapshots/{uid}` (keeps `users/{uid}`,
+   `roles/{uid}`, logs), writes a one-shot `refresh` directive with `restart:true` so an open game tab drops its stale local
+   save and reloads fresh, logs `user.restart` with a compact before snapshot (score/lifetimeScore/ownedCount, no rollback);
+   per-row **📥 Import**), **Signup Approval & Status Control**
    (filter tabs All / Pending / Approved / Rejected over every non-admin user, per-row **Approve · 승인 / Set Pending · 대기 / Reject ·
    거절** — `user.status.set` diff log, live game tab hits the gate instantly; admins are anti-lockout protected),
-   `autoApproveSignup`, admin self-approve (`selfApproved: true`), **Per-User Raw Value Editor** (Set/Add/Sub/Mult with
+   `autoApproveSignup`, admin self-approve (`selfApproved: true`), **Per-User Raw Value Editor** (always-visible **← Back ·
+   choose another user** button at the top header — discards unsaved drafts/preview, clears `selectedUid` + the Wave 2 rawlast
+   memory and returns to the user picker without a page refresh; Set/Add/Sub/Mult with
    live Before → After diff preview, re-auth, snapshot backup, inline JSON tree leaf editing): score / currency / clicks /
    multipliers / overrides / items via explorer / epics / Stardust universe / upgrades / prestiges / playtime / splits /
    streak / reset code & lock / themes / tasks / achievements / gifts / restrictions; Copy-Clone state A → B; Soft-Reset save;
@@ -124,7 +134,12 @@ Two-level nested tabs — 6 groups with rolled-up badges:
   admin path; works even with `permissions` all false/missing, profile missing/pending, maintenance on, admin banned.
 * **Zero admin access** for `unauth`, `user`, `subadmin` on admin paths (customItems writes, settings, economy, macros,
   scheduledJobs, logs, moderation, ipBans, permissions, other users' saves / userCustomItems / snapshots / memo …).
-* **Soft-delete only** (`newData.exists()`) on saves, customItems, moderation, ipBans, macros, jobs, tasks, logs.
+* **Soft-delete only** (`newData.exists()`) for non-admins on saves, customItems, moderation, ipBans, macros, jobs, tasks, logs.
+  **ADMIN-only hard delete (write `null`) exceptions:** `customItems/$customId` + `customItemIndex/$customId` (Custom Item
+  hard delete) and `saves/$uid` (never another admin's — anti-lockout kept) · `leaderboard/$uid` · `userCustomItems/$uid` ·
+  `userItems/$uid` · `saveSnapshots/$uid` (All Accounts → Restart). Every other node stays soft-delete only even for ADMIN
+  (`users`, `macros`, `scheduledJobs`, `customTasks`, `userModeration`, `adminMemo`, `ipBans`, `customThemes`, `redeemCodes`, …).
+  `roles` stays `.write: false` and `adminLogs`/`accessLogs` stay append-only.
 * **Append-only logs** bound to the real `auth.uid` and the real role from `roles/`.
 * Strict `.validate` for non-admins (types, ranges, enums, lengths), `$other: false`, admin anti-lockout guards, player save writes blocked
   while `maintenanceMode`, `freezeClicking` (non-increasing score), banned, timed out, or `spectator`.
@@ -151,19 +166,21 @@ Two-level nested tabs — 6 groups with rolled-up badges:
 ```bash
 export PATH=/workspace/.local/nodejs/node-v20.18.1-linux-x64/bin:$PATH
 python3 scripts/build_rules.py           # regenerate database.rules.json + js/rules-hash.js
-node scripts/check_rules.js              # 703/703 rules checks (static, unauth, user, subadmin, admin,
+node scripts/check_rules.js              # 1078/1078 rules checks (static, unauth, user, subadmin, admin,
                                          # adminbypass, customitems, multipath, softdelete, interval, language, offline,
-                                         # rtdbstrip, adminv2 + ADMIN sweep)
+                                         # rtdbstrip, adminv2, community, hardening, fuzz + ADMIN sweep)
 node scripts/verify_balance.js           # 24h+ balance simulation (--json for machine output)
-python3 scripts/ui_smoke.py              # Playwright UI smoke: 574 checks across unauth / signup / gate / user-game /
+python3 scripts/ui_smoke.py              # Playwright UI smoke: 928 checks across unauth / signup / gate / user-game /
                                          # mobile / admin (+extra, lang, offline, economy, automation, custom2, raw2,
                                          # mod2, flags2, bulk2) / game-rules / autosave / bridge / two-tab / rtdb-strip /
-                                         # items-persist / admin-v2 / bridge-v2 / admin-game, rules-enforcing mock
+                                         # items-persist / admin-v2 / bridge-v2 / admin-game / wave2-* / rawback-harddel
+                                         # (← Back · per-row Raw Editor · Restart · custom hard delete), rules-enforcing mock
 ```
 
 `scripts/ui_smoke.py` serves the repo on `127.0.0.1:<random>`, intercepts the Firebase CDN with
 `scripts/mock_firebase.js` (which evaluates the real `database.rules.json` through `scripts/rule_engine.js`), and asserts
-**0 console/page errors, 0 unexpected `PERMISSION_DENIED`, 0 hard deletes**. Screenshots land in `downloads/clicker-*.png`.
+**0 console/page errors, 0 unexpected `PERMISSION_DENIED`, 0 hard deletes** (except the explicit ADMIN-only Restart / custom
+item hard-delete scenario `rawback-harddel`, which asserts each deleted path). Screenshots land in `downloads/clicker-*.png`.
 
 ### Admin console — render & state rules (2026-12-26 audit)
 

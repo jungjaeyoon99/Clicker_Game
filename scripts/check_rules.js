@@ -1013,13 +1013,22 @@ function testAdminBypass() {
   w(A, 'customTasks/t-9', { id: 't-9', name: 't', description: '', icon: '🏁', kind: 'custom', target: 1, rewardType: 'score', rewardValue: 1, active: true, updatedAt: NOW, updatedBy: A, deleted: false }, 'task', hostile);
   w(A, 'userDirectives/uid-user', { directive: 'fever', message: '', at: NOW, issuedBy: A, consumed: false }, 'directive', hostile);
   w(A, 'users/uid-other', mkUser('uid-other', { updatedAt: NOW }), 'recreate missing profile', hostile);
-  // still denied: roles (Console only) & hard deletes
+  // still denied: roles (Console only) & hard deletes outside the Restart / custom-item nodes
   const r1 = canWrite(A, 'roles/uid-user', 'admin', hostile);
   check('DENY  write roles/uid-user [hostile root · Console only]', !r1.allowed);
+  // All Accounts → Restart: ADMIN may hard-delete a non-admin player's save, never another admin's (anti-lockout)
   const r2 = canWrite(A, 'saves/uid-user', null, hostile);
-  check('DENY  hard delete saves/uid-user [hostile root]', !r2.allowed);
+  check('ALLOW hard delete saves/uid-user [hostile root · ADMIN Restart]', r2.allowed);
   const r3 = canWrite(A, 'saves/uid-fresh-admin', null, hostile);
-  check('DENY  another admin deleting own save', !r3.allowed);
+  check('ALLOW hard delete own save [hostile root · ADMIN]', r3.allowed);
+  hostile.roles['uid-other-admin'] = 'admin';
+  hostile.saves['uid-other-admin'] = mkSave('uid-other-admin');
+  const r4 = canWrite(A, 'saves/uid-other-admin', null, hostile);
+  check('DENY  hard delete another admin save [hostile root · anti-lockout]', !r4.allowed);
+  const r5 = canWrite(A, 'users/uid-user', null, hostile);
+  check('DENY  hard delete users/uid-user [hostile root · profile stays soft-delete only]', !r5.allowed);
+  const r6 = canWrite(A, 'macros/m-1', null, hostile);
+  check('DENY  hard delete macros/m-1 [hostile root · soft-delete only]', !r6.allowed);
 
   // non-admins stay blocked in the hostile root (no maintenance/freeze exceptions leak)
   const sub = 'uid-sub';
@@ -1092,10 +1101,21 @@ function testCustomItems() {
   ]);
   check('soft-deleted custom item hidden from users', softDel.allowed && !canRead('uid-user', 'customItems/c-s2', softDel.post));
   check('soft-deleted index flagged deleted for client filter', softDel.post.customItemIndex['c-s2'].deleted === true);
-  // hard delete denied even for admin
-  check('admin cannot hard-delete custom item', !canWrite('uid-admin', 'customItems/c-sale', null).allowed);
-  check('admin cannot hard-delete index entry', !canWrite('uid-admin', 'customItemIndex/c-sale', null).allowed);
-  check('admin cannot hard-delete assignment', !canWrite('uid-admin', 'userCustomItems/uid-user/c-assigned', null).allowed);
+  // hard delete: customItems/$id + customItemIndex/$id are ADMIN-only (re-auth gated in the admin UI).
+  // userCustomItems/$uid is ADMIN-only hard-deletable as the whole per-user grant tree (Restart), soft-revoke in the UI.
+  check('admin can hard-delete custom item (permanent null)', canWrite('uid-admin', 'customItems/c-sale', null).allowed);
+  check('admin can hard-delete customItemIndex entry (permanent null)', canWrite('uid-admin', 'customItemIndex/c-sale', null).allowed);
+  check('user cannot hard-delete custom item', !canWrite('uid-user', 'customItems/c-sale', null).allowed);
+  check('subadmin cannot hard-delete custom item', !canWrite('uid-sub', 'customItems/c-sale', null).allowed);
+  check('unauth cannot hard-delete custom item', !canWrite(null, 'customItems/c-sale', null).allowed);
+  check('user cannot hard-delete customItemIndex entry', !canWrite('uid-user', 'customItemIndex/c-sale', null).allowed);
+  check('subadmin cannot hard-delete customItemIndex entry', !canWrite('uid-sub', 'customItemIndex/c-sale', null).allowed);
+  check('unauth cannot hard-delete customItemIndex entry', !canWrite(null, 'customItemIndex/c-sale', null).allowed);
+  check('admin can hard-delete userCustomItems/{uid} tree (Restart)', canWrite('uid-admin', 'userCustomItems/uid-user', null).allowed);
+  check('user cannot hard-delete own userCustomItems tree', !canWrite('uid-user', 'userCustomItems/uid-user', null).allowed);
+  check('user cannot hard-delete own custom item grant', !canWrite('uid-user', 'userCustomItems/uid-user/c-assigned', null).allowed);
+  check('subadmin cannot hard-delete userCustomItems tree', !canWrite('uid-sub', 'userCustomItems/uid-user', null).allowed);
+  check('unauth cannot hard-delete userCustomItems tree', !canWrite(null, 'userCustomItems/uid-user', null).allowed);
   // soft-delete assignment
   allowWrite('uid-admin', 'userCustomItems/uid-user/c-assigned', { itemId: 'c-assigned', count: 1, grantedBy: 'uid-admin', grantedAt: T0, source: 'assign', deleted: true, deletedAt: NOW }, 'soft delete assignment');
   // validation bounds — ADMIN bypasses every .validate (ADMIN || existing), so invalid ADMIN payloads are accepted.
@@ -1165,17 +1185,33 @@ function testMultipath() {
 function testSoftDelete() {
   setGroup('softdelete');
   const A = 'uid-admin';
+  // soft-delete only nodes (hard delete stays DENIED even for ADMIN — Restart / custom-item nodes are tested below)
   const cases = [
-    ['saves/uid-user'], ['users/uid-user'], ['customItems/c-sale'], ['customItemIndex/c-sale'], ['userCustomItems/uid-user/c-assigned'],
-    ['userItems/uid-user/regular_stone'], ['userModeration/uid-user'], ['ipBans/203-0-113-7'], ['adminMemo/uid-user'],
-    ['saveSnapshots/uid-user/s1'], ['leaderboard/uid-user'], ['macros/m-1'], ['scheduledJobs/job-1'], ['customTasks/task-admin-1'],
+    ['users/uid-user'], ['userModeration/uid-user'], ['ipBans/203-0-113-7'], ['adminMemo/uid-user'],
+    ['macros/m-1'], ['scheduledJobs/job-1'], ['customTasks/task-admin-1'],
     ['adminLogs/log-1'], ['accessLogs/acc-1'], ['userDirectives/uid-user'], ['emailIndex/' + EMAILS['uid-user'].toLowerCase().replace(/\./g, ',')],
     ['roles/uid-user'], ['settings'], ['economy'], ['permissions'],
+    ['customThemes/ct-1'], ['customAchievements/ca-1'], ['redeemCodes/SAVE10'], ['feedback/fb-1'], ['polls/poll-1'],
   ];
   cases.forEach(([p]) => {
     const r = ENGINE.checkWrite(p, null, { auth: authOf(A), root: SEED, now: NOW });
     check('DENY hard delete (null) → ' + p, !r.allowed, 'unexpected allow');
   });
+  // ADMIN-only hard-delete allowlist: exactly the All Accounts → Restart gameplay nodes + custom item nodes
+  const adminHardDelete = [
+    ['saves/uid-user'], ['leaderboard/uid-user'], ['userCustomItems/uid-user'], ['userItems/uid-user'],
+    ['saveSnapshots/uid-user'], ['customItems/c-sale'], ['customItemIndex/c-sale'],
+  ];
+  adminHardDelete.forEach(([p]) => {
+    allowWrite(A, p, null, 'ADMIN hard delete → ' + p);
+    [['user', 'uid-user'], ['subadmin', 'uid-sub'], ['unauth', null]].forEach(([label, actor]) => {
+      check('DENY ' + label + ' hard delete → ' + p, !canWrite(actor, p, null).allowed, 'unexpected allow');
+    });
+  });
+  // a second admin's save stays protected (anti-lockout) and the owner cannot delete own save
+  const twoAdmins = clone(SEED); twoAdmins.roles['uid-other-admin'] = 'admin'; twoAdmins.saves['uid-other-admin'] = mkSave('uid-other-admin');
+  check('DENY hard delete another admin save → saves/uid-other-admin', !canWrite(A, 'saves/uid-other-admin', null, twoAdmins).allowed);
+  check('DENY owner hard delete own save → saves/uid-user', !canWrite('uid-user', 'saves/uid-user', null).allowed);
   // soft-delete flags accepted where modeled
   allowWrite(A, 'users/uid-other', mkUser('uid-other', { deleted: true, updatedAt: NOW }), 'soft delete user');
   allowWrite(A, 'userModeration/uid-user', mkMod({ deleted: true, updatedAt: NOW, updatedBy: A }), 'soft delete moderation record');
@@ -2099,8 +2135,12 @@ function testAdminValidateBypass() {
   denyWrite(A, 'adminLogs/log-1', null, 'adminLogs delete stays denied');
   denyWrite(A, 'adminLogs/log-3', mkLog('log-3', { id: 'log-3', actorUid: 'uid-user' }), 'adminLogs actor spoof stays denied');
   allowWrite(A, 'adminLogs/log-bypass', mkLog('log-bypass', { id: 'log-bypass', action: 'config.snapshot', evilExtra: 1 }), 'ADMIN appends a log with an extra key (validate bypassed, append still allowed)');
-  denyWrite(A, 'customItems/c-sale', null, 'soft-delete only: ADMIN hard delete of custom item denied by .write');
-  denyWrite(A, 'saves/uid-user', null, 'soft-delete only: ADMIN hard delete of save denied by .write');
+  allowWrite(A, 'customItems/c-sale', null, 'ADMIN hard delete of custom item (re-auth gated in UI)');
+  allowWrite(A, 'customItemIndex/c-sale', null, 'ADMIN hard delete of custom item index');
+  allowWrite(A, 'saves/uid-user', null, 'ADMIN hard delete of save (All Accounts → Restart; re-auth gated in UI)');
+  denyWrite(A, 'saves/uid-fresh-admin', null, 'anti-lockout: ADMIN hard delete of another admin save still denied');
+  denyWrite(A, 'users/uid-user', null, 'soft-delete only: ADMIN hard delete of users profile denied by .write');
+  denyWrite(A, 'macros/m-1', null, 'soft-delete only: ADMIN hard delete of macro denied by .write');
   denyWrite(A, 'accessLogs/acc-1', null, 'accessLogs delete stays denied');
 }
 

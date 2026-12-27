@@ -293,6 +293,18 @@
     return '';
   }
   function clearRawPreviewState() { A.rawDiffHtml = ''; A.rawLangDiffHtml = ''; A.rawLangSel = null; }
+  /* ← Back in the Raw Value Editor: discard unsaved drafts/preview and return to the user picker — exactly the
+     state before pressing "Open editor" (nothing written, no page refresh). */
+  function rawBackToPicker() {
+    A.rawDraft = {}; A.rawOps = {}; A.rawLeafDraft = {}; A.rawGrantOps = {};
+    A.selectedUid = null;
+    clearRawPreviewState();
+    // Wave 2 "Raw Editor memory" card remembers the last target in localStorage — forget it on Back so the
+    // memory card never re-opens the user we just left.
+    try { localStorage.removeItem('clicker_admin_w2_rawlast'); } catch (e0) {}
+    A.dropDirtyOnce = true; A.allowFocusedRender = true;
+    forceRender();
+  }
   function switchGroup(gid) { A.group = gid; var g = GROUPS.filter(function (x) { return x.id === gid; })[0]; A.sub = g.subs[0][0]; clearRawPreviewState(); renderPanel(true); }
   function switchSub(sid) { if (sid !== A.sub) clearRawPreviewState(); A.sub = sid; renderPanel(true); }
 
@@ -733,7 +745,8 @@
         '<td><button class="btn small" data-ci-edit="' + esc(c._id) + '">Edit</button> ' +
         (c.mode === 'draft' ? '<button class="btn small btn-ok" data-ci-mode="sale" data-ci-id="' + esc(c._id) + '">→ Sale</button>' : (c.mode === 'sale' ? '<button class="btn small" data-ci-mode="draft" data-ci-id="' + esc(c._id) + '">→ Draft</button>' : '')) +
         ' <button class="btn small btn-gold" data-ci-assign="' + esc(c._id) + '">Assign…</button> ' +
-        '<button class="btn small btn-danger" data-ci-del="' + esc(c._id) + '">Soft-delete</button></td></tr>';
+        '<button class="btn small btn-danger" data-ci-del="' + esc(c._id) + '" title="Soft-delete: deleted:true, restorable from the Deleted items list">Soft-delete</button> ' +
+        '<button class="btn small btn-danger" data-ci-hard-del="' + esc(c._id) + '" title="Permanently delete this custom item (customItems + customItemIndex); cannot be undone — admin password re-auth required">🗑️ Hard delete</button></td></tr>';
     }).join('');
     var order = customArr().length;
     var deleted = ciDeletedArr().sort(function (a, b) { return (b.deletedAt || 0) - (a.deletedAt || 0); });
@@ -741,10 +754,10 @@
       return '<tr data-ci-deleted-row="' + esc(c._id) + '"><td><b>' + esc(c.emoji || '✨') + ' ' + esc(c.name) + '</b><div class="muted" style="font-size:11px">' + esc(c.id) + ' · ' + esc(c.rarity) + '</div></td>' +
         '<td><span class="pill">' + esc(c.mode) + '</span></td>' +
         '<td>' + esc(dt(c.deletedAt)) + '</td><td class="muted">' + esc(c.deletedBy || '—') + '</td>' +
-        '<td><button class="btn small btn-ok" data-ci-restore="' + esc(c._id) + '">♻️ Restore</button></td></tr>';
+        '<td><button class="btn small btn-ok" data-ci-restore="' + esc(c._id) + '">♻️ Restore</button> <button class="btn small btn-danger" data-ci-hard-del="' + esc(c._id) + '" title="Permanently delete this custom item (customItems + customItemIndex); cannot be undone — admin password re-auth required">🗑️ Hard delete (permanent)</button></td></tr>';
     }).join('');
     var deletedCard = '<div class="card" id="deletedCustomItemsCard" style="margin-top:12px"><h3 class="subTitle" style="margin-top:0">🗑️ Deleted custom items (' + deleted.length + ') · restore deleted items</h3>' +
-      '<p class="muted" style="font-size:12px;margin-top:0">Soft-deleted items stay in <code>customItems</code> with <code>deleted:true</code>. <b>Restore</b> sets <code>deleted:false</code> and re-adds the <code>customItemIndex</code> entry for <code>sale</code>/<code>assigned</code> items (bumps <code>updatedAt</code>, logs <code>customItem.restore</code>).</p>' +
+      '<p class="muted" style="font-size:12px;margin-top:0">Soft-deleted items stay in <code>customItems</code> with <code>deleted:true</code>. <b>Restore</b> sets <code>deleted:false</code> and re-adds the <code>customItemIndex</code> entry for <code>sale</code>/<code>assigned</code> items (bumps <code>updatedAt</code>, logs <code>customItem.restore</code>). <b>🗑️ Hard delete</b> permanently removes <code>customItems/{id}</code> and <code>customItemIndex/{id}</code> (admin password re-auth, <code>customitem.hard_delete</code> audit log, no rollback).</p>' +
       '<div class="tableWrap"><table class="tbl" id="deletedCustomItemsTable"><thead><tr><th>Item</th><th>Mode</th><th>Deleted at</th><th>Deleted by</th><th>Action</th></tr></thead><tbody>' + (delRows || '<tr><td colspan="5" class="muted">No soft-deleted custom items.</td></tr>') + '</tbody></table></div></div>';
     return '<h2 class="secTitle">✨ Admin Custom Items — dedicated space</h2>' +
       '<p class="muted" style="margin-top:-4px">Custom items appear in the game in a <b>separate “Special · Custom Items” space</b>, apart from the regular shop. Three distribution modes: <b>Draft only</b> (created, not sold, not assigned → invisible to players), <b>For Sale</b> (buyable in the Special space), <b>Assign</b> (granted directly to chosen users).</p>' +
@@ -859,6 +872,55 @@
     if ((A.data.customItemIndex || {})[id]) ups['customItemIndex/' + id] = Object.assign({}, A.data.customItemIndex[id], { deleted: true, at: now() });
     var l = logRec('customitem.delete', 'customItems/' + id, { name: c.name, mode: c.mode }, { deleted: true }); ups['adminLogs/' + l.key] = l.rec;
     try { await S.update(ups); toast('Soft-deleted "' + c.name + '"', 'ok'); } catch (e) { toast('Failed: ' + (e.code || e.message), 'err'); }
+  }
+  /* ── Custom item HARD delete (permanent, re-auth gated) ───────────────────
+     Permanently removes customItems/{id} and customItemIndex/{id} (write null; rules allow ADMIN only).
+     Active grants are soft-revoked (userCustomItems stays soft-only), a full before snapshot goes to
+     append-only adminLogs as customitem.hard_delete — audit trail only, NO rollback button (rule 10-3). */
+  function openCiHardDelete(id) {
+    var c = (A.data.customItems || {})[id]; if (!c) { toast('That custom item no longer exists', 'warn'); return; }
+    var idx = (A.data.customItemIndex || {})[id];
+    var grants = activeAssignees(id);
+    var html = '<p class="muted" style="font-size:12.5px">Item: <b>' + esc(c.emoji || '✨') + ' ' + esc(c.name) + '</b> · <code>' + esc(id) + '</code> · mode <b>' + esc(c.mode) + '</b>' + (c.deleted === true ? ' · <span class="pill danger">soft-deleted</span>' : '') + '</p>' +
+      '<div class="msg" style="font-weight:600">⚠️ Hard delete permanently removes this item definition (<code>customItems/' + esc(id) + '</code> and <code>customItemIndex/' + esc(id) + '</code>). This cannot be undone — unlike Soft-delete, there is no Restore.</div>' +
+      '<p class="muted" style="font-size:12px">It disappears from the admin list and the player Special shop for everyone.' + (idx ? '' : ' (This item has no <code>customItemIndex</code> entry.)') +
+      (grants.length ? ' Active grants (' + grants.length + ': ' + grants.map(function (g) { return esc(unameOf(g.uid)) + ' ×' + g.count; }).join(', ') + ') are soft-revoked (<code>deleted:true</code>) so no orphaned assignment remains.' : ' No active user grants.') + '</p>' +
+      '<p class="muted" style="font-size:12px">A full <code>before</code> snapshot of the deleted item is appended to <code>adminLogs</code> as <code>customitem.hard_delete</code> (audit only — no rollback button). Admin password re-auth is required. Use <b>Soft-delete</b> instead if you may want it back.</p>' +
+      '<div class="rowBtns"><button class="btn btn-danger" id="ciHardDelApply">🗑️ Hard delete permanently (re-auth)</button> <button class="btn" id="ciHardDelCancel">Cancel</button></div>';
+    openAdminModal('🗑️ Hard delete custom item — ' + c.name, html, 'ciHardDelete');
+    $('ciHardDelCancel').onclick = function () { closeAdminModal(); };
+    $('ciHardDelApply').onclick = async function () {
+      var ok = await hardDeleteCi(id);
+      if (ok) { closeAdminModal(); A.dropDirtyOnce = true; A.allowFocusedRender = true; queueRender(); }
+    };
+  }
+  async function hardDeleteCi(id) {
+    var c = (A.data.customItems || {})[id]; if (!c) { toast('That custom item no longer exists', 'warn'); return false; }
+    var idx = (A.data.customItemIndex || {})[id] || null;
+    var grants = activeAssignees(id);
+    var done = false;
+    await withReauth('Hard delete custom item "' + c.name + '" (permanent, cannot be undone)', async function () {
+      var tnow = now(); var ups = {};
+      var snap = cleanRec(c);
+      var before = { item: snap, index: idx, revokedGrants: grants.map(function (g) { return { uid: g.uid, count: g.count }; }) };
+      var after = { hardDeleted: true, itemId: id, paths: ['customItems/' + id, 'customItemIndex/' + id], revokedGrants: grants.length };
+      grants.forEach(function (g) {
+        var rec = ((A.data.userCustomItems || {})[g.uid] || {})[id]; if (!rec) return;
+        ups['userCustomItems/' + g.uid + '/' + id] = Object.assign({}, cleanRec(rec), { deleted: true, revokedAt: tnow, revokedBy: A.user.uid });
+        if (saveOf(g.uid)) ups['saves/' + g.uid + '/updatedAt'] = tnow; // live game tab drops it
+      });
+      ups['customItems/' + id] = null;
+      if (idx) ups['customItemIndex/' + id] = null;
+      var l = logRec('customitem.hard_delete', 'customItems/' + id, before, after, 'permanent delete (no rollback)', '');
+      ups['adminLogs/' + l.key] = l.rec;
+      try {
+        await S.update(ups);
+        try { await S.logAccess(A.user.uid, A.user.email, 'admin', 'admin.customitem.hard_delete', id + ' (' + c.name + ')'); } catch (e0) {}
+        toast('🗑️ Hard-deleted "' + c.name + '" permanently', 'ok', 3200);
+        done = true;
+      } catch (e) { toast('Hard delete failed: ' + (e.code || e.message) + (e.path ? ' @ ' + e.path : ''), 'err', 4200); }
+    });
+    return done;
   }
   function openCiAssign(id) {
     var c = (A.data.customItems || {})[id]; if (!c) return;
@@ -1338,14 +1400,15 @@
         '<td><span class="pill ' + (r.status === 'approved' ? 'ok' : (r.status === 'pending' ? 'warn' : 'danger')) + '">' + esc(r.status) + '</span> ' + st + '</td>' +
         '<td><span class="pill ' + (r.lang === 'ko' ? 'info' : '') + '" data-user-lang-pill="' + esc(r.uid) + '">' + esc(r.lang) + '</span> <select data-user-lang="' + esc(r.uid) + '" title="Change user language (Before → After diff + adminLogs)" style="width:74px;padding:3px 4px;font-size:11px"><option value="en"' + (r.lang === 'en' ? ' selected' : '') + '>en</option><option value="ko"' + (r.lang === 'ko' ? ' selected' : '') + '>ko</option></select></td>' +
         '<td class="num">' + f(r.score) + ' <button class="btn small btn-gold" data-edit-score="' + esc(r.uid) + '" title="Edit this user score (Set / Add / Subtract / Multiply) — admin only">✏️ Edit Score</button></td><td class="num">' + f(r.lifetime) + '</td><td class="num">' + f(r.auto) + '</td><td class="num">' + f(r.manual) + '</td><td class="num">' + f(r.stardust) + '</td><td class="num">' + r.prestiges + '</td><td>' + ago(r.active) + '</td><td>' + esc(r.flags) + '</td>' +
-        '<td><button class="btn small" data-remote-import="' + esc(r.uid) + '" title="Remote import a CLICKER1 code or raw JSON save into this user">📥 Import</button></td></tr>';
+        '<td><button class="btn small" data-open-raw="' + esc(r.uid) + '" title="Open the Raw Value Editor for this user directly">✏️ Raw Editor</button> <button class="btn small" data-remote-import="' + esc(r.uid) + '" title="Remote import a CLICKER1 code or raw JSON save into this user">📥 Import</button></td>' +
+        '<td><button class="btn small btn-danger" data-restart-user="' + esc(r.uid) + '" title="Permanently delete this player\'s game progress so they start fresh like a brand-new player (admin password re-auth required)">🔄 Restart</button></td></tr>';
     }).join('');
     return '<h2 class="secTitle">📋 All Accounts <span class="muted" style="font-size:13px;font-weight:400">— ' + rows.length + ' accounts · click a row to select (Raw Value Editor / Explorer / Directives)</span></h2>' +
       '<div class="card"><div class="inline"><div class="field" style="min-width:240px"><label>Search</label><input type="text" id="accountsSearch" value="' + esc(A.search) + '" placeholder="email / name / uid / role / status / lang"></div>' +
       '<button class="btn" id="btnAccountsCsv">⬇ Export CSV (UTF-8 BOM, formula-safe)</button>' +
       '<button class="btn" id="btnOpenRawFor">✏️ Open Raw Value Editor' + (A.selectedUid ? ' for ' + esc(unameOf(A.selectedUid)) : '') + '</button>' +
       '<span class="muted">Selected: <b>' + esc(A.selectedUid || '—') + '</b></span></div></div>' +
-      '<div class="tableWrap" style="margin-top:10px"><table class="tbl" id="accountsTable"><thead><tr>' + th('email', 'Email / UID') + th('name', 'Name') + th('role', 'Role') + th('status', 'Status') + th('lang', '🌐 Lang') + th('score', 'Score') + th('lifetime', 'Lifetime') + th('auto', 'Auto CPS') + th('manual', 'Manual CPS') + th('stardust', 'Stardust') + th('prestiges', 'Prestige') + th('active', 'Last active') + '<th>Flags</th><th>Actions</th></tr></thead><tbody>' + body + '</tbody></table></div>';
+      '<div class="tableWrap" style="margin-top:10px"><table class="tbl" id="accountsTable"><thead><tr>' + th('email', 'Email / UID') + th('name', 'Name') + th('role', 'Role') + th('status', 'Status') + th('lang', '🌐 Lang') + th('score', 'Score') + th('lifetime', 'Lifetime') + th('auto', 'Auto CPS') + th('manual', 'Manual CPS') + th('stardust', 'Stardust') + th('prestiges', 'Prestige') + th('active', 'Last active') + '<th>Flags</th><th>Actions</th><th>Restart</th></tr></thead><tbody>' + body + '</tbody></table></div>';
   }
   function csvCell(v) { var s = String(v === undefined || v === null ? '' : v); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; }
   function downloadCsv(name, header, rows) {
@@ -1359,6 +1422,62 @@
     var csv = downloadCsv('clicker-accounts.csv', header, rows.map(function (r) { return [r.uid, r.email, r.name, r.role, r.status, r.lang, r.score, r.lifetime, r.auto, r.manual, r.stardust, r.prestiges, r.playtime, r.active ? new Date(r.active).toISOString() : '', r.flags]; }));
     logAdmin('users.csv', 'users', null, { count: rows.length });
     return csv;
+  }
+
+  /* ── All Accounts → 🔄 Restart: permanently wipe a player's gameplay data (re-auth) ──
+     Hard-deletes (writes null) saves/{uid}, leaderboard/{uid}, userCustomItems/{uid}, userItems/{uid} and
+     saveSnapshots/{uid} (ADMIN-only rules), keeps users/{uid} + roles/{uid} + logs intact, and leaves a
+     one-shot `refresh` directive (restart:true) so an open game tab clears its local save and reloads fresh. */
+  function restartSnapshot(uid) {
+    var sv = saveOf(uid); var owned = (sv && sv.owned) || {};
+    var ownedCount = Object.keys(owned).filter(function (k) { return Number(owned[k]) > 0; }).length;
+    return {
+      hadSave: !!sv, score: sv ? (sv.score || 0) : 0, lifetimeScore: sv ? (sv.lifetimeScore || 0) : 0,
+      stardust: sv ? (sv.stardust || 0) : 0, prestiges: sv ? (sv.prestiges || 0) : 0, ownedCount: ownedCount,
+      leaderboard: !!(A.data.leaderboard || {})[uid], customGrants: Object.keys((A.data.userCustomItems || {})[uid] || {}).length,
+      userItems: Object.keys((A.data.userItems || {})[uid] || {}).length, snapshots: Object.keys((A.data.saveSnapshots || {})[uid] || {}).length
+    };
+  }
+  async function restartUser(uid) {
+    if (!uid) return false;
+    var before = restartSnapshot(uid);
+    var done = false;
+    await withReauth('Restart ' + unameOf(uid) + ' — permanently delete all game progress', async function () {
+      var tnow = now(); var ups = {};
+      var cleared = ['saves/' + uid, 'leaderboard/' + uid, 'userCustomItems/' + uid, 'userItems/' + uid, 'saveSnapshots/' + uid];
+      ups['saves/' + uid] = null;
+      ups['leaderboard/' + uid] = null;
+      ups['userCustomItems/' + uid] = null;
+      ups['userItems/' + uid] = null;
+      ups['saveSnapshots/' + uid] = null;
+      // one-shot refresh directive (extra `restart:true` flag tells the game to drop its stale localStorage save)
+      ups['userDirectives/' + uid] = { directive: 'refresh', message: 'Your game progress was reset by an admin. Starting fresh!', at: tnow, issuedBy: A.user.uid, consumed: false, restart: true };
+      var l = logRec('user.restart', 'saves/' + uid, before, { restarted: true, cleared: cleared, refreshDirective: true }, 'gameplay data permanently deleted; account kept', uid);
+      ups['adminLogs/' + l.key] = l.rec;
+      try {
+        await S.update(ups);
+        try { await S.logAccess(A.user.uid, A.user.email, 'admin', 'admin.user.restart', uid + ' gameplay data cleared', '', uid); } catch (e0) {}
+        toast('🔄 Restarted ' + unameOf(uid) + ' — progress cleared, account kept', 'ok', 3200);
+        done = true;
+      } catch (e) { toast('Restart failed: ' + (e.code || e.message) + (e.path ? ' @ ' + e.path : ''), 'err', 4200); }
+    });
+    return done;
+  }
+  function openRestartModal(uid) {
+    var u = (A.data.users || {})[uid] || {}; var sv = saveOf(uid); var s = restartSnapshot(uid);
+    var html = '<p class="muted" style="font-size:12.5px">Target: <b>' + esc(u.displayName || uid) + '</b> · ' + esc(u.email || '') + ' · <code>' + esc(uid) + '</code></p>' +
+      '<div class="msg" style="font-weight:600">⚠️ Restart permanently deletes this player\'s game progress so they start completely fresh, like a brand-new player. This cannot be undone.</div>' +
+      '<p class="muted" style="font-size:12px">Permanently removed (<code>null</code>): <code>saves/' + esc(uid) + '</code>, <code>leaderboard/' + esc(uid) + '</code>, <code>userCustomItems/' + esc(uid) + '</code>, <code>userItems/' + esc(uid) + '</code>, <code>saveSnapshots/' + esc(uid) + '</code>.</p>' +
+      '<p class="muted" style="font-size:12px">Kept: the login account (<code>users/' + esc(uid) + '</code>), role (<code>roles/' + esc(uid) + '</code>) and all audit logs. An open game tab receives a refresh directive, drops its local save and reloads into a fresh save.</p>' +
+      (sv ? '<div class="kv">Current progress: score <b>' + f(s.score) + '</b> · lifetime <b>' + f(s.lifetimeScore) + '</b> · stardust <b>' + f(s.stardust) + '</b> · items owned <b>' + s.ownedCount + '</b> · prestiges <b>' + s.prestiges + '</b>' + (s.snapshots ? ' · snapshots <b>' + s.snapshots + '</b>' : '') + '</div>' : '<p class="muted" style="font-size:12px">This user has no save yet — Restart still clears any leftover leaderboard / item records and sends the refresh directive.</p>') +
+      '<p class="muted" style="font-size:12px">Admin password re-auth is required. Logged to append-only <code>adminLogs</code> as <code>user.restart</code> with a before snapshot (no rollback button).</p>' +
+      '<div class="rowBtns"><button class="btn btn-danger" id="restartApplyBtn">🔄 Restart user (re-auth)</button> <button class="btn" id="restartCancelBtn">Cancel</button></div>';
+    openAdminModal('🔄 Restart player — ' + unameOf(uid), html, 'restart');
+    $('restartCancelBtn').onclick = function () { closeAdminModal(); };
+    $('restartApplyBtn').onclick = async function () {
+      var ok = await restartUser(uid);
+      if (ok) { closeAdminModal(); A.dropDirtyOnce = true; A.allowFocusedRender = true; queueRender(); }
+    };
   }
 
   /* ── User language (ko / en) — Before → After diff + append-only adminLogs ── */
@@ -1452,14 +1571,19 @@
     if (op === 'add') return b + v; if (op === 'sub') return b - v; if (op === 'mult') return b * v;
     return v;
   }
+  function rawEditorHeader(uid, detailHtml) {
+    return '<div class="inline" style="justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">' +
+      '<h2 class="secTitle" style="margin:0">✏️ Per-User Raw Value Editor — ' + esc(unameOf(uid)) + ' <span class="muted" style="font-size:12px">(' + detailHtml + ')</span></h2>' +
+      '<button type="button" class="btn btn-primary" id="btnRawBack" title="Discard unsaved edits and go back to the user picker (nothing is saved)">← Back · choose another user</button></div>';
+  }
   function renderRawEditor() {
     if (!A.selectedUid) {
       var opts = usersArr().map(function (u) { return '<option value="' + esc(u.uid) + '">' + esc((u.displayName || '') + ' · ' + (u.email || '') + ' (' + u.uid + ')') + '</option>'; }).join('');
-      return '<h2 class="secTitle">✏️ Per-User Raw Value Editor</h2><div class="card"><p class="muted">Select a user to edit their raw save values. (You can also click a row in 📋 All Accounts.)</p><div class="inline"><div class="field" style="min-width:300px"><label>User</label><select id="rawUserSelect">' + opts + '</select></div><button class="btn btn-primary" id="btnRawUserGo">Open editor</button></div></div>';
+      return '<h2 class="secTitle">✏️ Per-User Raw Value Editor</h2><div class="card"><p class="muted">Select a user to edit their raw save values. (You can also click a row in 📋 All Accounts, or press <b>✏️ Raw Editor</b> on any account row.)</p><div class="inline"><div class="field" style="min-width:300px"><label>User</label><select id="rawUserSelect">' + opts + '</select></div><button class="btn btn-primary" id="btnRawUserGo">Open editor</button></div></div>';
     }
     var uid = A.selectedUid; var sv = saveOf(uid); var u = (A.data.users || {})[uid] || {};
-    if (!sv) return '<h2 class="secTitle">✏️ Per-User Raw Value Editor — ' + esc(unameOf(uid)) + ' (' + esc(uid) + ')</h2><div class="card"><p class="muted">This user has no save yet (they have never synced). Initialize a default save to start editing their money, items and settings — or add an item to them from 🗂️ All Items Explorer, which creates the save automatically.</p><div class="rowBtns"><button class="btn btn-primary" id="btnInitUserSave">🆕 Initialize save (default state, re-auth)</button><button class="btn" id="btnRawBack">← choose another user</button></div></div>';
-    var html = '<h2 class="secTitle">✏️ Per-User Raw Value Editor — ' + esc(unameOf(uid)) + ' <span class="muted" style="font-size:12px">(' + esc(uid) + ' · ' + esc(u.email || '') + ' · ' + roleOf(uid) + ')</span></h2>';
+    if (!sv) return rawEditorHeader(uid, esc(uid) + ' · no save yet') + '<div class="card"><p class="muted">This user has no save yet (they have never synced). Initialize a default save to start editing their money, items and settings — or add an item to them from 🗂️ All Items Explorer, which creates the save automatically.</p><div class="rowBtns"><button class="btn btn-primary" id="btnInitUserSave">🆕 Initialize save (default state, re-auth)</button></div></div>';
+    var html = rawEditorHeader(uid, esc(uid) + ' · ' + esc(u.email || '') + ' · ' + esc(roleOf(uid)));
     html += '<div class="card"><div class="inline"><label class="chk"><input type="checkbox" id="rawSnapshot" checked> snapshot backup before save (saveSnapshots)</label><span class="muted" style="font-size:12px">Fill a field to change it · choose an operation (Set / Add / Sub / Mult) · preview the Before → After diff, then Save (re-auth required for critical writes).</span></div></div>';
     // Remote import data card (CLICKER1 code / raw JSON → this user), snapshot archived first, re-auth gated
     html += '<div class="card" style="margin-top:10px" id="rawRemoteImportCard"><h3 class="subTitle" style="margin-top:0">📥 Remote Import Data — <code>saves/' + esc(uid) + '</code></h3>' +
@@ -2266,8 +2390,8 @@
       case 'btnCreateCustomItem': return createCustomItem();
       case 'btnAccountsCsv': return exportAccountsCsv();
       case 'btnOpenRawFor': if (!A.selectedUid) { toast('Select an account row first', 'err'); return; } return switchSub('rawEditor');
-      case 'btnRawUserGo': A.selectedUid = $('rawUserSelect').value || A.selectedUid; clearRawPreviewState(); return forceRender();
-      case 'btnRawBack': A.selectedUid = null; clearRawPreviewState(); return forceRender();
+      case 'btnRawUserGo': var nru = $('rawUserSelect').value || A.selectedUid; if (nru !== A.selectedUid) { A.rawDraft = {}; A.rawOps = {}; A.rawLeafDraft = {}; A.rawGrantOps = {}; } A.selectedUid = nru; clearRawPreviewState(); return forceRender();
+      case 'btnRawBack': return rawBackToPicker();
       case 'btnInitUserSave': return A.selectedUid ? initUserSave(A.selectedUid) : null;
       case 'btnOpenExplorerForUser': if (A.selectedUid) { A.explorerKind = 'all'; A.allowFocusedRender = true; return switchSub('explorer'); } return;
       case 'btnPreviewRaw': return renderRawDiff();
@@ -2334,6 +2458,7 @@
     if ((el = t.closest('[data-ci-edit]'))) return openCiEdit(el.getAttribute('data-ci-edit'));
     if ((el = t.closest('[data-ci-mode]'))) return switchCiMode(el.getAttribute('data-ci-id'), el.getAttribute('data-ci-mode'));
     if ((el = t.closest('[data-ci-del]'))) return softDeleteCi(el.getAttribute('data-ci-del'));
+    if ((el = t.closest('[data-ci-hard-del]'))) { ev.preventDefault(); return openCiHardDelete(el.getAttribute('data-ci-hard-del')); }
     if ((el = t.closest('[data-ci-restore]'))) return restoreCi(el.getAttribute('data-ci-restore'));
     if ((el = t.closest('[data-ci-unassign]'))) return unassignCustomItem(el.getAttribute('data-ci-unassign'), el.getAttribute('data-ci-uid'));
     if ((el = t.closest('[data-ci-assign]'))) return openCiAssign(el.getAttribute('data-ci-assign'));
@@ -2344,6 +2469,8 @@
     if ((el = t.closest('[data-xl-sub]'))) return bumpLookupOwned(el.getAttribute('data-xl-sub'), -1);
     if ((el = t.closest('[data-xl-unassign]'))) return unassignCustomItem(el.getAttribute('data-xl-id'), el.getAttribute('data-xl-unassign'));
     if ((el = t.closest('[data-edit-score]'))) return openScoreEdit(el.getAttribute('data-edit-score'));
+    if ((el = t.closest('[data-open-raw]'))) { ev.preventDefault(); var oru = el.getAttribute('data-open-raw'); if (!oru) return; if (oru !== A.selectedUid) { A.rawDraft = {}; A.rawOps = {}; A.rawLeafDraft = {}; A.rawGrantOps = {}; clearRawPreviewState(); } A.selectedUid = oru; return switchSub('rawEditor'); }
+    if ((el = t.closest('[data-restart-user]'))) { ev.preventDefault(); return openRestartModal(el.getAttribute('data-restart-user')); }
     if ((el = t.closest('[data-remote-import]'))) return openRemoteImportModal(el.getAttribute('data-remote-import'));
     if ((el = t.closest('[data-set-status]'))) return setUserStatus(el.getAttribute('data-set-status'), el.getAttribute('data-status-val'));
     if ((el = t.closest('[data-approval-tab]'))) { A.approvalFilter = el.getAttribute('data-approval-tab'); A.allowFocusedRender = true; queueRender(); return; }

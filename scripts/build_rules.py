@@ -12,7 +12,10 @@ Clicker_Game — database.rules.json 생성기 (단일 진실 소스)
       → 모든 .validate 도 ADMIN || (기존식) 으로 감싸 검증까지 우회한다 (단 roles .write:false,
         adminLogs append-only, soft-delete newData.exists() 같은 .write 게이트는 그대로 유지)
   · unauth / user / subadmin 은 모든 관리자 경로에 접근 불가 (subadmin 도 권한 매트릭스 값과 무관)
-  · 소프트 삭제 전용: 모든 레코드 쓰기 규칙에 newData.exists() (하드 삭제 불가, admin 포함)
+  · 소프트 삭제 전용: 레코드 쓰기 규칙에 newData.exists() (비관리자 하드 삭제 불가)
+    예외 — ADMIN(만) 하드 삭제(쓰기 null) 허용: customItems/$id · customItemIndex/$id (커스텀 아이템 영구 삭제),
+    saves/$uid(다른 admin 제외) · leaderboard/$uid · userCustomItems/$uid · userItems/$uid · saveSnapshots/$uid (All Accounts → Restart).
+    roles/.write:false, adminLogs/accessLogs append-only, 그 밖의 모든 노드는 newData.exists() 소프트 삭제 전용 유지.
   · append-only adminLogs / accessLogs (actorUid === auth.uid, actorRole === 실제 역할, 덮어쓰기 불가)
   · anti-lockout: 다른 admin 의 제재(차단/타임아웃) 금지, 다른 admin 의 save 수정/삭제 금지
   · 엄격한 .validate: 타입·범위·열거형·길이·키 정규식, 모르는 필드는 $other: false
@@ -224,7 +227,9 @@ def make_saves():
         "$uid": {
             ".read": A(O(ADMIN, OWN())),
             ".write": O(
-                A(ADMIN, "newData.exists()", O("auth.uid === $uid", "root.child('roles').child($uid).val() !== 'admin'")),
+                # ADMIN may hard-delete a save (All Accounts → Restart). Anti-lockout kept: never another admin's save.
+                # The OWN() branch keeps newData.exists() inside SAVE_USER_WRITE (players stay soft-delete only).
+                A(ADMIN, O("auth.uid === $uid", "root.child('roles').child($uid).val() !== 'admin'")),
                 A(OWN(), SAVE_USER_WRITE),
             ),
             ".validate": A(
@@ -461,7 +466,8 @@ def make_custom_items():
         "customItems": {
             "$customId": {
                 ".read": O(ADMIN, A("auth != null", O(readable_sale, readable_assigned))),
-                ".write": A(ADMIN, "newData.exists()"),
+                # ADMIN-only write AND hard delete (write null = permanent delete, re-auth gated in the admin UI).
+                ".write": ADMIN,
                 ".validate": A(
                     IS_OBJ,
                     "newData.hasChildren(['id','name','emoji','description','rarity','mode','manualCpsFlat','manualCpsPct',"
@@ -531,7 +537,8 @@ def make_custom_items():
             ".read": "auth != null",
             "$customId": {
                 ".read": "auth != null",
-                ".write": A(ADMIN, "newData.exists()"),
+                # ADMIN-only write AND hard delete (null) alongside the Custom Item hard delete.
+                ".write": ADMIN,
                 ".validate": A(
                     IS_OBJ,
                     "newData.hasChildren(['mode','at','deleted'])",
@@ -546,8 +553,10 @@ def make_custom_items():
         "userCustomItems": {
             "$uid": {
                 ".read": O(ADMIN, OWN()),
+                # ADMIN-only write AND hard delete of the whole per-user grant tree (All Accounts → Restart).
+                # Non-admin (owner/user/subadmin/unauth) stays fully blocked; UI unassign stays a soft revoke.
+                ".write": ADMIN,
                 "$customId": {
-                    ".write": A(ADMIN, "newData.exists()"),
                     ".validate": A(
                         IS_OBJ,
                         "newData.hasChildren(['itemId','count','grantedBy','grantedAt','source','deleted'])",
@@ -571,8 +580,9 @@ def make_custom_items():
         "userItems": {
             "$uid": {
                 ".read": O(ADMIN, OWN()),
+                # ADMIN-only write AND hard delete of the whole per-user item record tree (All Accounts → Restart).
+                ".write": ADMIN,
                 "$itemId": {
-                    ".write": A(ADMIN, "newData.exists()"),
                     ".validate": A(
                         IS_OBJ,
                         "newData.hasChildren(['itemId','kind','count','updatedAt','updatedBy','deleted'])",
@@ -1146,9 +1156,10 @@ def make_moderation():
         },
         "saveSnapshots": {
             "$uid": {
+                # ADMIN-only write AND hard delete of the whole per-user snapshot tree (All Accounts → Restart).
+                ".write": ADMIN,
                 "$snapId": {
                     ".read": ADMIN,
-                    ".write": admin_write(),
                     ".validate": A(IS_OBJ, "newData.hasChildren(['id','reason','createdAt','createdBy','data','deleted'])",
                                    "$snapId.matches(/^[A-Za-z0-9_-]{1,64}$/)",
                                    "$uid.matches(/^[A-Za-z0-9_-]{1,64}$/)",
@@ -1163,7 +1174,8 @@ def make_moderation():
             ".read": "auth != null",
             "$uid": {
                 ".read": "auth != null",
-                ".write": O(A(ADMIN, "newData.exists()"), board_user_write),
+                # ADMIN may hard-delete a leaderboard entry (All Accounts → Restart); players keep board_user_write (newData.exists()).
+                ".write": O(ADMIN, board_user_write),
                 ".validate": A(
                     IS_OBJ,
                     "newData.hasChildren(['uid','name','score','lifetimeScore','manualCPS','autoCPS','stardust','updatedAt'])",

@@ -41,7 +41,7 @@
     event: { golden: null, boss: null, candy: {}, lastGoldenAt: 0, lastCandyAt: 0, lastBossAt: 0, nextGoldenDelay: 45000, meteorAt: 0, bossRushAt: 0 },
     feverUntil: 0, prestigeDone: false,
     buyAmt: 1, activeEra: 'stone', filterAffordable: false, filterHideMax: false, modal: null, modalTab: null, tabs: { tasks: 'regular', themes: 'owned', board: 'alltime' },
-    localKey: 'clicker_save_v1', backupSlot: null, lastWriteJson: '', isSyncing: false, syncBlocked: false, maintenance: false, freezeClicking: false, freezeLeaderboards: false, notice: '',
+    localKey: 'clicker_save_v1', backupSlot: null, lastWriteJson: '', isSyncing: false, syncBlocked: false, maintenance: false, freezeClicking: false, freezeLeaderboards: false, notice: '', restarting: false,
     ip: '', history: [], particleTimer: null, audioCtx: null, dirtyShop: true, editing: false, localOnly: false, booted: false, lastSavedOkAt: 0, lastSaveError: '',
     authLang: 'en', signupLang: '', signupMode: false, accountLang: '', pendingSignup: null, lastSyncText: '',
     // v1.1 additions
@@ -1850,6 +1850,7 @@
   }
 
   async function doSync(reason) {
+    if (G.restarting) return { ok: false, reason: 'restarting' }; // admin Restart: never write the old state back
     if (!G.state || G.guest || !G.user) return { ok: false, reason: 'guest' };
     if (G.isSyncing) return { ok: false, reason: 'busy' };
     if (!isAdmin()) {
@@ -1935,6 +1936,7 @@
     var d = G.directive; if (!d || d.consumed === true) return;
     var type = d.directive, msg = d.message || '';
     var uid = G.user && G.user.uid; if (!uid) return;
+    var reloadAfterSet = false;
     try {
       if (type === 'toast') toast('📢 ' + tr('Admin: ', '관리자: ') + msg, 'warn', 5000);
       else if (type === 'modal') openModal('directive', '📢 ' + tr('Message from the Admin', '관리자 메시지'), '<div class="kv"><p>' + esc(msg) + '</p><button class="btn btn-primary btn-block" data-close="1">' + t('ok') + '</button></div>');
@@ -1943,13 +1945,28 @@
       else if (type === 'meteor') { var g = Math.max(10, G.derived.stardustPerPress * 20); G.state.stardust += g; G.state.lifetimeStardust += g; burst('☄️', 12); toast('☄️ ' + tr('Meteor shower! +', '유성우! +') + fmt(g, notation()) + ' ' + t('stardustTab')); }
       else if (type === 'fever') { G.feverUntil = nowMs() + 15000; recompute(); if (msg) toast('🔥 ' + msg); }
       else if (type === 'gift') { var gid = 'adm-' + (d.at || nowMs()); if (!G.state.giftTree.gifts[gid]) G.state.giftTree.gifts[gid] = { from: d.issuedBy || 'admin', at: d.at || nowMs(), opened: false, value: 5, emoji: '🎁' }; updateBadges(); if (msg) toast('🎁 ' + msg); }
-      else if (type === 'refresh') { setTimeout(function () { location.reload(); }, 150); }
+      else if (type === 'refresh') {
+        // Admin All Accounts → Restart sends refresh with restart:true: drop this device's stale local save so the
+        // reloaded game starts like a brand-new player, and only reload AFTER the consumed flag is persisted
+        // (one guarded reload per directive `at`, so a failed write can never cause a reload loop).
+        var rkey = 'clicker_restart_v1_' + uid + '_' + String(d.at || 0);
+        if (d.restart === true) {
+          var already = false; try { already = sessionStorage.getItem(rkey) === '1'; } catch (eR0) { }
+          // no sync may flush the old progress back to the server while we clear and reload
+          G.restarting = true; G.dirty = false;
+          if (G.syncTimer) { clearInterval(G.syncTimer); G.syncTimer = null; }
+          try { localStorage.removeItem(localKey()); } catch (eR1) { }
+          if (!already) { try { sessionStorage.setItem(rkey, '1'); } catch (eR2) { } reloadAfterSet = true; }
+        }
+        if (!reloadAfterSet) setTimeout(function () { location.reload(); }, 150);
+      }
       else if (type === 'signout') { setTimeout(function () { S.signOut(); }, 150); }
       else if (type === 'forcesave') { doSync('manual'); if (msg) toast('💾 ' + tr('Admin triggered a save.', '관리자가 저장을 요청했습니다.'), '', 3000); }
     } finally {
       // mark consumed (user is allowed to flip only this flag)
       var rec = { directive: d.directive, message: d.message || '', at: d.at, issuedBy: d.issuedBy, consumed: true };
-      S.set('userDirectives/' + uid, rec).catch(function () {});
+      var p = S.set('userDirectives/' + uid, rec).catch(function () {});
+      if (reloadAfterSet) Promise.resolve(p).then(function () { setTimeout(function () { location.reload(); }, 80); });
     }
   }
 
@@ -4153,11 +4170,11 @@
 
     // auto-save on hide/unload (#248 pagehide flush) + offline detection (#241)
     document.addEventListener('visibilitychange', function () {
-      if (document.visibilityState === 'hidden') { saveLocal(true); if (G.user && !G.guest) doSync('visibility'); }
+      if (document.visibilityState === 'hidden') { if (G.restarting) return; saveLocal(true); if (G.user && !G.guest) doSync('visibility'); }
       else { G.lastTick = nowMs(); } // resume without a giant offline jump
     });
-    window.addEventListener('pagehide', function () { saveLocal(true); if (G.state && G.user && !G.guest) doSync('pagehide'); });
-    window.addEventListener('beforeunload', function () { saveLocal(true); });
+    window.addEventListener('pagehide', function () { if (G.restarting) return; saveLocal(true); if (G.state && G.user && !G.guest) doSync('pagehide'); });
+    window.addEventListener('beforeunload', function () { if (G.restarting) return; saveLocal(true); });
     window.addEventListener('offline', function () { G.offline = true; renderBanners(); });
     window.addEventListener('online', function () { G.offline = false; renderBanners(); if (G.user && !G.guest) doSync('online'); });
     if (typeof document.addEventListener === 'function') {

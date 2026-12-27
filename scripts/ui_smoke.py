@@ -3462,6 +3462,173 @@ def scenario_ui_crawl(browser, base):
     ctx2.close()
 
 
+def scenario_rawback_harddel(browser, base, shots):
+    """Raw Value Editor ← Back + All Accounts per-row ✏️ Raw Editor / 🔄 Restart (re-auth, ADMIN hard delete) +
+    Custom Item 🗑️ Hard delete (re-auth) alongside Soft-delete/Restore."""
+    C.set_group("rawback-harddel")
+    ctx, _ = make_context(browser, build_seed(), base)
+    errs = []
+    page = new_page(ctx, "uid-admin", errs, base + "/admin/index.html")
+    page.wait_for_selector("#adminApp:not(.hidden)", timeout=10000)
+    page.wait_for_timeout(432)
+
+    # ── (1) All Accounts: per-row ✏️ Raw Editor + rightmost 🔄 Restart ─────────────
+    page.click('#groupTabs [data-group="users"]'); page.wait_for_timeout(300)
+    page.click('#subTabs [data-sub="accounts"]'); page.wait_for_timeout(300)
+    C.check("All Accounts rows have a per-row ✏️ Raw Editor button",
+            page.locator('#accountsTable [data-open-raw="uid-user"]').count() == 1 and "Raw Editor" in page.inner_text('#accountsTable [data-open-raw="uid-user"]'))
+    last_cell_restart = page.evaluate("""(() => { const tr = document.querySelector('#accountsTable tbody tr[data-uid="uid-user"]'); if (!tr) return false; const last = tr.lastElementChild; return !!last && !!last.querySelector('[data-restart-user="uid-user"]'); })()""")
+    C.check("All Accounts rows have a 🔄 Restart button in the rightmost column", last_cell_restart)
+    C.check("Restart button is danger-styled and labelled Restart",
+            "btn-danger" in (page.get_attribute('#accountsTable [data-restart-user="uid-user"]', "class") or "") and "Restart" in page.inner_text('#accountsTable [data-restart-user="uid-user"]'))
+    C.check("All Accounts table has a rightmost Restart column header", page.evaluate("""(() => { const ths = document.querySelectorAll('#accountsTable thead th'); return ths.length > 0 && ths[ths.length - 1].textContent.trim() === 'Restart'; })()"""))
+    page.locator("#accountsTable").scroll_into_view_if_needed(); page.wait_for_timeout(150)
+    page.screenshot(path=os.path.join(DOWNLOADS, "clicker-accounts-restart-raw.png"))
+    shots.append(os.path.join(DOWNLOADS, "clicker-accounts-restart-raw.png"))
+
+    # ── (2) Row ✏️ Raw Editor opens the user's editor directly → ← Back discards & returns ──
+    page.click('#accountsTable [data-open-raw="uid-user"]'); page.wait_for_timeout(450)
+    C.check("row ✏️ Raw Editor opens the Raw Value Editor for that user directly",
+            page.locator('[data-raw-field="score"]').count() == 1 and page.evaluate("window.ClickerAdminAPI.A.selectedUid") == "uid-user" and page.evaluate("window.ClickerAdminAPI.A.sub") == "rawEditor")
+    C.check("Raw Value Editor (user HAS a save) shows ← Back in the top header",
+            page.locator("#btnRawBack").count() == 1 and "Back" in page.inner_text("#btnRawBack") and "choose another user" in page.inner_text("#btnRawBack"))
+    C.check("← Back sits above the editor cards (top of the header)",
+            page.evaluate("""(() => { const b = document.getElementById('btnRawBack'); const c = document.querySelector('#tabContent .card'); return !!b && !!c && !!(b.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING); })()"""))
+    C.check("Wave 2 rawlast memory recorded while the editor is open", page.evaluate("localStorage.getItem('clicker_admin_w2_rawlast')") == "uid-user")
+    page.screenshot(path=os.path.join(DOWNLOADS, "clicker-raw-editor-back.png"))
+    shots.append(os.path.join(DOWNLOADS, "clicker-raw-editor-back.png"))
+    sv_before = mock_get(page, "saves/uid-user"); logs_before = len(mock_get(page, "adminLogs") or {}); snaps_before = mock_get(page, "saveSnapshots/uid-user")
+    page.fill('[data-raw-field="score"]', "999999"); page.wait_for_timeout(220)
+    C.check("unsaved edit shows the Before → After diff preview", "BEFORE" in page.inner_text("#rawDiffPreview") and "999999" in page.inner_text("#rawDiffPreview").replace(",", ""))
+    page.evaluate("window.__noReloadMarker = 1; 0")
+    page.click("#btnRawBack"); page.wait_for_timeout(400)
+    C.check("← Back returns to the picker (user select + Open editor, no raw fields)",
+            page.locator("#rawUserSelect").count() == 1 and page.locator("#btnRawUserGo").count() == 1 and page.locator('[data-raw-field="score"]').count() == 0)
+    C.check("← Back clears selectedUid + raw drafts + preview state",
+            page.evaluate("""(() => { const A = window.ClickerAdminAPI.A; return A.selectedUid === null && Object.keys(A.rawDraft).length === 0 && Object.keys(A.rawOps).length === 0 && Object.keys(A.rawLeafDraft).length === 0 && A.rawDiffHtml === ''; })()"""))
+    C.check("← Back wrote nothing (save unchanged · no new adminLog · no snapshot) and needed no page refresh",
+            mock_get(page, "saves/uid-user") == sv_before and len(mock_get(page, "adminLogs") or {}) == logs_before and mock_get(page, "saveSnapshots/uid-user") == snaps_before and page.evaluate("window.__noReloadMarker") == 1)
+    C.check("← Back clears the Wave 2 rawlast memory (memory card cannot re-open the old user)", page.evaluate("localStorage.getItem('clicker_admin_w2_rawlast')") is None)
+    page.select_option("#rawUserSelect", "uid-sub"); page.click("#btnRawUserGo"); page.wait_for_timeout(350)
+    C.check("no-save user: Open editor shows Initialize save AND the ← Back header button",
+            page.locator("#btnInitUserSave").count() == 1 and page.locator("#btnRawBack").count() == 1)
+    page.click("#btnRawBack"); page.wait_for_timeout(350)
+    C.check("no-save view ← Back also returns to the picker",
+            page.locator("#rawUserSelect").count() == 1 and page.evaluate("window.ClickerAdminAPI.A.selectedUid") is None)
+    C.check("raw editor back flow raised 0 PERMISSION_DENIED", len(no_denied(page, "raw back")) == 0)
+
+    # ── (3) Custom items: soft-delete + restore still works; 🗑️ Hard delete requires re-auth ──
+    C.set_group("rawback-harddel-custom")
+    page.click('#groupTabs [data-group="custom"]'); page.wait_for_timeout(300)
+    page.click('#subTabs [data-sub="creator"]'); page.wait_for_timeout(300)
+    C.check("custom item rows expose Soft-delete AND 🗑️ Hard delete",
+            page.locator('#customItemsTable [data-ci-del="c-sale"]').count() == 1 and page.locator('#customItemsTable [data-ci-hard-del="c-sale"]').count() == 1)
+    page.click('#customItemsTable [data-ci-del="c-sale"]'); page.wait_for_timeout(320)
+    C.check("soft-delete still keeps the record (deleted:true) and lists it under Deleted items",
+            (mock_get(page, "customItems/c-sale") or {}).get("deleted") is True and page.locator('#deletedCustomItemsTable [data-ci-restore="c-sale"]').count() == 1)
+    C.check("deleted row also offers 🗑️ Hard delete (permanent)",
+            page.locator('#deletedCustomItemsTable [data-ci-hard-del="c-sale"]').count() == 1 and "permanent" in page.inner_text('#deletedCustomItemsTable [data-ci-hard-del="c-sale"]').lower())
+    page.locator("#customItemsTable").scroll_into_view_if_needed(); page.wait_for_timeout(150)
+    page.screenshot(path=os.path.join(DOWNLOADS, "clicker-custom-hard-delete.png"))
+    shots.append(os.path.join(DOWNLOADS, "clicker-custom-hard-delete.png"))
+    page.click('#deletedCustomItemsTable [data-ci-restore="c-sale"]'); page.wait_for_timeout(360)
+    C.check("Restore after soft-delete still works (deleted:false + index back)",
+            (mock_get(page, "customItems/c-sale") or {}).get("deleted") is False and (mock_get(page, "customItemIndex/c-sale") or {}).get("deleted") is False)
+    page.click('#customItemsTable [data-ci-hard-del="c-assigned"]'); page.wait_for_selector("#ciHardDelApply")
+    modal_txt = page.inner_text("#adminModalBody")
+    C.check("hard delete warning modal names the item + id and explains it cannot be undone (unlike Soft-delete)",
+            "VIP Gift" in modal_txt and "c-assigned" in modal_txt and "cannot be undone" in modal_txt.lower() and "soft-delete" in modal_txt.lower() and "customItemIndex/c-assigned" in modal_txt)
+    page.screenshot(path=os.path.join(DOWNLOADS, "clicker-custom-hard-delete-modal.png"))
+    shots.append(os.path.join(DOWNLOADS, "clicker-custom-hard-delete-modal.png"))
+    page.click("#ciHardDelApply"); page.wait_for_selector("#reauthPw")
+    C.check("hard delete opens the admin password re-auth modal with the item name",
+            "Re-authentication required" in page.inner_text("#adminModalTitle") and "Hard delete custom item" in page.inner_text("#adminModalBody"))
+    page.click("#reauthCancel"); page.wait_for_timeout(320)
+    C.check("cancelled re-auth leaves customItems + customItemIndex + grant intact (no hard_delete log)",
+            bool(mock_get(page, "customItems/c-assigned")) and bool(mock_get(page, "customItemIndex/c-assigned")) and
+            (mock_get(page, "userCustomItems/uid-user/c-assigned") or {}).get("deleted") is False and
+            not any(l.get("action") == "customitem.hard_delete" for l in (mock_get(page, "adminLogs") or {}).values()))
+    page.click('#customItemsTable [data-ci-hard-del="c-assigned"]'); page.wait_for_selector("#ciHardDelApply")
+    page.click("#ciHardDelApply"); reauth_fill(page, "adminpw123"); page.wait_for_timeout(500)
+    C.check("confirmed hard delete permanently removes customItems/c-assigned (null)", mock_get(page, "customItems/c-assigned") is None)
+    C.check("confirmed hard delete permanently removes customItemIndex/c-assigned (null)", mock_get(page, "customItemIndex/c-assigned") is None)
+    hd_logs = [l for l in (mock_get(page, "adminLogs") or {}).values() if l.get("action") == "customitem.hard_delete"]
+    hd = hd_logs[-1] if hd_logs else {}
+    C.check("hard delete logs customitem.hard_delete with a before snapshot of the deleted item",
+            len(hd_logs) == 1 and "VIP Gift" in str(hd.get("before")) and "c-assigned" in str(hd.get("before")) and hd.get("target") == "customItems/c-assigned" and "permanent" in str(hd.get("note", "")).lower())
+    C.check("active grant is soft-revoked (userCustomItems record kept with deleted:true)",
+            (mock_get(page, "userCustomItems/uid-user/c-assigned") or {}).get("deleted") is True)
+    C.check("hard-deleted item is gone from the admin list (active + deleted tables)",
+            page.locator('#customItemsTable [data-ci-hard-del="c-assigned"]').count() == 0 and page.locator('#deletedCustomItemsTable [data-ci-restore="c-assigned"]').count() == 0)
+    C.check("custom hard delete flow raised 0 PERMISSION_DENIED", len(no_denied(page, "custom hard delete")) == 0)
+
+    # ── (4) All Accounts → 🔄 Restart (re-auth, hard delete gameplay nodes, keep account + role) ──
+    C.set_group("rawback-harddel-restart")
+    mock_update(page, "leaderboard/uid-user", {"uid": "uid-user", "name": "Jaeyun", "score": 5000, "lifetimeScore": 5000, "manualCPS": 12.5, "autoCPS": 40, "stardust": 42, "updatedAt": T0, "hidden": False, "dq": False, "pinned": False, "flagged": False})
+    mock_update(page, "userItems/uid-user/stone", {"itemId": "stone", "kind": "regular", "count": 5, "updatedAt": T0, "updatedBy": "uid-admin", "deleted": False})
+    mock_update(page, "saveSnapshots/uid-user/snap-1", {"id": "snap-1", "reason": "manual", "createdAt": T0, "createdBy": "uid-admin", "data": "{}", "deleted": False})
+    mock_update(page, "userDirectives/uid-user", {"directive": "toast", "message": "old", "at": T0, "issuedBy": "uid-admin", "consumed": True})
+    page.wait_for_timeout(350)
+    page.click('#groupTabs [data-group="users"]'); page.wait_for_timeout(300)
+    page.click('#subTabs [data-sub="accounts"]'); page.wait_for_timeout(300)
+    page.click('#accountsTable [data-restart-user="uid-user"]'); page.wait_for_selector("#restartApplyBtn")
+    rm = page.inner_text("#adminModalBody")
+    C.check("Restart warning modal names user/email/UID and says progress is permanently deleted",
+            "Jaeyun" in rm and "user@clicker.test" in rm and "uid-user" in rm and "permanently" in rm.lower() and "cannot be undone" in rm.lower())
+    C.check("Restart warning modal lists the deleted gameplay nodes and kept account/role/logs",
+            "saves/uid-user" in rm and "leaderboard/uid-user" in rm and "userCustomItems/uid-user" in rm and "userItems/uid-user" in rm and "saveSnapshots/uid-user" in rm and "users/uid-user" in rm and "roles/uid-user" in rm and "adminLogs" in rm)
+    page.click("#restartApplyBtn"); page.wait_for_selector("#reauthPw")
+    C.check("Restart asks for the admin password re-auth", "Re-authentication required" in page.inner_text("#adminModalTitle") and "Restart" in page.inner_text("#adminModalBody"))
+    page.click("#reauthCancel"); page.wait_for_timeout(320)
+    C.check("cancelled re-auth leaves all gameplay data untouched (no user.restart log)",
+            bool(mock_get(page, "saves/uid-user")) and bool(mock_get(page, "leaderboard/uid-user")) and bool(mock_get(page, "userCustomItems/uid-user")) and
+            bool(mock_get(page, "saveSnapshots/uid-user/snap-1")) and not any(l.get("action") == "user.restart" for l in (mock_get(page, "adminLogs") or {}).values()))
+    page.click('#accountsTable [data-restart-user="uid-user"]'); page.wait_for_selector("#restartApplyBtn")
+    page.click("#restartApplyBtn"); reauth_fill(page, "adminpw123"); page.wait_for_timeout(600)
+    C.check("confirmed Restart permanently removes saves/uid-user", mock_get(page, "saves/uid-user") is None)
+    C.check("confirmed Restart permanently removes leaderboard/uid-user", mock_get(page, "leaderboard/uid-user") is None)
+    C.check("confirmed Restart permanently removes userCustomItems/uid-user", mock_get(page, "userCustomItems/uid-user") is None)
+    C.check("confirmed Restart permanently removes userItems/uid-user", mock_get(page, "userItems/uid-user") is None)
+    C.check("confirmed Restart permanently removes saveSnapshots/uid-user", mock_get(page, "saveSnapshots/uid-user") is None)
+    C.check("Restart keeps users/uid-user profile and roles/uid-user",
+            (mock_get(page, "users/uid-user") or {}).get("email") == "user@clicker.test" and mock_get(page, "roles/uid-user") == "user")
+    C.check("Restart does not touch other users' data (leaderboard/uid-other intact)", bool(mock_get(page, "leaderboard/uid-other")))
+    rs_logs = [l for l in (mock_get(page, "adminLogs") or {}).values() if l.get("action") == "user.restart"]
+    rl = rs_logs[-1] if rs_logs else {}
+    C.check("Restart logs user.restart with a compact before snapshot (score/lifetimeScore/ownedCount)",
+            len(rs_logs) == 1 and rl.get("target") == "saves/uid-user" and rl.get("targetUid") == "uid-user" and '"score"' in str(rl.get("before")) and '"lifetimeScore"' in str(rl.get("before")) and '"ownedCount"' in str(rl.get("before")))
+    d_after = mock_get(page, "userDirectives/uid-user") or {}
+    C.check("Restart leaves a one-shot refresh directive with restart:true for the open game tab",
+            d_after.get("directive") == "refresh" and d_after.get("consumed") is False and d_after.get("restart") is True and d_after.get("issuedBy") == "uid-admin")
+    C.check("Restart flow raised 0 PERMISSION_DENIED", len(no_denied(page, "restart")) == 0)
+    no_errors(errs, "rawback-harddel admin")
+    no_path_errors(page, "rawback-harddel admin")
+
+    # ── (5) Player side on the post-test DB: stale local save dropped → brand-new state, shop without VIP Gift ──
+    post_db = page.evaluate("JSON.parse(sessionStorage.getItem('__clicker_mock_db_v1') || '{}')")
+    ctx.close()
+    C.set_group("rawback-harddel-player")
+    pctx, _ = make_context(browser, post_db, base)
+    perrs = []
+    pp = pctx.new_page(); pp.set_default_timeout(15000)
+    pp.add_init_script("window.__MOCK_AUTH_UID = 'uid-user';")
+    pp.add_init_script("if (!sessionStorage.getItem('__restart_seeded_local')) { sessionStorage.setItem('__restart_seeded_local', '1'); try { localStorage.setItem('clicker_save_v1_uid-user', JSON.stringify({ state: " + json.dumps(sv_before) + ", backup: null, at: Date.now() })); } catch (e) {} }")
+    pp.on("console", lambda m: perrs.append("console.error: " + m.text) if m.type == "error" else None)
+    pp.on("pageerror", lambda ex: perrs.append("pageerror: " + str(ex)))
+    pp.on("dialog", lambda d: d.accept())
+    pp.goto(base + "/index.html")
+    pp.wait_for_selector("#gameView:not(.hidden)", timeout=10000)
+    ok_fresh = wait_until(lambda: pp.evaluate("(() => { const s = window.Clicker && Clicker.state; return !!s && Number(s.score) === 0 && Number(s.lifetimeScore) === 0 && Object.keys(s.owned || {}).length === 0 && Object.keys(s.customOwned || {}).length === 0; })()"), 10, 0.3)
+    C.check("restarted player's game drops its stale local save and starts completely fresh (score 0, no items)", ok_fresh,
+            pp.evaluate("window.Clicker ? JSON.stringify({score: Clicker.state.score, owned: Clicker.state.owned, life: Clicker.state.lifetimeScore}) : 'no state'"))
+    C.check("restart directive is marked consumed:true after the reload (no reload loop)",
+            wait_until(lambda: (mock_get(pp, "userDirectives/uid-user") or {}).get("consumed") is True, 6))
+    C.check("hard-deleted VIP Gift is gone from the player's Special shop; restored Star Pup is still on sale",
+            wait_until(lambda: "Star Pup" in pp.inner_text("#customList"), 8) and "VIP Gift" not in pp.inner_text("#customList"))
+    C.check("player side raised 0 console/page errors", len(perrs) == 0, perrs[:3])
+    pctx.close()
+
+
 def _ensure_browser_libs():
     """The workspace ships the Chromium system libs under scratch/pwdeps — add them to LD_LIBRARY_PATH."""
     for cand in ("/workspace/scratch/pwdeps/root/usr/lib/x86_64-linux-gnu", os.path.join(WORKSPACE, "work", "bootstrap", "libs", "usr", "lib", "x86_64-linux-gnu")):
@@ -3501,7 +3668,8 @@ def main():
                          ("cps-test", lambda: scenario_cps_test(browser, base)),
                          ("wave2-game", lambda: scenario_wave2_game(browser, base, shots)),
                          ("wave2-ux", lambda: scenario_wave2_ux(browser, base, shots)),
-                         ("wave2-admin", lambda: scenario_wave2_admin(browser, base, shots))]:
+                         ("wave2-admin", lambda: scenario_wave2_admin(browser, base, shots)),
+                         ("rawback-harddel", lambda: scenario_rawback_harddel(browser, base, shots))]:
             if only and name not in only:
                 continue
             try:
