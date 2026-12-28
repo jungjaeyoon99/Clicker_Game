@@ -760,6 +760,225 @@ def scenario_mobile(browser, base, shots):
     ctx.close()
 
 
+def scenario_mobile_mode(browser, base, shots):
+    """Mobile-optimized UI mode (css/mobile.css + #btnUiMode + 5-tab #mobileNav).
+    Verifies: auto mode at 390×844 / 375×667 / 768×1024 (body.ui-mobile) and 1280×800 (body.ui-desktop, unchanged),
+    no horizontal overflow, 44px+ tap targets, bottom nav, above-the-fold spacebar, bottom-sheet modals,
+    Desktop↔Mobile toggle + localStorage persistence + Data-settings selector, and /admin/ at 390×844."""
+    C.set_group("mobile-mode")
+    MEAS = """() => {
+      const q = (s) => document.querySelector(s);
+      const R = (e) => { const r = e.getBoundingClientRect(); return { t: r.top, b: r.bottom, l: r.left, r: r.right, w: r.width, h: r.height }; };
+      const nav = q('#mobileNav'), navR = nav ? R(nav) : null;
+      const sp = q('#spacebar'), spR = sp ? R(sp) : null;
+      const tb = q('#topbar'), tbR = tb ? R(tb) : null;
+      const main = q('main');
+      return {
+        cls: document.body.className, ls: localStorage.getItem('clicker_ui_mode'),
+        eff: window.Clicker ? Clicker.uiModeEffective() : null,
+        vw: window.innerWidth, vh: window.innerHeight, sw: document.documentElement.scrollWidth,
+        nav: navR, navDisp: nav ? getComputedStyle(nav).display : null,
+        navBtns: nav ? Array.from(nav.querySelectorAll('button')).map(b => ({ id: b.id, h: Math.round(R(b).h), active: b.classList.contains('active') })) : [],
+        sp: spR ? { t: Math.round(spR.t), b: Math.round(spR.b), h: Math.round(spR.h) } : null,
+        tbH: tbR ? Math.round(tbR.h) : null,
+        mainW: main ? Math.round(R(main).w) : null,
+        statsCols: getComputedStyle(q('#statsRow')).gridTemplateColumns.split(' ').length,
+        statsB: Math.round(R(q('#statsRow')).b),
+        btnUi: q('#btnUiMode') ? { text: q('#btnUiMode').textContent, title: q('#btnUiMode').title, h: Math.round(R(q('#btnUiMode')).h), w: Math.round(R(q('#btnUiMode')).w), visible: !!q('#btnUiMode').offsetParent } : null,
+        cards: Array.from(document.querySelectorAll('#shopList .shopCard')).filter(e => e.offsetParent).map(c => Math.round(R(c).l)),
+        buyH: Array.from(document.querySelectorAll('#shopList .buyBtn')).filter(e => e.offsetParent).map(e => Math.round(R(e).h)),
+        searchH: q('#shopSearch') && q('#shopSearch').offsetParent ? Math.round(R(q('#shopSearch')).h) : null,
+        eraH: Array.from(document.querySelectorAll('.eraPill')).filter(e => e.offsetParent).map(e => Math.round(R(e).h)),
+        shopTop: q('#shopSection') ? Math.round(R(q('#shopSection')).t) : null,
+        starTop: q('#stardustSection') && q('#stardustSection').offsetParent ? Math.round(R(q('#stardustSection')).t) : null,
+        toast: q('#toastRoot') ? q('#toastRoot').textContent : ''
+      };
+    }"""
+
+    def clear_toasts(pg):
+        try:
+            pg.evaluate("(() => { const r = document.getElementById('toastRoot'); if (r) r.innerHTML = ''; })()")
+        except Exception:
+            pass
+
+    # ── (1) 390×844 — auto → Mobile Mode ──────────────────────────────────────
+    ctx, _ = make_context(browser, build_seed(), base, viewport={"width": 390, "height": 844})
+    errs = []
+    page = new_page(ctx, "uid-user", errs, base + "/index.html")
+    page.wait_for_selector("#gameView:not(.hidden)", timeout=10000)
+    page.wait_for_timeout(650)
+    m = page.evaluate(MEAS)
+    C.check("390: auto mode picks body.ui-mobile (no ui-desktop)", "ui-mobile" in m["cls"] and "ui-desktop" not in m["cls"], m["cls"])
+    C.check("390: localStorage clicker_ui_mode defaults to 'auto'", m["ls"] == "auto", m["ls"])
+    C.check("390: fixed bottom nav visible with 5 tabs (Play/Shop/Stardust/Hub/Data)", m["navDisp"] == "flex" and [b["id"] for b in m["navBtns"]] == ["mobPlay", "mobShop", "mobStardust", "mobHub", "mobData"], m["navBtns"])
+    C.check("390: bottom nav buttons are 44px+ tall", len(m["navBtns"]) == 5 and min(b["h"] for b in m["navBtns"]) >= 44, m["navBtns"])
+    C.check("390: Play tab starts active (pill highlight)", m["navBtns"] and m["navBtns"][0]["active"] is True, m["navBtns"])
+    C.check("390: no horizontal overflow", m["sw"] <= 392, m["sw"])
+    C.check("390: giant spacebar above the fold (>=120px tall, bottom above bottom nav)", m["sp"] and m["sp"]["h"] >= 120 and m["sp"]["b"] <= (m["nav"]["t"] + 1), [m["sp"], m["nav"]])
+    C.check("390: score header sits above the spacebar", m["statsB"] <= m["sp"]["t"] + 1, [m["statsB"], m["sp"]])
+    C.check("390: #btnUiMode toggle visible in the top bar (40px+ target)", m["btnUi"]["visible"] and m["btnUi"]["h"] >= 40 and "Desktop" in m["btnUi"]["title"], m["btnUi"])
+    clear_toasts(page)
+    page.screenshot(path=os.path.join(DOWNLOADS, "clicker-site-mobile-play.png"))
+    shots.append(os.path.join(DOWNLOADS, "clicker-site-mobile-play.png"))
+    b0 = page.evaluate("Clicker.state.totalManualClicks")
+    page.click("#spacebar")
+    page.wait_for_timeout(180)
+    C.check("390: tapping the giant spacebar scores a click", page.evaluate("Clicker.state.totalManualClicks") == b0 + 1)
+
+    # Shop tab → scrolls to shop, active pill moves, single-column 44px+ cards
+    page.click("#mobShop")
+    page.wait_for_timeout(850)
+    m = page.evaluate(MEAS)
+    C.check("390: Shop tab activates its pill and scrolls the shop under the sticky top bar", [b["active"] for b in m["navBtns"]] == [False, True, False, False, False] and m["shopTop"] is not None and 40 <= m["shopTop"] <= 200, [m["navBtns"], m["shopTop"]])
+    C.check("390: shop cards are single-column (all share the same left edge)", len(m["cards"]) >= 3 and len(set(m["cards"])) == 1, m["cards"])
+    C.check("390: shop Buy buttons are 44px+ tall", len(m["buyH"]) > 0 and min(m["buyH"]) >= 44, m["buyH"])
+    C.check("390: shop search / era pills are 44px+ tall", m["searchH"] is not None and m["searchH"] >= 44 and len(m["eraH"]) > 0 and min(m["eraH"]) >= 44, [m["searchH"], m["eraH"][:3]])
+    C.check("390: no horizontal overflow in Shop", m["sw"] <= 392, m["sw"])
+    clear_toasts(page)
+    page.screenshot(path=os.path.join(DOWNLOADS, "clicker-site-mobile-shop.png"))
+    shots.append(os.path.join(DOWNLOADS, "clicker-site-mobile-shop.png"))
+
+    # Data tab → bottom-sheet modal with the UI-mode selector
+    page.click("#mobData")
+    page.wait_for_timeout(450)
+    dm = page.evaluate("""() => { const c = document.querySelector('#modalOverlay .modalCard'); const r = c.getBoundingClientRect(); const mb = document.getElementById('modalBody'); const sel = document.getElementById('selUiMode'); const cl = document.getElementById('modalClose').getBoundingClientRect(); return { open: !document.getElementById('modalOverlay').classList.contains('hidden'), bottom: Math.round(r.bottom), vh: window.innerHeight, w: Math.round(r.width), sw: document.documentElement.scrollWidth, bodyOverflow: mb.scrollWidth - mb.clientWidth, sel: sel ? sel.value : null, closeH: Math.round(cl.height), title: document.getElementById('modalTitle').textContent }; }""")
+    C.check("390: Data tab opens the Data modal as a bottom sheet (flush to the bottom, full width)", dm["open"] and abs(dm["bottom"] - dm["vh"]) <= 2 and dm["w"] == 390, dm)
+    C.check("390: Data settings include the UI-mode selector (auto/mobile/desktop)", dm["sel"] == "auto" and page.locator("#selUiMode option").count() == 3, dm)
+    C.check("390: bottom-sheet modal has no horizontal overflow; close button is 44px", dm["bodyOverflow"] <= 1 and dm["sw"] <= 392 and dm["closeH"] >= 44, dm)
+    page.select_option("#selUiMode", "desktop")
+    page.wait_for_timeout(250)
+    sd = page.evaluate("({cls: document.body.className, ls: localStorage.getItem('clicker_ui_mode'), eff: Clicker.uiModeEffective()})")
+    C.check("390: Data selector 'desktop' switches to body.ui-desktop and saves clicker_ui_mode=desktop", "ui-desktop" in sd["cls"] and "ui-mobile" not in sd["cls"] and sd["ls"] == "desktop" and sd["eff"] == "desktop", sd)
+    page.select_option("#selUiMode", "auto")
+    page.wait_for_timeout(250)
+    sa = page.evaluate("({cls: document.body.className, ls: localStorage.getItem('clicker_ui_mode'), eff: Clicker.uiModeEffective()})")
+    C.check("390: Data selector 'auto' returns to Mobile Mode on a narrow screen", "ui-mobile" in sa["cls"] and sa["ls"] == "auto" and sa["eff"] == "mobile", sa)
+    page.click("#modalClose")
+    page.wait_for_timeout(250)
+
+    # Hub tab → Wave 2 Hub bottom sheet
+    page.click("#mobHub")
+    page.wait_for_timeout(450)
+    hub = page.evaluate("""() => { const b = document.querySelector('#w2HubBody .w2HubTabs button'); const mb = document.getElementById('modalBody'); return { hasHub: !!document.getElementById('w2HubBody'), title: document.getElementById('modalTitle').textContent, tabH: b ? Math.round(b.getBoundingClientRect().height) : 0, overflow: mb.scrollWidth - mb.clientWidth, sw: document.documentElement.scrollWidth }; }""")
+    C.check("390: Hub tab opens the Wave 2 Hub (44px tabs, no overflow)", hub["hasHub"] and "Wave 2" in hub["title"] and hub["tabH"] >= 44 and hub["overflow"] <= 1 and hub["sw"] <= 392, hub)
+    page.click("#modalClose")
+    page.wait_for_timeout(250)
+
+    # Stardust tab: locked → toast; unlocked → scrolls to the Stardust shop + active pill
+    page.evaluate("document.getElementById('toastRoot').innerHTML = ''")
+    page.click("#mobStardust")
+    page.wait_for_timeout(300)
+    st_locked = page.evaluate("({toast: document.getElementById('toastRoot').textContent, unlocked: !document.getElementById('stardustSection').classList.contains('hidden')})")
+    C.check("390: Stardust tab on a locked save explains the unlock requirement instead of breaking", ("🔒" in st_locked["toast"]) and st_locked["unlocked"] is False, st_locked)
+    page.evaluate("(() => { Clicker.state.lifetimeScore = 1e22; Clicker.refresh(); })()")
+    page.wait_for_timeout(300)
+    page.click("#mobStardust")
+    page.wait_for_timeout(850)
+    m = page.evaluate(MEAS)
+    C.check("390: Stardust tab scrolls to the unlocked Stardust shop and activates its pill", m["starTop"] is not None and 0 <= m["starTop"] <= 220 and m["navBtns"][2]["active"] is True, [m["starTop"], m["navBtns"]])
+    C.check("390: no horizontal overflow in Stardust shop", m["sw"] <= 392, m["sw"])
+    clear_toasts(page)
+
+    # Top-bar Desktop↔Mobile toggle + persistence across reload
+    page.click("#btnUiMode")
+    page.wait_for_timeout(280)
+    tg = page.evaluate("({cls: document.body.className, ls: localStorage.getItem('clicker_ui_mode'), text: document.getElementById('btnUiMode').textContent, title: document.getElementById('btnUiMode').title, sw: document.documentElement.scrollWidth})")
+    C.check("390: #btnUiMode switches to Desktop Mode (body.ui-desktop, saved 'desktop', label 📱)", "ui-desktop" in tg["cls"] and tg["ls"] == "desktop" and tg["text"] == "📱" and "Mobile" in tg["title"], tg)
+    C.check("390: Desktop Mode on a phone still has no horizontal overflow", tg["sw"] <= 392, tg["sw"])
+    page.reload()
+    page.wait_for_selector("#gameView:not(.hidden)", timeout=10000)
+    page.wait_for_timeout(600)
+    rl = page.evaluate("({cls: document.body.className, ls: localStorage.getItem('clicker_ui_mode'), eff: Clicker.uiModeEffective()})")
+    C.check("390: Desktop Mode choice persists after reload (clicker_ui_mode=desktop)", "ui-desktop" in rl["cls"] and "ui-mobile" not in rl["cls"] and rl["ls"] == "desktop" and rl["eff"] == "desktop", rl)
+    page.click("#btnUiMode")
+    page.wait_for_timeout(280)
+    tm = page.evaluate("({cls: document.body.className, ls: localStorage.getItem('clicker_ui_mode'), text: document.getElementById('btnUiMode').textContent, nav: getComputedStyle(document.getElementById('mobileNav')).display})")
+    C.check("390: #btnUiMode switches back to Mobile Mode (body.ui-mobile, saved 'mobile', label 🖥️)", "ui-mobile" in tm["cls"] and tm["ls"] == "mobile" and tm["text"] == "🖥️" and tm["nav"] == "flex", tm)
+    no_denied(page, "mobile-mode 390")
+    no_errors(errs, "mobile-mode 390")
+    ctx.close()
+
+    # ── (2) 375×667 — small phone, auto → Mobile Mode ──────────────────────────
+    C.set_group("mobile-mode-small")
+    ctx, _ = make_context(browser, build_seed(), base, viewport={"width": 375, "height": 667})
+    errs = []
+    page = new_page(ctx, "uid-user", errs, base + "/index.html")
+    page.wait_for_selector("#gameView:not(.hidden)", timeout=10000)
+    page.wait_for_timeout(600)
+    m = page.evaluate(MEAS)
+    C.check("375×667: auto → body.ui-mobile, no horizontal overflow", "ui-mobile" in m["cls"] and m["sw"] <= 377, [m["cls"], m["sw"]])
+    C.check("375×667: spacebar fully above the bottom nav", m["sp"] and m["sp"]["h"] >= 120 and m["sp"]["b"] <= m["nav"]["t"] + 1, [m["sp"], m["nav"]])
+    C.check("375×667: bottom nav 5 tabs all 44px+", len(m["navBtns"]) == 5 and min(b["h"] for b in m["navBtns"]) >= 44, m["navBtns"])
+    no_errors(errs, "mobile-mode 375")
+    ctx.close()
+
+    # ── (3) 768×1024 — tablet, auto → Mobile Mode (≤768 boundary) ───────────────
+    C.set_group("mobile-mode-tablet")
+    ctx, _ = make_context(browser, build_seed(), base, viewport={"width": 768, "height": 1024})
+    errs = []
+    page = new_page(ctx, "uid-user", errs, base + "/index.html")
+    page.wait_for_selector("#gameView:not(.hidden)", timeout=10000)
+    page.wait_for_timeout(600)
+    m = page.evaluate(MEAS)
+    C.check("768×1024: auto → body.ui-mobile at the 768px boundary", "ui-mobile" in m["cls"] and m["eff"] == "mobile", [m["cls"], m["eff"]])
+    C.check("768×1024: no horizontal overflow", m["sw"] <= 770, m["sw"])
+    C.check("768×1024: app column centred (main ≤ 560px)", m["mainW"] is not None and m["mainW"] <= 560, m["mainW"])
+    C.check("768×1024: bottom nav 5 tabs 44px+ and spacebar above the fold", m["navDisp"] == "flex" and len(m["navBtns"]) == 5 and min(b["h"] for b in m["navBtns"]) >= 44 and m["sp"]["b"] <= m["nav"]["t"] + 1, [m["navBtns"], m["sp"]])
+    C.check("768×1024: #btnUiMode toggle visible (title → Desktop)", m["btnUi"]["visible"] and "Desktop" in m["btnUi"]["title"], m["btnUi"])
+    no_errors(errs, "mobile-mode 768")
+    ctx.close()
+
+    # ── (4) 1280×800 — desktop, auto → Desktop Mode unchanged + toggle ──────────
+    C.set_group("mobile-mode-desktop")
+    ctx, _ = make_context(browser, build_seed(), base, viewport={"width": 1280, "height": 800})
+    errs = []
+    page = new_page(ctx, "uid-user", errs, base + "/index.html")
+    page.wait_for_selector("#gameView:not(.hidden)", timeout=10000)
+    page.wait_for_timeout(650)
+    m = page.evaluate(MEAS)
+    C.check("1280×800: auto → body.ui-desktop (Mobile Mode CSS inactive)", "ui-desktop" in m["cls"] and "ui-mobile" not in m["cls"] and m["eff"] == "desktop", m["cls"])
+    C.check("1280×800: bottom nav hidden — classic desktop layout (5-column stats grid, spacebar 98px)", m["navDisp"] == "none" and m["statsCols"] == 5 and 90 <= m["sp"]["h"] <= 110, [m["navDisp"], m["statsCols"], m["sp"]])
+    C.check("1280×800: no horizontal overflow", m["sw"] <= 1282, m["sw"])
+    C.check("1280×800: #btnUiMode toggle visible (title → Mobile)", m["btnUi"]["visible"] and "Mobile" in m["btnUi"]["title"], m["btnUi"])
+    clear_toasts(page)
+    page.screenshot(path=os.path.join(DOWNLOADS, "clicker-site-desktop-unchanged.png"))
+    shots.append(os.path.join(DOWNLOADS, "clicker-site-desktop-unchanged.png"))
+    page.click("#btnUiMode")
+    page.wait_for_timeout(350)
+    m = page.evaluate(MEAS)
+    C.check("1280×800: #btnUiMode → Mobile Mode on desktop (body.ui-mobile, saved 'mobile', nav shown, centred ≤560px)", "ui-mobile" in m["cls"] and m["ls"] == "mobile" and m["navDisp"] == "flex" and m["mainW"] <= 560 and m["sp"]["h"] >= 120, [m["cls"], m["ls"], m["navDisp"], m["mainW"], m["sp"]])
+    C.check("1280×800: Mobile Mode on desktop has no horizontal overflow", m["sw"] <= 1282, m["sw"])
+    page.click("#btnUiMode")
+    page.wait_for_timeout(300)
+    m = page.evaluate(MEAS)
+    C.check("1280×800: #btnUiMode toggles back to Desktop Mode ('desktop')", "ui-desktop" in m["cls"] and m["ls"] == "desktop" and m["navDisp"] == "none", [m["cls"], m["ls"], m["navDisp"]])
+    # Data settings selector → back to auto (wide screen = desktop again)
+    page.click("#btnData"); page.wait_for_timeout(350)
+    page.select_option("#selUiMode", "auto"); page.wait_for_timeout(250)
+    au = page.evaluate("({cls: document.body.className, ls: localStorage.getItem('clicker_ui_mode'), eff: Clicker.uiModeEffective()})")
+    C.check("1280×800: Data selector 'auto' restores auto (desktop on a wide screen)", "ui-desktop" in au["cls"] and au["ls"] == "auto" and au["eff"] == "desktop", au)
+    page.click("#modalClose"); page.wait_for_timeout(200)
+    # KO mode localises the toggle label
+    page.evaluate("Clicker.setSetting('i18n', 'ko')"); page.wait_for_timeout(300)
+    kot = page.evaluate("document.getElementById('btnUiMode').title")
+    C.check("1280×800: toggle label follows Korean mode (모바일 모드로 전환)", "모바일" in kot, kot)
+    page.evaluate("Clicker.setSetting('i18n', 'en')"); page.wait_for_timeout(250)
+    no_errors(errs, "mobile-mode 1280")
+    ctx.close()
+
+    # ── (5) /admin/ at 390×844 stays clean ────────────────────────────────────
+    C.set_group("mobile-mode-admin")
+    ctx, _ = make_context(browser, build_seed(), base, viewport={"width": 390, "height": 844})
+    errs = []
+    page = new_page(ctx, "uid-admin", errs, base + "/admin/index.html")
+    ok_admin = wait_until(lambda: page.evaluate("!!document.querySelector('#adminApp') && !document.querySelector('#adminApp').classList.contains('hidden')"), 10, 0.25)
+    C.check("admin 390×844: console loads (#adminApp visible)", ok_admin)
+    am = page.evaluate("({sw: document.documentElement.scrollWidth, vw: window.innerWidth, body: document.body.className})")
+    C.check("admin 390×844: no horizontal overflow and Mobile Mode CSS never leaks into /admin/", am["sw"] <= 392 and "ui-mobile" not in am["body"], am)
+    no_errors(errs, "mobile-mode admin 390")
+    ctx.close()
+
+
 def scenario_leaderboard(browser, base):
     """Leaderboard end-to-end: sync → entry → ranked in modal; admin hidden/DQ/flagged, freeze,
     zero lifetime score, group filter, polling mode and write PERMISSION_DENIED diagnostics."""
@@ -3652,6 +3871,7 @@ def main():
                          ("gate", lambda: scenario_pending_and_banned(browser, base)),
                          ("user", lambda: scenario_user(browser, base, shots)),
                          ("mobile", lambda: scenario_mobile(browser, base, shots)),
+                         ("mobile-mode", lambda: scenario_mobile_mode(browser, base, shots)),
                          ("leaderboard", lambda: scenario_leaderboard(browser, base)),
                          ("bulk2", lambda: scenario_bulk2(browser, base)),
                          ("admin", lambda: scenario_admin(browser, base, shots)),

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>SPACEBAR CLICKER ⚡ Clicker_Game</title>
 <meta name="description" content="Spacebar Clicker — the biggest clicker game. Hit Space, build an empire from Stone Age to Deep Sea, open the Stardust Universe, and collect admin-made special items.">
 <!-- #190 strict CSP (Firebase Auth/RTDB + Google Pages compatible; no third-party scripts) -->
@@ -19,6 +19,7 @@
 <meta name="twitter:description" content="Hit Space. Build from Stone Age to Deep Sea. Score 100M in one hour!">
 <link rel="stylesheet" href="css/styles.css">
 <link rel="stylesheet" href="css/wave2.css">
+<link rel="stylesheet" href="css/mobile.css">
 <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
 <link rel="apple-touch-icon" href="assets/favicon.svg">
 <link rel="manifest" href="manifest.webmanifest">
@@ -48,6 +49,7 @@
       <button id="btnHelp" class="btn-ghost" title="Hotkeys (?)">❓</button>
       <button id="btnLang" class="btn-ghost" title="Language / 언어">한국어</button>
       <button id="btnLowPower" class="btn-ghost" title="Low-power / Chromebook mode">🔋</button>
+      <button id="btnUiMode" class="btn-ghost" title="Switch to Mobile mode" aria-label="Switch to Mobile mode" aria-pressed="false">📱</button>
       <span id="userChip" class="userChip hidden"></span>
       <a id="btnAdmin" class="btn btn-admin hidden" href="admin/">🛡️ <span data-i18n="admin">Admin Panel</span></a>
       <button id="btnSignOut" class="btn-ghost hidden"><span data-i18n="signOut">Sign out</span></button>
@@ -260,12 +262,13 @@
   </footer>
 </div>
 
-<!-- mobile bottom navigation (#446) -->
+<!-- mobile bottom navigation (#446 · 5-tab bar for the Mobile-optimized mode) -->
 <nav id="mobileNav" class="mobileNav" aria-label="Quick navigation">
-  <button type="button" id="mobPlay">⌨️<span>Play</span></button>
+  <button type="button" id="mobPlay" class="active" aria-current="page">⌨️<span>Play</span></button>
   <button type="button" id="mobShop">🛒<span>Shop</span></button>
-  <button type="button" id="mobTasks">📜<span>Tasks</span></button>
-  <button type="button" id="mobMore">✨<span>More</span></button>
+  <button type="button" id="mobStardust">✨<span>Stardust</span></button>
+  <button type="button" id="mobHub">🌊<span>Hub</span></button>
+  <button type="button" id="mobData">🛡️<span>Data</span></button>
 </nav>
 
 <!-- admin-only floating quick-action button (#498) -->

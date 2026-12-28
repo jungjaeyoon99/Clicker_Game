@@ -94,6 +94,7 @@
     $('btnLang').textContent = lang() === 'ko' ? 'English' : '한국어';
     document.documentElement.lang = lang();
     syncAuthModeTexts();
+    if (G.booted) labelUiModeButton();
     var st = $('syncStatus'); if (st && !G.lastSyncText) st.textContent = t('notSynced');
   }
 
@@ -362,8 +363,77 @@
   }
   function authMsg(msg, ok) { var el = $('authMsg'); el.textContent = msg || ''; el.classList.toggle('hidden', !msg); el.classList.toggle('ok', !!ok); }
 
+  /* ══════════════════════════════════════════════════════════════════════
+     UI MODE — Desktop / Mobile-optimized layout (css/mobile.css)
+     Saved in localStorage 'clicker_ui_mode' = 'auto' | 'mobile' | 'desktop'.
+     auto → mobile on narrow screens (≤ 768px), desktop otherwise.
+     ══════════════════════════════════════════════════════════════════════ */
+  var UI_MODE_KEY = 'clicker_ui_mode', UI_MODE_MQ = '(max-width: 768px)';
+  function storedUiMode() {
+    try { var v = localStorage.getItem(UI_MODE_KEY); return (v === 'mobile' || v === 'desktop' || v === 'auto') ? v : 'auto'; } catch (e) { return 'auto'; }
+  }
+  function isNarrowViewport() {
+    try { return !!(window.matchMedia && window.matchMedia(UI_MODE_MQ).matches); } catch (e) { return (window.innerWidth || 0) <= 768; }
+  }
+  function uiModePref() { return G.uiMode || storedUiMode(); }
+  function effectiveUiMode(mode) {
+    mode = mode || uiModePref();
+    if (mode === 'mobile' || mode === 'desktop') return mode;
+    return isNarrowViewport() ? 'mobile' : 'desktop';
+  }
+  function labelUiModeButton() {
+    var btn = $('btnUiMode'); if (!btn) return;
+    var eff = effectiveUiMode();
+    btn.textContent = eff === 'mobile' ? '🖥️' : '📱';
+    btn.title = eff === 'mobile' ? tr('Switch to Desktop mode', '데스크톱 모드로 전환') : tr('Switch to Mobile mode', '모바일 모드로 전환');
+    btn.setAttribute('aria-label', btn.title);
+    btn.setAttribute('data-ui-mode', eff);
+    btn.setAttribute('aria-pressed', eff === 'mobile' ? 'true' : 'false');
+  }
+  function applyUiMode(mode, silent) {
+    if (mode !== 'mobile' && mode !== 'desktop' && mode !== 'auto') mode = 'auto';
+    G.uiMode = mode;
+    try { localStorage.setItem(UI_MODE_KEY, mode); } catch (e) { }
+    var eff = effectiveUiMode(mode);
+    G.uiModeEff = eff;
+    document.body.classList.toggle('ui-mobile', eff === 'mobile');
+    document.body.classList.toggle('ui-desktop', eff === 'desktop');
+    document.body.setAttribute('data-ui-mode', eff);
+    document.body.setAttribute('data-ui-pref', mode);
+    labelUiModeButton();
+    var sel = $('selUiMode'); if (sel) sel.value = mode;
+    if (!silent) toast(eff === 'mobile' ? '📱 ' + tr('Mobile mode', '모바일 모드') : '🖥️ ' + tr('Desktop mode', '데스크톱 모드'));
+    if (eff !== 'mobile') syncMobNavActive();
+    return eff;
+  }
+  function toggleUiMode() { return applyUiMode(effectiveUiMode() === 'mobile' ? 'desktop' : 'mobile'); }
+  function setMobTab(id) {
+    var nav = $('mobileNav'); if (!nav) return;
+    Array.prototype.forEach.call(nav.querySelectorAll('button'), function (b) {
+      var on = b.id === id; b.classList.toggle('active', on);
+      if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    });
+  }
+  function syncMobNavActive() {
+    if (!G.state || G.modal) return;
+    var gv = $('gameView'); if (!gv || gv.classList.contains('hidden')) return;
+    var vh = window.innerHeight || 0, tab = 'mobPlay';
+    var sd = $('stardustSection'), sh = $('shopSection');
+    if (sd && !sd.classList.contains('hidden')) { try { if (sd.getBoundingClientRect().top < vh * 0.5) tab = 'mobStardust'; } catch (e0) { } }
+    if (tab === 'mobPlay' && sh) { try { if (sh.getBoundingClientRect().top < vh * 0.45) tab = 'mobShop'; } catch (e1) { } }
+    setMobTab(tab);
+  }
+
   function boot() {
     if (G.booted) return; G.booted = true;
+    applyUiMode(storedUiMode(), true);
+    try {
+      var uiMq = window.matchMedia && window.matchMedia(UI_MODE_MQ);
+      if (uiMq) {
+        var uiMqHandler = function () { if ((G.uiMode || 'auto') === 'auto') applyUiMode('auto', true); };
+        if (uiMq.addEventListener) uiMq.addEventListener('change', uiMqHandler); else if (uiMq.addListener) uiMq.addListener(uiMqHandler);
+      }
+    } catch (eUi) { }
     try { var al = localStorage.getItem('clicker_lang_v1'); if (al === 'ko' || al === 'en') G.authLang = al; } catch (e) {}
     // #456 respect prefers-color-scheme for first-time visitors
     try { if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) document.body.classList.add('prefers-dark'); } catch (e0) {}
@@ -2680,7 +2750,7 @@
     $('modalOverlay').classList.remove('hidden');
     if (id === 'data') renderModalBody();
   }
-  function closeModal() { G.modal = null; $('modalOverlay').classList.add('hidden'); $('modalBody').innerHTML = ''; }
+  function closeModal() { G.modal = null; $('modalOverlay').classList.add('hidden'); $('modalBody').innerHTML = ''; syncMobNavActive(); }
   function refreshModalDynamic() {
     if (!G.modal) return;
     if (G.modal === 'data') renderDataDynamicBits();
@@ -3022,6 +3092,11 @@
         '<label class="chk">' + tr('Fanfare', '팡파레') + ' <input type="range" id="rngVolFanfare" min="0" max="1" step="0.05" value="' + (st.volFanfare === undefined ? 0.8 : st.volFanfare) + '"></label>' +
         '<button type="button" class="btn small" id="btnMute1h">' + (st.muteUntil && st.muteUntil > nowMs() ? tr('🔇 Muted (' + Big.fmtClock(st.muteUntil - nowMs()) + ') — unmute', '🔇 음소거 (' + Big.fmtClock(st.muteUntil - nowMs()) + ') — 해제') : tr('🔇 Mute 1 hour', '🔇 1시간 음소거')) + '</button></div>' +
       '<div class="statTile"><div class="k">' + t('lang') + '</div><select id="selLang"><option value="en"' + (lang() === 'en' ? ' selected' : '') + '>' + t('langEn') + '</option><option value="ko"' + (lang() === 'ko' ? ' selected' : '') + '>' + t('langKo') + '</option></select></div>' +
+      '<div class="statTile"><div class="k">' + tr('UI mode', '화면 모드') + '</div><select id="selUiMode">' +
+        '<option value="auto"' + (uiModePref() === 'auto' ? ' selected' : '') + '>' + tr('Auto (by screen width)', '자동 (화면 너비)') + '</option>' +
+        '<option value="mobile"' + (uiModePref() === 'mobile' ? ' selected' : '') + '>' + tr('Mobile optimized', '모바일 최적화') + '</option>' +
+        '<option value="desktop"' + (uiModePref() === 'desktop' ? ' selected' : '') + '>' + tr('Desktop', '데스크톱') + '</option>' +
+        '</select><div class="muted" style="font-size:11.5px;margin-top:4px">' + tr('Mobile adds a bottom nav and big touch controls.', '모바일은 하단 내비게이션과 큰 터치 버튼을 씁니다.') + '</div></div>' +
       '<div class="statTile"><div class="k">' + t('keybindSetting') + '</div><input type="text" id="inputKeybind" value="' + esc(st.keybind) + '" maxlength="20">' +
         '<div class="muted" style="font-size:11.5px">' + tr('Space / letter keys work. Enter, Esc and Tab are reserved.', 'Space 또는 문자 키를 쓰세요. Enter, Esc, Tab은 사용할 수 없습니다.') + '</div></div>' +
       '<div class="statTile"><div class="k">' + t('effectsSetting') + '</div><label class="chk"><input type="checkbox" id="chkParticles"' + (st.particles ? ' checked' : '') + '> ' + t('particlesLabel') + '</label><label class="chk"><input type="checkbox" id="chkHaptics"' + (st.haptics ? ' checked' : '') + '> ' + t('hapticsLabel') + '</label>' +
@@ -3098,6 +3173,7 @@
     g('rngVolFanfare', 'change', function (e) { setSetting('volFanfare', e.target.value); });
     g('btnMute1h', 'click', function () { setSetting('mute1h', !(G.state.settings.muteUntil && G.state.settings.muteUntil > nowMs())); });
     g('selLang', 'change', function (e) { setSetting('i18n', e.target.value); });
+    g('selUiMode', 'change', function (e) { applyUiMode(e.target.value); });
     g('inputKeybind', 'change', function (e) { setSetting('keybind', e.target.value); });
     g('chkParticles', 'change', function (e) { setSetting('particles', e.target.checked); });
     g('chkHaptics', 'change', function (e) { setSetting('haptics', e.target.checked); });
@@ -3987,13 +4063,39 @@
       setSetting('i18n', lang() === 'ko' ? 'en' : 'ko'); if (G.modal) renderModalBody();
     });
     $('btnLowPower').addEventListener('click', function () { applyLowPower(!G.state.settings.lowPower); });
+    var btnUiModeEl = $('btnUiMode'); if (btnUiModeEl) btnUiModeEl.addEventListener('click', function () { toggleUiMode(); });
     var btnHelp = $('btnHelp'); if (btnHelp) btnHelp.addEventListener('click', function () { openModal('hotkeys', '⌨️ ' + tr('Hotkeys & Guide', '단축키 · 가이드')); renderHotkeysModal(); });
     var bootRetry = $('bootRetry'); if (bootRetry) bootRetry.addEventListener('click', function () { location.reload(); });
-    // #446 mobile bottom nav
-    var mobPlay = $('mobPlay'); if (mobPlay) mobPlay.addEventListener('click', function () { try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) { window.scrollTo(0, 0); } if (G.state && !G.modal) doClick({}); });
-    var mobShop = $('mobShop'); if (mobShop) mobShop.addEventListener('click', function () { var sh = $('shopSection'); if (sh && sh.scrollIntoView) sh.scrollIntoView({ behavior: 'smooth' }); });
-    var mobTasks = $('mobTasks'); if (mobTasks) mobTasks.addEventListener('click', function () { openModal('tasks', '📜 ' + tr('Tasks & Quests', '과제 · 퀘스트')); renderTasksModal(); });
-    var mobMore = $('mobMore'); if (mobMore) mobMore.addEventListener('click', function () { openModal('more', '✨ ' + tr('More', '더보기')); renderMoreModal(); });
+    // #446 mobile bottom nav — 5 tabs (Play · Shop · Stardust · Hub · Data)
+    function closeModalIfOpen() { if (G.modal) closeModal(); }
+    function scrollToEl(el) { if (el && el.scrollIntoView) { try { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) { el.scrollIntoView(); } } }
+    var mobPlay = $('mobPlay'); if (mobPlay) mobPlay.addEventListener('click', function () {
+      closeModalIfOpen(); setMobTab('mobPlay');
+      try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) { window.scrollTo(0, 0); }
+    });
+    var mobShop = $('mobShop'); if (mobShop) mobShop.addEventListener('click', function () {
+      closeModalIfOpen(); setMobTab('mobShop'); scrollToEl($('shopSection'));
+    });
+    var mobStardust = $('mobStardust'); if (mobStardust) mobStardust.addEventListener('click', function () {
+      closeModalIfOpen(); if (!G.state) return;
+      if (stardustUnlocked()) { setMobTab('mobStardust'); scrollToEl($('stardustSection')); }
+      else switchUniverse('stardust'); // shows the unlock requirement toast
+    });
+    var mobHub = $('mobHub'); if (mobHub) mobHub.addEventListener('click', function () {
+      setMobTab('mobHub');
+      if (window.ClickerW2 && window.ClickerW2.openHub) { window.ClickerW2.openHub(); return; }
+      openModal('more', '✨ ' + tr('More', '더보기')); renderMoreModal();
+    });
+    var mobData = $('mobData'); if (mobData) mobData.addEventListener('click', function () {
+      setMobTab('mobData'); openModal('data', '🛡️ ' + tr('Data & Save Protection', '데이터 · 저장 보호')); renderDataModal();
+    });
+    if ($('mobileNav')) {
+      var mobSpyAt = 0;
+      window.addEventListener('scroll', function () {
+        var tnow = Date.now(); if (tnow - mobSpyAt < 120) return; mobSpyAt = tnow;
+        syncMobNavActive();
+      }, { passive: true });
+    }
 
     // spacebar (with hold-to-tap #303)
     var sb = $('spacebar');
@@ -4205,6 +4307,8 @@
     setResetCode: setResetCode, enterResetCode: enterResetCode, requestForgotReset: requestForgotReset, eraseProgress: eraseProgress, canEraseNow: canEraseNow,
     applyPrestige: applyPrestige, prestigeReady: prestigeReady, applySupernova: applySupernova, supernovaReady: supernovaReady,
     setSetting: setSetting, applyLowPower: applyLowPower, applyTheme: applyTheme,
+    uiMode: function () { return uiModePref(); }, uiModeEffective: effectiveUiMode,
+    setUiMode: applyUiMode, toggleUiMode: toggleUiMode, syncMobNavActive: syncMobNavActive,
     recompute: recompute, refresh: function () { recompute(); renderAll(); },
     spawnGolden: spawnGolden, spawnBoss: spawnBoss, claimableTasks: claimableTasks, submitRunLog: submitRunLog,
     // v1.1 test surface

@@ -1,0 +1,266 @@
+/* ============================================================================
+   Clicker_Game — css/mobile.css  (Mobile-optimized UI mode)
+   ----------------------------------------------------------------------------
+   Loaded after styles.css + wave2.css. EVERY rule is scoped to body.ui-mobile,
+   so Desktop Mode (body.ui-desktop) is untouched by this file.
+
+   How the mode is chosen (js/game.js → applyUiMode):
+     localStorage clicker_ui_mode = 'auto' | 'mobile' | 'desktop'
+       auto    → mobile on narrow screens (≤ 768px), desktop otherwise
+       mobile  → mobile-optimized layout on any screen
+       desktop → classic desktop layout (unchanged)
+
+   The layout reads like a thumb-first mini-app: compact score header,
+   oversized tactile spacebar above the fold, single-column cards with 44px+
+   targets, bottom-sheet modals, and a fixed 5-tab bottom navigation bar
+   (Play · Shop · Stardust · Hub · Data) with safe-area padding.
+   ========================================================================== */
+
+body.ui-mobile {
+  --mob-nav-h: 64px;
+  --mob-max: 560px;
+  padding-bottom: calc(var(--mob-nav-h) + env(safe-area-inset-bottom, 0px) + 14px);
+  overscroll-behavior-y: contain;
+}
+
+/* ── Top bar: compact app header ─────────────────────────────────────────── */
+body.ui-mobile #topbar {
+  padding: calc(7px + env(safe-area-inset-top, 0px)) 12px 7px;
+  gap: 6px;
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
+}
+body.ui-mobile .brand { font-size: 15px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+body.ui-mobile .topActions { gap: 5px; flex-wrap: wrap; }
+body.ui-mobile #topbar .btn-ghost,
+body.ui-mobile #topbar .btn {
+  min-height: 44px; min-width: 44px; padding: 6px 10px; font-size: 13px;
+  justify-content: center; align-items: center;
+}
+body.ui-mobile #btnUiMode { font-size: 16px; }
+body.ui-mobile #userChip { max-width: 104px; font-size: 11px; padding: 5px 8px; }
+body.ui-mobile #btnSignOut { font-size: 12px; }
+@media (max-width: 480px) {
+  body.ui-mobile #btnAdmin span[data-i18n] { display: none; }
+  body.ui-mobile #btnAdmin { padding: 6px 10px; }
+}
+@media (max-width: 420px) {
+  /* keep the language button hidden on small phones (same as the classic layout) */
+  body.ui-mobile #btnLang { display: none; }
+}
+
+/* ── Banners / main column ───────────────────────────────────────────────── */
+body.ui-mobile .banner { margin: 6px 10px 0; padding: 9px 12px; font-size: 12.5px; }
+body.ui-mobile main { max-width: var(--mob-max); margin: 0 auto; padding: 8px 12px 18px; }
+body.ui-mobile #hero, body.ui-mobile #shopSection, body.ui-mobile #customSection, body.ui-mobile #stardustSection,
+body.ui-mobile #toolRow, body.ui-mobile #universeSwitch { scroll-margin-top: 68px; }
+
+/* ── Play view order: score header → hero → everything else ─────────────── */
+body.ui-mobile #gameView { display: flex; flex-direction: column; }
+body.ui-mobile #statsRow { order: 1; }
+body.ui-mobile #hero { order: 2; }
+body.ui-mobile #chipsRow { order: 3; }
+body.ui-mobile #challengeBar { order: 4; }
+body.ui-mobile #metersRow { order: 5; }
+body.ui-mobile #w2Bar { order: 6; }
+body.ui-mobile #universeSwitch { order: 7; }
+body.ui-mobile #toolRow { order: 8; }
+body.ui-mobile #syncBar { order: 9; }
+body.ui-mobile #tipTicker { order: 10; }
+body.ui-mobile #shopSection { order: 11; }
+body.ui-mobile #customSection { order: 12; }
+body.ui-mobile #stardustSection { order: 13; }
+
+/* ── Crisp score header + compact stat tiles ─────────────────────────────── */
+body.ui-mobile #statsRow { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 2px; }
+body.ui-mobile #statsRow .statScore { grid-column: 1 / -1; padding: 9px 14px 8px; border-radius: 18px; }
+body.ui-mobile .statLabel { font-size: 10.5px; letter-spacing: .7px; }
+body.ui-mobile .bigScore { font-size: clamp(34px, 10.5vw, 50px); line-height: 1.03; }
+body.ui-mobile #statsRow .statCard:not(.statScore) { padding: 8px 11px; border-radius: 14px; box-shadow: 0 3px 12px rgba(15, 23, 42, .07); }
+body.ui-mobile #statsRow .statVal { font-size: clamp(16px, 4.6vw, 22px); }
+body.ui-mobile #statsRow .statSub { font-size: 10.5px; margin-top: 1px; }
+
+/* ── Hero: giant tactile spacebar above the fold ─────────────────────────── */
+body.ui-mobile #hero { margin: 6px auto 6px; width: 100%; max-width: var(--mob-max); }
+body.ui-mobile #cpsPills { gap: 6px; margin-bottom: 5px; }
+body.ui-mobile .cpsPill { font-size: 11.5px; padding: 4px 10px; border-radius: 9px; }
+body.ui-mobile #comboWrap { max-width: none; margin: 0 auto 6px; gap: 8px; }
+body.ui-mobile #comboText { min-width: 104px; font-size: 11.5px; }
+body.ui-mobile #skillBar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 5px 0 7px; }
+body.ui-mobile .skillBtn { min-width: 0; min-height: 48px; padding: 5px 4px; border-radius: 14px; }
+body.ui-mobile .skillBtn .skillIco { font-size: 19px; }
+body.ui-mobile .skillBtn .skillName { font-size: 11px; }
+body.ui-mobile #heroInner { width: 100%; }
+body.ui-mobile #spacebar {
+  height: clamp(132px, 23vh, 190px);
+  font-size: clamp(24px, 7vw, 36px);
+  letter-spacing: .26em; text-indent: .26em;
+  border-radius: 22px;
+  box-shadow: 0 9px 0 var(--bar2), 0 18px 30px rgba(0, 0, 0, .2), inset 0 2px 0 rgba(255, 255, 255, .5);
+}
+body.ui-mobile #spacebar:active, body.ui-mobile #spacebar.recoil {
+  transform: translateY(7px) scale(.995);
+  box-shadow: 0 2px 0 var(--bar2), 0 6px 12px rgba(0, 0, 0, .16), inset 0 2px 0 rgba(255, 255, 255, .5);
+}
+body.ui-mobile.sb-compact #spacebar { height: clamp(98px, 16vh, 132px); font-size: 19px; }
+body.ui-mobile.sb-giant #spacebar { height: clamp(170px, 30vh, 250px); font-size: clamp(30px, 9vw, 44px); }
+body.ui-mobile #popupLayer, body.ui-mobile #eventLayer { overflow: hidden; border-radius: 22px; }
+body.ui-mobile .popup { font-size: 18px; }
+body.ui-mobile .popup.crit { font-size: 24px; }
+body.ui-mobile .bossBar { margin-top: 10px; }
+body.ui-mobile .feverBar { margin-top: 8px; }
+
+/* ── Chips, meters, Wave 2 HUD strip ─────────────────────────────────────── */
+body.ui-mobile #chipsRow { padding: 0 2px; margin: 4px auto 0; max-width: var(--mob-max); }
+body.ui-mobile #challengeBar { margin: 6px 0 0; }
+body.ui-mobile #metersRow { padding: 0 2px; margin: 6px auto 0; max-width: var(--mob-max); }
+body.ui-mobile #w2Bar {
+  flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch;
+  scrollbar-width: none; gap: 6px; padding: 6px 2px; margin: 0;
+  max-width: 100%;
+}
+body.ui-mobile #w2Bar::-webkit-scrollbar { display: none; }
+body.ui-mobile .w2Chip { flex: 0 0 auto; min-height: 40px; padding: 8px 12px; font-size: 12.5px; }
+
+/* ── Universe switch: two big tabs ───────────────────────────────────────── */
+body.ui-mobile #universeSwitch { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0 2px; }
+body.ui-mobile .uniBtn { min-height: 46px; padding: 9px 8px; font-size: 13.5px; border-radius: 14px; text-align: center; }
+
+/* ── Quick tools: 3-column grid of 46px+ buttons ─────────────────────────── */
+body.ui-mobile #toolRow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 10px 0 6px; }
+body.ui-mobile .toolBtn {
+  min-height: 46px; min-width: 0; padding: 8px 6px; font-size: 12.5px; border-radius: 13px;
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 3px;
+  text-align: center; overflow-wrap: anywhere;
+}
+body.ui-mobile #syncBar { margin: 6px auto 4px; font-size: 11.5px; gap: 6px; }
+body.ui-mobile .syncBar .btn, body.ui-mobile .syncBar .btn.small { min-height: 40px; padding: 7px 11px; font-size: 12.5px; }
+body.ui-mobile #tipTicker { padding: 0 2px; margin: 4px auto 0; font-size: 11.5px; }
+
+/* ── Shop / Special / Stardust: single-column cards, big buy buttons ─────── */
+body.ui-mobile #shopSection { margin-top: 12px; }
+body.ui-mobile #customSection, body.ui-mobile #stardustSection { margin-top: 14px; }
+body.ui-mobile .sectionHead { gap: 8px; margin-bottom: 8px; }
+body.ui-mobile .sectionHead h2 { font-size: 18px; }
+body.ui-mobile .shopControls { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; align-items: center; width: 100%; }
+body.ui-mobile .shopControls .w2SearchWrap { grid-column: 1 / -1; display: flex; width: 100%; }
+body.ui-mobile #shopSearch { width: 100%; min-width: 0; min-height: 44px; font-size: 16px; padding: 10px 34px 10px 12px; border-radius: 13px; }
+body.ui-mobile .w2SearchClear { width: 30px; height: 30px; right: 7px; font-size: 15px; }
+body.ui-mobile #buyAmounts { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, 1fr); width: 100%; border-radius: 13px; }
+body.ui-mobile .amountGroup button { min-height: 44px; padding: 8px 6px; font-size: 13px; }
+body.ui-mobile .chk { min-height: 36px; font-size: 12px; }
+body.ui-mobile #w2ShopCompact { grid-column: 1 / -1; min-height: 44px; padding: 9px 12px; font-size: 13px; border-radius: 12px; }
+body.ui-mobile .pinStrip { padding: 4px 0 0; margin: 0; }
+body.ui-mobile .pinBtn, body.ui-mobile .favBtn { min-width: 36px; min-height: 36px; font-size: 16px; }
+body.ui-mobile .eraTabs { padding: 4px 0 8px; gap: 6px; }
+body.ui-mobile .eraPill { min-height: 44px; padding: 9px 14px; font-size: 13px; }
+body.ui-mobile .eraLore { padding: 0 2px; margin: 4px auto 0; }
+body.ui-mobile .shopList { grid-template-columns: 1fr; gap: 10px; }
+body.ui-mobile .shopCard { grid-template-columns: 50px minmax(0, 1fr); gap: 10px; padding: 12px; border-radius: 16px; }
+body.ui-mobile .shopCard .ico { width: 50px; height: 50px; font-size: 30px; border-radius: 13px; }
+body.ui-mobile .shopCard h4 { font-size: 15.5px; }
+body.ui-mobile .shopCard .buyBtn { min-height: 46px; padding: 10px 12px; font-size: 14px; border-radius: 12px; }
+body.ui-mobile .shop-compact .shopCard { padding: 8px 10px; }
+body.ui-mobile .specialSpace, body.ui-mobile .stardustSpace { padding: 14px 12px; border-radius: 18px; }
+body.ui-mobile .catChips { padding: 4px 0 6px; }
+body.ui-mobile .catChip { min-height: 40px; padding: 7px 12px; font-size: 12.5px; }
+body.ui-mobile .subHead { font-size: 15px; }
+body.ui-mobile #stardustSection .rowGap { display: grid; grid-template-columns: 1fr; gap: 8px; }
+body.ui-mobile #stardustSection .rowGap .btn { min-height: 46px; justify-content: center; padding: 10px 12px; font-size: 13.5px; }
+body.ui-mobile .ascendBox { flex-direction: column; align-items: stretch; gap: 10px; }
+body.ui-mobile .ascendBox .btn { min-height: 48px; justify-content: center; font-size: 15px; }
+body.ui-mobile #btnPrestige { width: 100%; }
+
+/* ── Footer ──────────────────────────────────────────────────────────────── */
+body.ui-mobile footer { padding: 14px 12px 10px; }
+
+/* ── Modals: bottom sheet with 44px+ controls ────────────────────────────── */
+body.ui-mobile .modalOverlay { padding: 0; align-items: flex-end; justify-content: center; }
+body.ui-mobile .modalCard {
+  width: 100%; max-width: var(--mob-max); max-height: 90vh; max-height: 90dvh;
+  border-radius: 22px 22px 0 0;
+}
+body.ui-mobile .modalHead { padding: 13px 16px; }
+body.ui-mobile .modalHead h3 { font-size: 16.5px; }
+body.ui-mobile .modalClose { width: 44px; height: 44px; font-size: 16px; flex: 0 0 auto; }
+body.ui-mobile .modalBody { padding: 12px 14px calc(20px + env(safe-area-inset-bottom, 0px)); }
+body.ui-mobile .modalBody .btn, body.ui-mobile .modalBody .btn.small { min-height: 44px; padding: 9px 13px; font-size: 13.5px; border-radius: 11px; }
+body.ui-mobile .modalBody select, body.ui-mobile .modalBody input[type=text], body.ui-mobile .modalBody input[type=password],
+body.ui-mobile .modalBody input[type=number], body.ui-mobile .modalBody input[type=search], body.ui-mobile .modalBody textarea {
+  min-height: 44px; font-size: 15px; border-radius: 11px;
+}
+body.ui-mobile .modalBody .chk { min-height: 40px; font-size: 13px; }
+body.ui-mobile .modalBody h4 { margin: 16px 0 6px; font-size: 14px; }
+body.ui-mobile .taskRow, body.ui-mobile .themeRow, body.ui-mobile .epicRow, body.ui-mobile .boardRow,
+body.ui-mobile .giftRow, body.ui-mobile .rowItem, body.ui-mobile .synergyCard, body.ui-mobile .challengeRow,
+body.ui-mobile .pollCard, body.ui-mobile .tourCard, body.ui-mobile .inboxRow { padding: 11px 12px; border-radius: 14px; }
+body.ui-mobile .tabs button { min-height: 42px; padding: 8px 13px; font-size: 13px; }
+body.ui-mobile .moreGrid { grid-template-columns: 1fr 1fr; gap: 8px; }
+body.ui-mobile .moreCard { min-height: 76px; padding: 11px 12px; border-radius: 14px; }
+body.ui-mobile .statGrid { grid-template-columns: 1fr 1fr; gap: 8px; }
+body.ui-mobile .statTile { padding: 10px 11px; border-radius: 13px; min-width: 0; }
+body.ui-mobile .statTile select, body.ui-mobile .statTile input[type=text] { width: 100%; min-height: 42px; font-size: 15px; }
+body.ui-mobile .statTile .chk { display: flex; min-height: 40px; }
+body.ui-mobile .statTile input[type=range] { min-width: 0; width: 100%; }
+body.ui-mobile .rowGap .btn.small { min-height: 44px; }
+body.ui-mobile .cpsPad { min-height: 160px; font-size: 20px; }
+body.ui-mobile .layerPicker, body.ui-mobile .w2HubGrid { grid-template-columns: 1fr 1fr; }
+
+/* Wave 2 Hub inside the bottom sheet */
+body.ui-mobile .w2HubTabs button { min-height: 44px; padding: 9px 13px; font-size: 13px; }
+body.ui-mobile .w2HubBody .btn.small, body.ui-mobile .w2ToolGo, body.ui-mobile .w2ToolRun { min-height: 44px; padding: 9px 13px; font-size: 13.5px; }
+body.ui-mobile .w2HubBody input[type=search], body.ui-mobile .w2HubBody input[type=text], body.ui-mobile .w2HubBody select,
+body.ui-mobile .w2HubBody textarea { min-height: 44px; font-size: 15px; }
+body.ui-mobile .w2Swatch { min-height: 48px; }
+body.ui-mobile .w2RangeRow { min-height: 40px; }
+
+/* ── Guide overlay clears the bottom nav ─────────────────────────────────── */
+body.ui-mobile .guideOverlay { padding-bottom: calc(86px + env(safe-area-inset-bottom, 0px)); }
+
+/* ── Auth / status views ─────────────────────────────────────────────────── */
+body.ui-mobile .authCard { margin: 16px auto; padding: 22px 18px; border-radius: 22px; }
+body.ui-mobile .authCard input, body.ui-mobile .authCard select.authLang { min-height: 48px; font-size: 16px; }
+body.ui-mobile .authCard .btn { min-height: 48px; font-size: 15px; }
+body.ui-mobile .authCard .btn-link { min-height: 44px; padding: 8px 4px; }
+
+/* ── Toasts always clear the bottom nav ──────────────────────────────────── */
+body.ui-mobile #toastRoot { left: 10px; right: 10px; align-items: center; bottom: calc(76px + env(safe-area-inset-bottom, 0px)) !important; }
+body.ui-mobile #toastRoot .toast { max-width: 92vw; }
+@media (min-width: 641px) {
+  body.ui-mobile #toastRoot { bottom: calc(78px + env(safe-area-inset-bottom, 0px)) !important; }
+}
+
+/* ── Fixed bottom navigation (Play · Shop · Stardust · Hub · Data) ───────── */
+body.ui-mobile #mobileNav,
+body.ui-mobile .mobileNav {
+  display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 78;
+  justify-content: center; gap: 4px;
+  padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+  border-top: 1px solid var(--line);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 -8px 24px rgba(15, 23, 42, .10);
+}
+body.ui-mobile #mobileNav button {
+  flex: 1 1 0; max-width: 120px; min-height: 52px; min-width: 44px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  padding: 4px 2px; border-radius: 14px; border: 1px solid transparent; background: transparent;
+  color: var(--muted); font-size: 19px; font-weight: 800; line-height: 1; cursor: pointer;
+  transition: background .15s ease, color .15s ease, border-color .15s ease;
+}
+body.ui-mobile #mobileNav button span { font-size: 10.5px; font-weight: 800; letter-spacing: .02em; }
+body.ui-mobile #mobileNav button.active {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+}
+body.ui-mobile #mobileNav button:active { transform: translateY(1px); }
+
+/* admin quick-action FAB sits above the bottom nav */
+body.ui-mobile #btnAdminFab, body.ui-mobile .adminFab { bottom: calc(78px + env(safe-area-inset-bottom, 0px)); right: 14px; width: 48px; height: 48px; }
+
+/* ── Landscape phones: tighten the hero so the spacebar stays on screen ──── */
+@media (max-height: 520px) {
+  body.ui-mobile #spacebar { height: clamp(96px, 30vh, 140px); }
+  body.ui-mobile #skillBar { margin: 4px 0 6px; }
+  body.ui-mobile .skillBtn { min-height: 42px; }
+}
