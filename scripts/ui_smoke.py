@@ -375,7 +375,7 @@ def scenario_unauth(browser, base):
     C.check("auth view visible when signed out", page.is_visible("#authView"))
     C.check("game view hidden when signed out", not page.is_visible("#gameView"))
     C.check("login form has email+password inputs", page.is_visible("#authEmail") and page.is_visible("#authPassword"))
-    C.check("footer copyright present", "© 2026 Jeong Jae Yun. All rights reserved." in page.inner_text("footer"))
+    C.check("footer copyright present", "© 2027 Jeong Jae Yun. All rights reserved." in page.inner_text("footer"))
     # wrong sign in shows message
     page.fill("#authEmail", "user@clicker.test")
     page.fill("#authPassword", "wrongpass")
